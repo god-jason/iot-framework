@@ -74,14 +74,20 @@ static const rs_cmd_t s_fan_def = {
     NULL, NULL, NULL
 };
 
+void fan_cmd_register(void)
+{
+    if (s_fan_cmd_ready) {
+        return;                         /* 幂等：重复调用只注册一次 */
+    }
+    s_fan_cmd_ready = true;
+    (void)rs_cmd_register(&s_fan_def);
+}
+
 void fan_cmd_add(fan_t *fan)
 {
     if (fan_cmd_index(fan) >= 0 || s_fan_count >= FAN_CMD_MAX) {
         return;
     }
     s_fans[s_fan_count++] = fan;
-    if (!s_fan_cmd_ready) {
-        s_fan_cmd_ready = true;
-        (void)rs_cmd_register(&s_fan_def);
-    }
+    fan_cmd_register();                 /* 兜底：应用未显式注册时仍可用 */
 }

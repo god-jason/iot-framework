@@ -17,7 +17,6 @@
 
 #include "ros.h"
 #include "fs.h"
-#include "fs_cmd.h"
 #include "mfs.h"
 #include "vfs.h"
 
@@ -543,7 +542,7 @@ int app_fs_init(const char *img_path)
         ros_printf("fs: %s mounted\n", img_path);
     }
 
-    (void)fs_cmd_register();
+    /* 命令注册统一在 app_cmd.c（app_cmd_register），这里只做挂载 */
     s_ready = 1u;
     return 0;
 }

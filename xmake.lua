@@ -22,20 +22,26 @@
         xmake b f407ve
 
     目录结构（每个子目录一个独立 target）：
-        src/rtos/    -> ros-core（实时内核）
+        src/rtos/    -> ros-src-rtos（实时内核）
         src/hal/     -> 硬件抽象接口（仅头文件，无独立目标）
-        src/<x>/     -> ros-cmp-<x>（业务/算法组件）
+        src/<x>/     -> ros-src-<x>（业务/算法组件）
         vendor/<x>/  -> ros-vendor-<x>
         drivers/     -> ros-drivers（静态库，按需链接）
         modules/<x>/ -> ros-module-<x>
         platforms/<x>/ -> 库目标（ros-platform-<x> / 板级对象库）
         apps/<x>/    -> 最终可执行目标（PC 程序、嵌入式固件与 Bootloader）
 
-    目标一览：
-        ros-pc / ros-test / ros-demo / ros-shell     主机目标
-        ros-stm32                                   交叉编译静态库（供外部 CubeMX 工程）
-        f103cb / f103cb-boot                        F103CB 固件与 Bootloader
-        f407ve / f407ve-boot                        F407VE 固件与 Bootloader
+    目标命名统一为 ros-<角色>-<名称>：
+        ros-src-rtos / ros-drivers                      内核 / 驱动
+        ros-src-<x> / ros-vendor-<x> / ros-module-<x>  组件 / 第三方 / 外设模块
+        ros-platform-<x>                            平台层（pc / stm32f1 / stm32f4 / stm32h7 / avr）
+        ros-plat-<x> / ros-boot-<x>                板级对象 / Bootloader 板级对象
+        ros-hal-stm32f4                             Cube HAL 子集
+        ros-lib-pc / ros-lib-stm32                  聚合静态库（主机 / 交叉，供外部工程）
+        ros-demo / ros-shell / ros-test / ros-timing 主机可执行程序
+        ros-fw-f103cb / ros-fw-f407ve               可烧录固件（elf/hex/bin/ota）
+        ros-fw-*-boot                               Bootloader 固件
+        ros-app-<x>                                 应用对象（固件内部使用）
 ]]
 
 add_rules("mode.debug", "mode.release")
@@ -337,12 +343,19 @@ function ros_fw_objcopy(opts)
             -- 逐个候选尝试（python 可能是 Python 2 或缺失），但全部失败时必须
             -- 让构建失败：否则会产出一个"没有 OTA 包"的成功固件。
             local last_err = nil
+            -- 注意：xmake 的 Lua 沙箱没有 pcall，用 try/catch 捕获执行失败
             for _, py in ipairs(pys) do
                 if not os.isfile(ota) then
-                    local ok, err = pcall(function () os.execv(py, argv) end)
-                    if not ok then
-                        last_err = err
-                    end
+                    try {
+                        function ()
+                            os.execv(py, argv)
+                        end,
+                        catch {
+                            function (errors)
+                                last_err = errors
+                            end
+                        }
+                    }
                 end
             end
             if os.isfile(ota) then
@@ -427,6 +440,41 @@ function ros_object(name, opts)
     elseif scope == "cross" then
         table.insert(ROS_OBJ_CROSS, name)
     end
+end
+
+-- 主机可执行目标：统一入口，应用只给文件与专属宏/依赖
+--   name          目标名（ros-demo / ros-shell / ros-test / ros-timing）
+--   opts.files    源文件列表（默认 {"app_main.c"}）
+--   opts.defines  额外宏（如 ROS_PC_REAL_TIME / RS_MATH_ENABLE=1）
+--   opts.deps     额外依赖目标（默认自动依赖 ros-lib-pc + ros-plat-pc）
+function ros_host_app(name, opts)
+    opts = opts or {}
+    target(name)
+        set_kind("binary")
+        set_toolchains("gcc")
+        set_languages("c99")
+        set_warnings("all")
+        add_cflags("-Wextra", "-Wshadow", "-Wformat=2", { force = true })
+        ros_host_defines()
+        if opts.defines then
+            add_defines(opts.defines)
+        end
+        add_files(opts.files or { "app_main.c" })
+        add_includedirs(ROS_INCLUDEDIRS)
+        if opts.includedirs then
+            add_includedirs(opts.includedirs)
+        end
+        -- 内核 + 组件 + 驱动 + 第三方 + 平台层（沿用对象目标依赖，保证链接顺序）
+        for _, dep in ipairs(ROS_OBJ_HOST) do
+            add_deps(dep)
+        end
+        add_deps("ros-plat-pc")
+        for _, dep in ipairs(opts.deps or {}) do
+            add_deps(dep)
+        end
+        ros_host_links()
+        ros_enable_mapfile()
+    target_end()
 end
 
 -- 可烧录固件目标：框架对象 + 板级对象 + 应用对象
@@ -523,42 +571,34 @@ for _, dir in ipairs(os.dirs("platforms/*")) do
     includes(dir)
 end
 
-for _, dir in ipairs(os.dirs("apps/*")) do
-    includes(dir)
-end
-
 -- ============================================================================
--- 主机聚合目标：ros-pc 静态库（无 main，供外部集成）
+-- 聚合静态库（放在 apps 之前定义：应用只依赖这一个库 + 板级入口）
+--   ros-lib-pc     主机：内核 + 组件 + 驱动 + 第三方 + 平台层（无 main）
+--   ros-lib-stm32  STM32：同上，裁剪由各目录 xmake.lua 负责
 -- ============================================================================
 
 if not is_plat("cross") then
 
-    target("ros-pc")
+    target("ros-lib-pc")
         set_kind("static")
         set_toolchains("gcc")
         set_languages("c99")
         set_warnings("all")
         add_cflags("-Wextra", "-Wshadow", "-Wformat=2", { force = true })
         ros_host_defines()
-        -- 与 ros-cmp-roshell 主机配置保持一致，避免同一份源码两套语义
+        -- 与 ros-src-roshell 主机配置保持一致，避免同一份源码两套语义
         add_defines("RS_MATH_ENABLE=1")
         -- 复用子目录对象目标：各目标已用 ros_exclude_tests() 排除测试，
-        -- 且 ros-platform-pc 已排除 pc_main.c；避免同一批 .c 编译两遍。
+        -- 且 ros-platform-pc 已排除 pc_shell.c / pc_main.c；避免重复编译。
         for _, dep in ipairs(ROS_OBJ_HOST) do
             add_deps(dep)
         end
         add_includedirs(ROS_INCLUDEDIRS)
     target_end()
 
-end
+else
 
--- ============================================================================
--- 交叉编译静态库：供外部 CubeMX 工程链接（与目录目标并存）
--- ============================================================================
-
-if is_plat("cross") then
-
-    target("ros-stm32")
+    target("ros-lib-stm32")
         set_kind("static")
         set_toolchains(get_config("stm32_toolchain") or "arm-none-eabi-gcc")
         set_languages("c99")
@@ -580,20 +620,27 @@ if is_plat("cross") then
             add_deps(dep)
         end
         add_includedirs(ROS_INCLUDEDIRS)
-
         set_basename("ros-stm32-" .. family)
 
         on_load(function (target)
             if (get_config("cube_hal_dir") or "") == "" then
-                cprint("${yellow}[ros-stm32] 未指定 --cube_hal_dir：" ..
+                cprint("${yellow}[ros-lib-stm32] 未指定 --cube_hal_dir：" ..
                        "已跳过依赖 STM32Cube HAL 的外设平台层${clear}")
             end
-            cprint("${dim}[ros-stm32] family=%s, toolchain=%s, kind=static${clear}",
+            cprint("${dim}[ros-lib-stm32] family=%s, toolchain=%s, kind=static${clear}",
                    family, get_config("stm32_toolchain") or "arm-none-eabi-gcc")
             if (get_config("sdk") or "") == "" then
-                cprint("${yellow}[ros-stm32] 未指定 --sdk/--bin，xmake 无法定位交叉工具链。${clear}")
+                cprint("${yellow}[ros-lib-stm32] 未指定 --sdk/--bin，xmake 无法定位交叉工具链。${clear}")
             end
         end)
     target_end()
 
+end
+
+-- ============================================================================
+-- 引入应用目录（可执行程序 / 应用对象 / 固件）
+-- ============================================================================
+
+for _, dir in ipairs(os.dirs("apps/*")) do
+    includes(dir)
 end

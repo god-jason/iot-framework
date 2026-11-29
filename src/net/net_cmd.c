@@ -1,7 +1,7 @@
 /*
  * net_cmd.c - net 组件的命令注册（ping）
  *
- * 由 net_init() 调用 net_register_commands() 注册到 cmd 全局命令表。
+ * 由应用在 app_cmd.c 调用 net_cmd_register() 注册到全局命令表。
  */
 
 #include "net_cmd.h"
@@ -100,12 +100,13 @@ static const rs_cmd_t s_ping_def = {
     "ping", "ICMP echo via net_ping", NULL, NULL, s_ping_args, 4U, net_ping_cmd, NULL
 };
 
-void net_register_commands(void)
+int net_cmd_register(void)
 {
     static bool ready;
 
-    if (!ready) {
-        ready = true;
-        (void)rs_cmd_register(&s_ping_def);
+    if (ready) {
+        return 0;                       /* 幂等：重复调用只注册一次 */
     }
+    ready = true;
+    return (rs_cmd_register(&s_ping_def) == 0) ? 0 : -1;
 }

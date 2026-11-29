@@ -40,35 +40,15 @@
 
 #include "roshell.h"
 #include "roshell_repl.h"
-#include "gpio_cmd.h"
 #include "hal.h"
 #include "fan.h"
 #include "ros.h"
 #include "common.h"
 #include "app.h"
+#include "app_cmd.h"
 #include "app_fs.h"
-#include "app_master.h"
 
 #include <stdio.h>
-
-static int cmd_quit(roshell_t *rs, int argc, char **argv,
-                    const rs_args_parsed_t *parsed, void *user)
-{
-    (void)rs;
-    (void)argc;
-    (void)argv;
-    (void)parsed;
-    (void)user;
-    app_fs_deinit();
-    ros_puts("bye");
-    ros_stop();
-    return 0;
-}
-
-static const rs_cmd_t s_quit_def = {
-    "quit", "stop the shell demo", NULL, NULL, NULL, 0U, cmd_quit, NULL,
-    NULL, NULL, NULL
-};
 
 /* ------------------------------ 测试任务 ------------------------------ */
 
@@ -138,12 +118,8 @@ void app_main(void *arg)
         app_set_exit_code(1);
         return;
     }
-    (void)gpio_cmd_register();
-    app_master_register();
+    app_cmd_register();                 /* 命令统一注册（app_cmd.c） */
     (void)app_fs_init(APP_FS_IMG_PATH);
-    if (rs_cmd_register(&s_quit_def) != 0) {
-        printf("register quit failed\n");
-    }
 
     /* 准备两路 PWM 演示通道（PC 平台为模拟实现），并包装成风扇实例 */
     {

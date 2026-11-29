@@ -73,14 +73,20 @@ static const rs_cmd_t s_servo_def = {
     servo_cmd_handler, NULL
 };
 
+void servo_cmd_register(void)
+{
+    if (s_servo_cmd_ready) {
+        return;                         /* 幂等：重复调用只注册一次 */
+    }
+    s_servo_cmd_ready = true;
+    (void)rs_cmd_register(&s_servo_def);
+}
+
 void servo_cmd_add(servo_t *servo)
 {
     if (servo_cmd_index(servo) >= 0 || s_servo_count >= SERVO_CMD_MAX) {
         return;
     }
     s_servos[s_servo_count++] = servo;
-    if (!s_servo_cmd_ready) {
-        s_servo_cmd_ready = true;
-        (void)rs_cmd_register(&s_servo_def);
-    }
+    servo_cmd_register();               /* 兜底：应用未显式注册时仍可用 */
 }

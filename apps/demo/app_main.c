@@ -10,6 +10,7 @@
 #include "roshell_repl.h"
 #include "led.h"
 #include "app.h"
+#include "app_cmd.h"
 
 #include <stdio.h>
 
@@ -27,25 +28,6 @@ static void led_entry(void *arg)
     }
 }
 
-/* quit：结束演示进程 */
-static int demo_quit(roshell_t *rs, int argc, char **argv,
-                    const rs_args_parsed_t *parsed, void *user)
-{
-    (void)rs;
-    (void)argc;
-    (void)argv;
-    (void)parsed;
-    (void)user;
-    ros_puts("bye");
-    ros_stop();
-    return 0;
-}
-
-static const rs_cmd_t s_quit_def = {
-    "quit", "stop demo", NULL, NULL, NULL, 0U, demo_quit, NULL,
-    NULL, NULL, NULL
-};
-
 void app_main(void *arg)
 {
     (void)arg;
@@ -54,7 +36,7 @@ void app_main(void *arg)
 
     printf("robotos demo ready\n");
 
-    (void)rs_cmd_register(&s_quit_def);
+    app_cmd_register();                 /* 应用命令统一注册（app_cmd.c） */
     if (rs_platform_start("pc-demo") != 0) {
         printf("roshell start failed\n");
         app_set_exit_code(1);

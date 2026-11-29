@@ -12,7 +12,6 @@
 
 #include "board.h"
 #include "ros.h"
-#include "gpio_cmd.h"
 #include "fan.h"
 #include "stepper.h"
 #include "hal_gpio.h"
@@ -238,8 +237,7 @@ void app_device_init(void)
 {
     app_led_init();
 
-    /* 板级设备：gpio 命令 + 风扇/步进 */
-    (void)gpio_cmd_register();
+    /* 板级设备：风扇/步进（gpio 命令在 app_cmd.c 统一注册） */
     app_fan_init();
     app_stepper_init();
 

@@ -1,2 +1,2 @@
 -- src/perception/xmake.lua
-ros_object("ros-cmp-perception", { scope = "both", files = { "*.c" } })
+ros_object("ros-src-perception", { scope = "both", files = { "*.c" } })

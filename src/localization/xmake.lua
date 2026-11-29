@@ -1,2 +1,2 @@
 -- src/localization/xmake.lua
-ros_object("ros-cmp-localization", { scope = "both", files = { "*.c" } })
+ros_object("ros-src-localization", { scope = "both", files = { "*.c" } })

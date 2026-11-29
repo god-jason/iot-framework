@@ -1,2 +1,2 @@
 -- src/bytes/xmake.lua
-ros_object("ros-cmp-bytes", { scope = "both", files = { "*.c" } })
+ros_object("ros-src-bytes", { scope = "both", files = { "*.c" } })

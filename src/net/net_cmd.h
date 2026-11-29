@@ -9,8 +9,9 @@
 extern "C" {
 #endif
 
-/* 注册 net 相关命令（ping）到 roshell 全局命令表；由 net_init 调用 */
-void net_register_commands(void);
+/* 注册 net 相关命令（ping）到 roshell 全局命令表（幂等）；
+ * 由应用在 app_cmd.c 统一调用。返回 0 成功，-1 失败。 */
+int net_cmd_register(void);
 
 #ifdef __cplusplus
 }

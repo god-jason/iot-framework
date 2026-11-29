@@ -1,2 +1,2 @@
 -- src/filter/xmake.lua
-ros_object("ros-cmp-filter", { scope = "both", files = { "*.c" } })
+ros_object("ros-src-filter", { scope = "both", files = { "*.c" } })

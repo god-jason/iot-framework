@@ -9,7 +9,10 @@
 extern "C" {
 #endif
 
-/* 把编码器实例登记到 encoder 命令（首次调用时注册命令） */
+/* 注册 encoder 命令（幂等）；应用在 app_cmd.c 统一调用 */
+void encoder_cmd_register(void);
+
+/* 把编码器实例登记到 encoder 命令（内部会确保命令已注册） */
 void encoder_cmd_add(encoder_t *enc);
 
 #ifdef __cplusplus

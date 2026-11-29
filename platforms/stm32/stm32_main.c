@@ -14,7 +14,7 @@
 
 #include "ros.h"
 #include "roshell.h"
-#include "datetime_cmd.h"
+#include "roshell_repl.h"
 #include "app.h"
 #include "boot_meta.h"
 
@@ -46,11 +46,9 @@ int main(void)
     /* roshell 绑定 UART1；printf 由 stm32_syscalls.c 的 _write 同样走 UART1 */
     (void)rs_platform_start(BOARD_NAME);
 
-    /* 注册板级 RTC 后端（硬件优先，否则 1Hz 软件计时） */
+    /* 注册板级 RTC 后端（硬件优先，否则 1Hz 软件计时）。
+     * date 等命令由应用在 app_cmd.c 统一注册（app_cmd_register）。 */
     board_rtc_init();
-
-    /* date 命令：读写系统时间 */
-    (void)datetime_cmd_register();
 
     /* 应用级入口：独立任务运行（apps/<name> 提供实现）；
      * 优先级低于板级基础任务，不抢占 LED/串口等基础功能 */

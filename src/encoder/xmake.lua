@@ -1,2 +1,2 @@
 -- src/encoder/xmake.lua
-ros_object("ros-cmp-encoder", { scope = "both", files = { "*.c" } })
+ros_object("ros-src-encoder", { scope = "both", files = { "*.c" } })

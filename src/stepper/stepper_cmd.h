@@ -9,7 +9,10 @@
 extern "C" {
 #endif
 
-/* 把步进电机实例登记到 stepper 命令（首次调用时注册命令） */
+/* 注册 stepper 命令（幂等）；应用在 app_cmd.c 统一调用 */
+void stepper_cmd_register(void);
+
+/* 把步进电机实例登记到 stepper 命令（内部会确保命令已注册） */
 void stepper_cmd_add(stepper_t *st);
 
 #ifdef __cplusplus

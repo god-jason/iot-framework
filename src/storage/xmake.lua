@@ -1,2 +1,2 @@
 -- src/storage/xmake.lua
-ros_object("ros-cmp-storage", { scope = "both", files = { "*.c" } })
+ros_object("ros-src-storage", { scope = "both", files = { "*.c" } })

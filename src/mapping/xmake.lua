@@ -1,2 +1,2 @@
 -- src/mapping/xmake.lua
-ros_object("ros-cmp-mapping", { scope = "both", files = { "*.c" } })
+ros_object("ros-src-mapping", { scope = "both", files = { "*.c" } })

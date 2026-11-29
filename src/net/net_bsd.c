@@ -120,7 +120,7 @@ int net_init(void)
 #endif
     }
     s_net_ref++;
-    net_register_commands();
+    /* 命令注册统一在应用的 app_cmd.c（net_cmd_register） */
     return NET_OK;
 }
 

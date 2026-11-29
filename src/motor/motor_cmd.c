@@ -96,14 +96,20 @@ static const rs_cmd_t s_motor_def = {
     "motor", "motor control", NULL, NULL, s_motor_args, 3U, motor_cmd_handler, NULL
 };
 
+void motor_cmd_register(void)
+{
+    if (s_motor_cmd_ready) {
+        return;                         /* 幂等：重复调用只注册一次 */
+    }
+    s_motor_cmd_ready = true;
+    (void)rs_cmd_register(&s_motor_def);
+}
+
 void motor_cmd_add(motor_t *motor)
 {
     if (motor_cmd_index(motor) >= 0 || s_motor_count >= MOTOR_CMD_MAX) {
         return;
     }
     s_motors[s_motor_count++] = motor;
-    if (!s_motor_cmd_ready) {
-        s_motor_cmd_ready = true;
-        (void)rs_cmd_register(&s_motor_def);
-    }
+    motor_cmd_register();               /* 兜底：应用未显式注册时仍可用 */
 }

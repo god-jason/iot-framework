@@ -66,11 +66,11 @@ xmake build ros-demo
 xmake run ros-demo
 
 # 主机静态库（供外部工程集成）
-xmake build ros-pc
+xmake build ros-lib-pc
 ```
 
 所有可执行目标（含 STM32 固件）在链接时都会生成 map 文件，与 ELF/EXE 同目录：
-主机为 `.../ros-test.exe.map`，STM32 为 `.../f407ve.map`（ELF 无扩展名）。
+主机为 `.../ros-test.exe.map`，STM32 为 `.../ros-fw-f407ve.map`（ELF 无扩展名）。
 STM32 固件 ELF 同时带 DWARF 调试信息（`-g`），可直接解析源码行号与局部变量。
 
 ### 崩溃回溯
@@ -79,27 +79,37 @@ STM32 固件 ELF 同时带 DWARF 调试信息（`-g`），可直接解析源码�
 崩溃文本交给脚本即可得到函数名、源码行与疑似调用栈：
 
 ```bash
-python tools/crash_decode.py --elf build/cross/arm/release/f407ve crash.txt
+python tools/crash_decode.py --elf build/cross/arm/release/ros-fw-f407ve crash.txt
 # 或直接管道输入
-type crash.txt | python tools/crash_decode.py --elf build/cross/arm/release/f407ve
+type crash.txt | python tools/crash_decode.py --elf build/cross/arm/release/ros-fw-f407ve
 ```
 
 脚本自动调用 `arm-none-eabi-addr2line` / `nm`；工具不在 PATH 时用
 `--addr2line <路径>` 指定。地址也可手工解析：
 
 ```
-arm-none-eabi-addr2line -e f407ve -f -C 0x0800xxxx
+arm-none-eabi-addr2line -e ros-fw-f407ve -f -C 0x0800xxxx
 ```
 
 ### 目标一览
 
+命名规则：`ros-<角色>-<名称>`。
+
 | 目标 | 类型 | 说明 |
 | --- | --- | --- |
-| `ros-pc` | static | 主机静态库 |
+| `ros-lib-pc` | static | 主机聚合库（内核 + 组件 + 驱动 + 第三方 + PC 平台层） |
+| `ros-lib-stm32` | static | STM32 交叉聚合库（同上，按 family 裁剪） |
 | `ros-test` | binary | 单元测试入口（汇总各模块 `*_test.c`） |
-| `ros-demo` | binary | 示例程序（日志 + LED） |
-| `ros-stm32` | static | STM32 交叉编译库 |
-| `f103cb` | binary | 可烧录固件（elf/hex/bin） |
+| `ros-demo` / `ros-shell` / `ros-timing` | binary | 主机示例程序 |
+| `ros-fw-f103cb` / `ros-fw-f407ve` | binary | 可烧录固件（elf/hex/bin/ota） |
+| `ros-fw-f103cb-boot` / `ros-fw-f407ve-boot` | binary | Bootloader 固件 |
+| `ros-src-*` | object | 组件（`src/<name>`，`ros-src-roshell` 为脚本引擎） |
+| `ros-vendor-*` / `ros-module-*` | object | 第三方库 / 外设模块 |
+| `ros-src-rtos` / `ros-drivers` | object | 内核 / 驱动 |
+| `ros-platform-*` | object | 平台层（pc / stm32f1 / stm32f4 / stm32h7 / avr） |
+| `ros-plat-*` | object | 板级（入口 + board_*.c + 启动文件） |
+| `ros-boot-*` | object | Bootloader 板级对象 |
+| `ros-hal-stm32f4` | object | Cube HAL 子集 |
 
 ---
 
@@ -207,17 +217,18 @@ hal_gpio_write(HAL_PIN(0, 13), HAL_GPIO_HIGH);
 ```bash
 # 仅构建内核+组件静态库
 xmake f -p cross --stm32_family=f1 --sdk=<工具链根目录> --bin=<根目录>/bin -c
-xmake build ros-stm32
+xmake build ros-lib-stm32
 
 # 带 Cube HAL 与外设平台层
 xmake f -p cross --stm32_family=f1 --cube_hal_dir=<STM32CubeF1 路径> -c
-xmake build ros-stm32
+xmake build ros-lib-stm32
 
 # 可烧录固件（F1 / 128KB Flash）
 xmake f -p cross --stm32_family=f1 \
         --dfp_inc=<STM32F1xx_DFP>/Device/Include \
         --cmsis_inc=<CMSIS>/Core/Include -c
-xmake build f103cb
+xmake build ros-fw-f103cb
+# Bootloader：xmake build ros-fw-f103cb-boot
 ```
 
 `stm32_family` 支持 `f1` / `f4` / `h7`。

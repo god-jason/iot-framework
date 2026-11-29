@@ -9,7 +9,10 @@
 extern "C" {
 #endif
 
-/* 把舵机实例登记到 servo 命令（首次调用时注册命令） */
+/* 注册 servo 命令（幂等）；应用在 app_cmd.c 统一调用 */
+void servo_cmd_register(void);
+
+/* 把舵机实例登记到 servo 命令（内部会确保命令已注册） */
 void servo_cmd_add(servo_t *servo);
 
 #ifdef __cplusplus

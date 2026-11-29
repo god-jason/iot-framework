@@ -107,14 +107,20 @@ static const rs_cmd_t s_encoder_def = {
     encoder_cmd_handler, NULL
 };
 
+void encoder_cmd_register(void)
+{
+    if (s_encoder_cmd_ready) {
+        return;                         /* 幂等：重复调用只注册一次 */
+    }
+    s_encoder_cmd_ready = true;
+    (void)rs_cmd_register(&s_encoder_def);
+}
+
 void encoder_cmd_add(encoder_t *enc)
 {
     if (encoder_cmd_index(enc) >= 0 || s_encoder_count >= ENCODER_CMD_MAX) {
         return;
     }
     s_encoders[s_encoder_count++] = enc;
-    if (!s_encoder_cmd_ready) {
-        s_encoder_cmd_ready = true;
-        (void)rs_cmd_register(&s_encoder_def);
-    }
+    encoder_cmd_register();             /* 兜底：应用未显式注册时仍可用 */
 }

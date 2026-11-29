@@ -1,4 +1,6 @@
 -- apps/f407ve/xmake.lua - F407VE + ML307 应用、固件与 Bootloader
+--
+-- 目标命名：ros-app-* 应用对象、ros-fw-* 可烧录固件（-boot 后缀是 Bootloader）。
 if is_plat("cross") and ROS_FAMILY == "f4" then
     local app_dir = path.join(ROS_ROOT, "apps/f407ve")
     local board_dir = path.join(ROS_ROOT, "platforms/stm32f4")
@@ -13,22 +15,20 @@ if is_plat("cross") and ROS_FAMILY == "f4" then
 
     local hal_ok = (ROS_HAL_SRC ~= "" and os.isdir(ROS_HAL_SRC))
 
-    ros_object("app-f407ve", {
+    ros_object("ros-app-f407ve", {
         scope = "none",
-        files = { "app_main.c", "app_config.c", "app_device.c", "app_fs.c",
-                  "app_ml307.c", "app_master.c", "app_stress.c", "app_memtest.c",
-                  "app_timing.c", "app_shelltest.c" },
+        files = { "app_main.c", "app_cmd.c", "app_config.c", "app_device.c",
+                  "app_fs.c", "app_ml307.c", "app_master.c", "app_stress.c",
+                  "app_memtest.c", "app_timing.c", "app_shelltest.c" },
         defines = { "USE_HAL_DRIVER", ROS_CHIP, "HSE_VALUE=8000000" },
         includedirs = incs,
     })
 
-    -- 最终固件目标：平台库（含 HAL 子集）+ 板级对象 + 应用对象
-    local fw_deps = {}
+    -- 可烧录固件：框架对象（内核+组件+HAL 子集+平台）+ 板级对象 + 应用对象
+    local fw_deps = { "ros-plat-f407ve", "ros-app-f407ve" }
     for _, dep in ipairs(ROS_OBJ_CROSS) do table.insert(fw_deps, dep) end
-    table.insert(fw_deps, "board-f407ve")
-    table.insert(fw_deps, "app-f407ve")
 
-    ros_firmware("f407ve", {
+    ros_firmware("ros-fw-f407ve", {
         deps = fw_deps,
         -- 本板 partition.h 启用 FLASH_OTA_COMPRESS，.ota 用 raw deflate 打包
         ota_compress = true,
@@ -44,15 +44,16 @@ if is_plat("cross") and ROS_FAMILY == "f4" then
         },
         after_load = function (target)
             if not hal_ok then
-                cprint("${yellow}[f407ve] 未找到 Cube HAL 源码，请用 " ..
+                cprint("${yellow}[ros-fw-f407ve] 未找到 Cube HAL 源码，请用 " ..
                        "--cube_hal_dir=<.../STM32F4xx_HAL_Driver> 指定${clear}")
             end
-            cprint("${dim}[f407ve] chip=" .. chip .. "${clear}")
+            cprint("${dim}[ros-fw-f407ve] chip=" .. chip .. "${clear}")
         end,
     })
 
-    ros_bootloader("f407ve-boot", {
-        deps = { "boot-f407ve", "ros-cmp-fkv" },
+    -- Bootloader 固件（不依赖内核与 libc）
+    ros_bootloader("ros-fw-f407ve-boot", {
+        deps = { "ros-boot-f407ve", "ros-src-fkv" },
         defines = { ROS_CHIP, "HSE_VALUE=8000000" },
         includedirs = incs,
         ldflags = {

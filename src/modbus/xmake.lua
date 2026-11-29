@@ -1,2 +1,2 @@
 -- src/modbus/xmake.lua
-ros_object("ros-cmp-modbus", { scope = "both", files = { "*.c" } })
+ros_object("ros-src-modbus", { scope = "both", files = { "*.c" } })

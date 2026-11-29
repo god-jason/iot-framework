@@ -1,2 +1,2 @@
 -- src/action/xmake.lua
-ros_object("ros-cmp-action", { scope = "both", files = { "*.c" } })
+ros_object("ros-src-action", { scope = "both", files = { "*.c" } })

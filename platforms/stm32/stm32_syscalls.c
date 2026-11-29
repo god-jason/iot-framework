@@ -17,6 +17,12 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
+/*
+ * 板级可选钩子（与 stm32_io.c / stm32_shell.c 一致）：板级未实现时为弱符号，
+ * 此时用非空句柄 1 表示 UART1。
+ */
+extern hal_uart_t *board_shell_uart(void) __attribute__((weak));
+
 extern char end[];        /* 链接脚本 PROVIDE(end)：.noinit 之后的堆起点 */
 extern char _estack[];
 

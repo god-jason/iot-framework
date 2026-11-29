@@ -17,7 +17,6 @@
  */
 
 #include "net.h"
-#include "net_cmd.h"
 #include "ml307.h"
 #include "at.h"
 #include "at_urc.h"
@@ -300,7 +299,7 @@ int net_init(void)
         s_urc_registered = true;
     }
     memset(s_sock_by_id, 0, sizeof(s_sock_by_id));
-    net_register_commands();
+    /* 命令注册统一在应用的 app_cmd.c（net_cmd_register） */
     return NET_OK;
 }
 

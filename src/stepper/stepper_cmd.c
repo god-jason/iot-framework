@@ -101,14 +101,20 @@ static const rs_cmd_t s_stepper_def = {
     stepper_cmd_handler, NULL
 };
 
+void stepper_cmd_register(void)
+{
+    if (s_stepper_cmd_ready) {
+        return;                         /* 幂等：重复调用只注册一次 */
+    }
+    s_stepper_cmd_ready = true;
+    (void)rs_cmd_register(&s_stepper_def);
+}
+
 void stepper_cmd_add(stepper_t *st)
 {
     if (stepper_cmd_index(st) >= 0 || s_stepper_count >= STEPPER_CMD_MAX) {
         return;
     }
     s_steppers[s_stepper_count++] = st;
-    if (!s_stepper_cmd_ready) {
-        s_stepper_cmd_ready = true;
-        (void)rs_cmd_register(&s_stepper_def);
-    }
+    stepper_cmd_register();             /* 兜底：应用未显式注册时仍可用 */
 }

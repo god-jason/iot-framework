@@ -1,2 +1,2 @@
 -- src/imu/xmake.lua
-ros_object("ros-cmp-imu", { scope = "both", files = { "*.c" } })
+ros_object("ros-src-imu", { scope = "both", files = { "*.c" } })

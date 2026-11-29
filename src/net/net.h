@@ -80,7 +80,7 @@ typedef struct {
 int net_init(void);
 int net_deinit(void);
 
-/* 命令注册见 net_cmd.h（net_register_commands） */
+/* 命令注册见 net_cmd.h（net_cmd_register，由应用 app_cmd.c 调用） */
 
 /*
  * 建立连接。

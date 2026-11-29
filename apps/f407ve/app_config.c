@@ -14,7 +14,6 @@
 
 #include "boot_kv.h"
 #include "config.h"
-#include "config_cmd.h"
 #include "log.h"
 
 #include <string.h>
@@ -80,9 +79,8 @@ int app_config_init(void)
     s_cfg.boot_count++;
     s_ready = 1U;
 
-    /* 注册为可 JSON 读写的配置项，并注册 cfg 命令 */
+    /* 注册为可 JSON 读写的配置项（cfg 命令在 app_cmd.c 统一注册） */
     CFG_REGISTER(BOOT_KV_KEY_CONFIG, app_config_t);
-    (void)config_cmd_register();
 
     return app_config_save();
 }

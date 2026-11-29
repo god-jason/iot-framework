@@ -21,7 +21,7 @@ if is_plat("cross") and ROS_FAMILY == "f1" then
 
     -- App 板级对象：启动文件 + board*.c + 平台共享 boot/config/ota 实现
     --（共享实现依赖本板 partition.h，故由板级目标编译）
-    ros_object("board-f103cb", {
+    ros_object("ros-plat-f103cb", {
         scope = "none",
         files = { "board.c", "board_flash.c", "board_rtc.c",
                   path.join(app_dir, "startup_stm32f10x_md.S"),
@@ -34,7 +34,7 @@ if is_plat("cross") and ROS_FAMILY == "f1" then
     })
 
     -- Bootloader 板级对象（不依赖内核 / libc：boot_mem.c 提供最小 libc 子集）
-    ros_object("boot-f103cb", {
+    ros_object("ros-boot-f103cb", {
         scope = "none",
         files = { path.join(app_dir, "startup_stm32f10x_md.S"), "board_flash.c",
                   path.join(ROS_ROOT, "platforms/stm32/bootloader/bootloader.c"),
