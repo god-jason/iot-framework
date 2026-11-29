@@ -43,6 +43,9 @@ void rs_shell_feed(roshell_t *rs, const char *data, uint32_t len);
  * 输入任务循环调用；测试或无任务平台可手动驱动。 */
 uint32_t rs_shell_process(roshell_t *rs);
 
+/* 会话是否处于原始字节模式（rz/sz 等协议命令占用字节流时为 true） */
+bool rs_shell_raw(const roshell_t *rs);
+
 bool rs_shell_started(const roshell_t *rs);
 bool rs_shell_task_finished(const roshell_t *rs);
 

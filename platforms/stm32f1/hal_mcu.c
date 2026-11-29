@@ -5,6 +5,7 @@
 #if defined(ROS_STM32_F1)
 
 #include "hal.h"
+#include "ros_port.h"
 #include "stm32f10x.h"
 
 #include <string.h>
@@ -75,6 +76,18 @@ int hal_get_info(hal_mcu_info_t *info)
     info->flash_size = ROS_STM32_FLASH_SIZE;
     info->sram_size = ROS_STM32_SRAM_SIZE;
     return HAL_OK;
+}
+
+/*
+ * 微秒延时：基于 DWT 周期计数器换算的 ros_port_trace_time_us()。
+ * F1 无 Cube HAL，stm32_os.c 不参与编译，需在此提供该 HAL 原语。
+ */
+void hal_delay_us(uint32_t us)
+{
+    uint32_t start = ros_port_trace_time_us();
+
+    while ((ros_port_trace_time_us() - start) < us) {
+    }
 }
 
 #endif /* ROS_STM32_F1 */

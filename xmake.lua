@@ -230,6 +230,8 @@ local function ros_cross_defines(extra)
         add_defines("NET_STREAM_TX_MAX=64", "NET_STREAM_RX_MAX=64")
         -- F1 堆紧张：调度器任务表只需 3 个槽位，减半降低堆占用
         add_defines("SCHEDULER_MAX_ENTRIES=4")
+        -- F1 精简固件：组件初始化不自动注册 roshell 命令
+        add_defines("ROS_NO_CMD_AUTO_REGISTER")
         add_cflags("-Os", { force = true })
     elseif family == "f4" or family == "h7" then
         -- F4/H7 SRAM 充足：内核 TLSF 堆从默认 32KB 调到 64KB

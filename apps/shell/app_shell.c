@@ -104,7 +104,9 @@ static void stdio_shell_rx_task(void *arg)
         }
 
         {
-            int n = ros_io_read(io, &ch, 1U);
+            uint8_t chunk[128];
+            int n = ros_io_read(io, chunk, (uint32_t)sizeof(chunk));
+            int i;
 
             if (n < 0) {
                 if (rs_shell_started(s_shell)) {
@@ -118,22 +120,23 @@ static void stdio_shell_rx_task(void *arg)
                 return;
             }
             if (n == 0) {
-                ros_sleep_ms(5U);   /* 无输入：让出 CPU 给调度器 */
+                ros_sleep_ms(1U);   /* 无输入：让出 CPU 给调度器 */
                 continue;
             }
+            /* 成块投喂：rz/sz 的 1KB 包需要足够吞吐（逐字节喂会拖慢到超时） */
             if (rs_shell_started(s_shell)) {
-                rs_shell_feed(s_shell, (const char *)&ch, 1U);
+                rs_shell_feed(s_shell, (const char *)chunk, (uint32_t)n);
                 continue;
             }
-            {
-                bool stop = stdio_shell_word_feed(ch);
+            for (i = 0; i < n; i++) {
+                bool stop = stdio_shell_word_feed(chunk[i]);
 
-                if (stdio_shell_open_word_match(ch)) {
+                if (stdio_shell_open_word_match(chunk[i])) {
                     (void)fputs("hello!\n", stdout);
                     (void)fflush(stdout);
                     s_shell = rs_shell_start(s_version);
                     s_word_len = 0U;
-                    continue;
+                    break;
                 }
                 if (stop) {
                     /* 监听态直接输入 quit / exit：结束进程 */
@@ -141,6 +144,13 @@ static void stdio_shell_rx_task(void *arg)
                     (void)fflush(stdout);
                     ros_stop();
                     return;
+                }
+            }
+            if (s_shell != NULL && rs_shell_started(s_shell) && i < n) {
+                /* 口令命中后同一块里剩余的字节交给会话 */
+                if (i + 1 < n) {
+                    rs_shell_feed(s_shell, (const char *)&chunk[i + 1],
+                                  (uint32_t)(n - i - 1));
                 }
             }
         }

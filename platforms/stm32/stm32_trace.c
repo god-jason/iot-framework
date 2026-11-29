@@ -9,8 +9,6 @@
  * （未注册句柄时输出自动丢弃），不会因为 trace 引入额外库依赖。
  */
 
-#if defined(ROS_PLATFORM_STM32)
-
 #include "ros.h"
 #include "common.h"
 
@@ -42,4 +40,3 @@ void ros_port_trace_write(const char *data, uint32_t len)
 void ros_trace_start_file(const char *path) { (void)path; }
 void ros_trace_stop_file(void) {}
 
-#endif /* ROS_PLATFORM_STM32 */

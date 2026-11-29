@@ -128,6 +128,8 @@ struct roshell {
     volatile bool        started;         /* 已作为交互会话启动 */
     volatile bool        finished;        /* 输入任务已退出（可回收） */
     volatile bool        exit_req;        /* exit 命令 / 平台 EOF 请求 */
+    volatile bool        raw;             /* 原始字节模式：不做回显/行编辑/分派
+                                           * （rz/sz 等协议命令接管字节流时置位） */
 };
 
 /* 注册 / 清除命令 hook（hook 传 NULL 清除）；hook 直接收到实例 rs */

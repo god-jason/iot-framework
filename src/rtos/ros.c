@@ -59,8 +59,6 @@ void ros_sched_start(void)
     LOG_I(ROS_TAG, "scheduler start, first task=%s",
               first->name != NULL ? first->name : "?");
 
-    /* 临时诊断：打印上次崩溃前保留在 SRAM 的切换轨迹 */
-    ros_diag_dump();
 
     ros_port_start_first(first);
 

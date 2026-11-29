@@ -13,10 +13,14 @@
 #include "board.h"
 
 #include "ros.h"
-#include "roshell.h"
-#include "roshell_repl.h"
 #include "app.h"
 #include "boot_meta.h"
+
+/*
+ * roshell 启动钩子：应用（app_shell.c）提供强符号；裁剪固件未提供时
+ * 弱符号为 NULL，直接跳过，不链接 roshell。
+ */
+extern int rs_platform_start(const char *version) __attribute__((weak));
 
 /* 芯片头：提供 SCB / NVIC_SystemReset 等 */
 #if defined(ROS_STM32_F1)
@@ -44,7 +48,9 @@ int main(void)
     board_trace_start(115200U);   /* trace 经 USART1/PA9 输出，串口助手 115200 8N1 */
 
     /* roshell 绑定 UART1；printf 由 stm32_syscalls.c 的 _write 同样走 UART1 */
-    (void)rs_platform_start(BOARD_NAME);
+    if (rs_platform_start != NULL) {
+        (void)rs_platform_start(BOARD_NAME);
+    }
 
     /* 注册板级 RTC 后端（硬件优先，否则 1Hz 软件计时）。
      * date 等命令由应用在 app_cmd.c 统一注册（app_cmd_register）。 */

@@ -98,6 +98,9 @@ uint32_t rs_repl_feed(roshell_t *rs, const char *data, uint32_t len)
     if (rs == NULL || !rs->started || data == NULL) {
         return 0U;
     }
+    if (rs->raw) {
+        return 0U;                          /* raw 模式：字节归协议引擎 */
+    }
     /*
      * 先排空整批输入再响应退出请求：EOF 或 exit 可能在本批数据之前到达
      * （例如输入流已关闭但缓冲里还有几行），此时若立即丢弃剩余字节，
@@ -122,6 +125,9 @@ uint32_t rs_repl_poll(roshell_t *rs)
 
     if (rs == NULL || !rs->started) {
         return 0U;
+    }
+    if (rs->raw) {
+        return 0U;                          /* raw 模式：不抢输入流 */
     }
     /* 推进本实例的异步持续命令（'-' 启动），无输入时也要轮转 on_tick */
     rs_cmd_tick_all(rs);
@@ -213,4 +219,81 @@ bool rs_repl_eof(const roshell_t *rs)
 uint32_t rs_repl_line_pending(const roshell_t *rs)
 {
     return (rs != NULL) ? rs->line_len : 0U;
+}
+
+/* ============================== 原始字节模式 ============================== */
+
+void rs_repl_set_raw(roshell_t *rs, bool on)
+{
+    if (rs != NULL) {
+        rs->raw = on;
+    }
+}
+
+bool rs_repl_raw(const roshell_t *rs)
+{
+    return (rs != NULL) && rs->raw;
+}
+
+void rs_repl_raw_purge(roshell_t *rs)
+{
+    if (rs != NULL) {
+        ringbuf_reset(&rs->rx);
+        rs->line_len = 0U;
+        rs->line[0] = '\0';
+        rs->last_cr = false;
+        rs->last_esc = false;
+    }
+}
+
+int rs_repl_raw_read(roshell_t *rs, void *buf, uint32_t len, uint32_t timeout_ms)
+{
+    uint8_t *p = (uint8_t *)buf;
+    uint32_t got = 0U;
+    uint32_t start;
+    uint32_t spin = 0U;
+
+    if (rs == NULL || buf == NULL || len == 0U) {
+        return (int)RS_ERR_PARAM;
+    }
+    /*
+     * 超时用墙钟（ros_port_now_ms）判定：
+     *   - 不能用循环次数：ros_sleep_ms(1) 在 tick 已超前于墙钟时会立即返回；
+     *   - 不能用 tick：PC 模拟端 tick 会成批推进，30s 握手会瞬间耗完。
+     */
+    start = ros_port_now_ms();
+    for (;;) {
+        /*
+         * 只从会话接收缓冲取字节：字节由平台 watcher（stdin/UART 泵）喂入，
+         * raw 模式下它照常喂，只是会话自己不再解析。
+         */
+        if (ringbuf_available(&rs->rx) > 0U) {
+            got += ringbuf_read(&rs->rx, p + got, len - got);
+        }
+        if (ringbuf_available(&rs->rx) > 0U) {
+            got += ringbuf_read(&rs->rx, p + got, len - got);
+        }
+        if (got > 0U) {
+            break;                            /* 有数据就返回，调用方按需继续 */
+        }
+        if ((ros_port_now_ms() - start) >= timeout_ms) {
+            break;
+        }
+        /*
+         * 必须真正阻塞：喂数据的是低优先级 watcher 任务，单纯 yield 不会
+         * 切到它（协作式调度只让给同级/更高优先级）。睡 1ms 让它跑一轮。
+         */
+        spin++;
+        (void)spin;
+        ros_sleep_ms(1U);
+    }
+    return (int)got;                          /* 0 = 超时 */
+}
+
+int rs_repl_raw_write(roshell_t *rs, const void *buf, uint32_t len)
+{
+    if (rs == NULL || buf == NULL) {
+        return (int)RS_ERR_PARAM;
+    }
+    return rs_io_out(rs, (const char *)buf, len);
 }

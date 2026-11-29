@@ -16,8 +16,7 @@
 
 uint32_t rs_shell_process(roshell_t *rs)
 {
-    uint8_t buf[RS_SHELL_RX_MAX];
-    uint32_t n;
+    uint8_t ch;
     uint32_t lines = 0U;
 
     if (rs == NULL || !rs->started) {
@@ -25,9 +24,15 @@ uint32_t rs_shell_process(roshell_t *rs)
     }
     /* 推进本实例的异步持续命令（'-' 启动），保证即使没有输入也在轮转 on_tick */
     rs_cmd_tick_all(rs);
-    n = ringbuf_read(&rs->rx, buf, (uint32_t)sizeof(buf));
-    if (n > 0U) {
-        lines = rs_repl_feed(rs, (const char *)buf, n);
+    /*
+     * 逐字节消费：raw 模式可能在某条命令（rz/sz）执行中打开，此时必须立刻
+     * 停止解析，把还没处理的字节留在环形缓冲里交给协议引擎——如果一次读走
+     * 一大块，剩下的协议数据就会被行编辑器吃掉。
+     */
+    while (!rs->raw && ringbuf_read(&rs->rx, &ch, 1U) == 1U) {
+        if (rs_repl_feed(rs, (const char *)&ch, 1U)) {
+            lines++;
+        }
     }
     if (rs->exit_req) {
         rs->finished = true;        /* 输入任务据此退出 */
@@ -92,6 +97,11 @@ roshell_t *rs_shell_start(const char *version)
         return NULL;
     }
     return rs;
+}
+
+bool rs_shell_raw(const roshell_t *rs)
+{
+    return (rs != NULL) && rs->raw;
 }
 
 bool rs_shell_started(const roshell_t *rs)

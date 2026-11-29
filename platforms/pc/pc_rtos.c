@@ -267,6 +267,12 @@ static uint64_t pc_now_us(void)
 #endif
 }
 
+/* 单调毫秒时钟：超时判定用，走真实时间而非模拟 tick */
+uint32_t ros_port_now_ms(void)
+{
+    return (uint32_t)(pc_now_us() / 1000ULL);
+}
+
 static void pc_sleep_ms(uint32_t ms)
 {
 #if defined(_WIN32)

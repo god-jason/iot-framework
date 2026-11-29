@@ -32,7 +32,7 @@ if is_plat("cross") and ROS_FAMILY == "f4" then
         deps = fw_deps,
         -- F4 默认开启 BOOT_OTA_DEFLATE（见 bootloader/boot_config.h），.ota 用 raw deflate 打包
         ota_compress = true,
-        defines = { "ROS_PLATFORM_STM32", "ROS_STM32_F4", "USE_HAL_DRIVER", ROS_CHIP,
+        defines = { "ROS_STM32_F4", "USE_HAL_DRIVER", ROS_CHIP,
                     "HSE_VALUE=8000000" },
         includedirs = incs,
         ldflags = {

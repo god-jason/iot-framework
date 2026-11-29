@@ -43,7 +43,9 @@ int fan_init(fan_t *fan, const fan_ops_t *ops)
     fan->rpm = 0;
     fan->tach_started = false;
     fan->tach_last_level = 0;
+#ifndef ROS_NO_CMD_AUTO_REGISTER
     fan_cmd_add(fan);
+#endif
     return fan_off(fan);
 }
 

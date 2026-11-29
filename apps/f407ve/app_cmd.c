@@ -32,6 +32,7 @@
 #include "motor_cmd.h"
 #include "servo_cmd.h"
 #include "stepper_cmd.h"
+#include "ymodem_cmd.h"
 #include "app_ml307.h"
 #include "app_master.h"
 
@@ -50,6 +51,9 @@ void app_cmd_register(void)
     motor_cmd_register();               /* motor */
     servo_cmd_register();               /* servo */
     stepper_cmd_register();             /* stepper */
+
+    /* 传输命令 */
+    (void)ymodem_cmd_register();        /* rz / sz */
 
     /* 应用模块命令 */
     app_ml307_register();               /* ml307/sim/ntp/http/net/mqtt */

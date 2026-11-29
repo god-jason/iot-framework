@@ -49,6 +49,29 @@ ros_io_t *rs_repl_out(const roshell_t *rs);
 bool rs_repl_eof(const roshell_t *rs);
 uint32_t rs_repl_line_pending(const roshell_t *rs);
 
+/* ============================== 原始字节模式 ============================== */
+/*
+ * 协议类命令（rz/sz 等）需要独占字节流：进入 raw 后会话不再回显、不做行编辑、
+ * 也不分派命令，字节留在接收环形缓冲里由协议引擎自己取。
+ * 退出 raw 前调用方应 rs_repl_raw_purge() 丢掉残留字节。
+ */
+
+/* 进入 / 退出 raw 模式（可重入计数由调用方自己保证成对） */
+void rs_repl_set_raw(roshell_t *rs, bool on);
+bool rs_repl_raw(const roshell_t *rs);
+
+/* 丢弃已到达但未消费的字节（进入/退出 raw 时清场） */
+void rs_repl_raw_purge(roshell_t *rs);
+
+/*
+ * 从会话接收缓冲取字节：最多等 timeout_ms（按 1ms 让出累加）。
+ * 返回实际读到的字节数（>0）、0 表示超时、<0 参数/状态错误。
+ */
+int rs_repl_raw_read(roshell_t *rs, void *buf, uint32_t len, uint32_t timeout_ms);
+
+/* 直接写会话输出流（NULL 时落到当前任务 stdio） */
+int rs_repl_raw_write(roshell_t *rs, const void *buf, uint32_t len);
+
 #ifdef __cplusplus
 }
 #endif

@@ -29,6 +29,7 @@
 #include "motor_cmd.h"
 #include "servo_cmd.h"
 #include "stepper_cmd.h"
+#include "ymodem_cmd.h"
 #include "app_master.h"
 #include "app_fs.h"
 #include "ros.h"
@@ -68,6 +69,9 @@ void app_cmd_register(void)
     motor_cmd_register();               /* motor */
     servo_cmd_register();               /* servo */
     stepper_cmd_register();             /* stepper */
+
+    /* 传输命令 */
+    (void)ymodem_cmd_register();        /* rz / sz */
 
     /* 应用模块命令 */
     app_master_register();              /* master */

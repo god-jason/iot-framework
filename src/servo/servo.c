@@ -45,7 +45,9 @@ int servo_init(servo_t *servo, const servo_ops_t *ops,
     servo->min_angle = min_angle;
     servo->max_angle = max_angle;
     servo->angle = min_angle;
+#ifndef ROS_NO_CMD_AUTO_REGISTER
     servo_cmd_add(servo);
+#endif
     return 0;
 }
 

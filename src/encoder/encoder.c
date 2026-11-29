@@ -35,7 +35,9 @@ int encoder_init(encoder_t *enc, const encoder_ops_t *ops)
     enc->count = 0;
     enc->last_count = 0;
     enc->speed = 0.0f;
+#ifndef ROS_NO_CMD_AUTO_REGISTER
     encoder_cmd_add(enc);
+#endif
     return 0;
 }
 

@@ -11,7 +11,8 @@
 #include "common.h"
 #include "ros_port.h"
 
-#define ROS_IDLE_STACK_SIZE 1024
+/* 空闲任务只执行 WFI/让出 CPU，512B 栈足够（F1 20KB SRAM 需节省） */
+#define ROS_IDLE_STACK_SIZE 512
 
 ros_task_t *ros_idle_task = NULL;
 

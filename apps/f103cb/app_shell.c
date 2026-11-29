@@ -15,8 +15,6 @@
  * 输入：本任务 hal_uart_receive 轮询读取后 feed
  */
 
-#if defined(ROS_PLATFORM_STM32)
-
 #include "roshell.h"
 #include "roshell_repl.h"
 #include "ros.h"
@@ -155,4 +153,3 @@ int rs_platform_start(const char *version)
     return (s_watch_task != NULL) ? 0 : -1;
 }
 
-#endif /* ROS_PLATFORM_STM32 */

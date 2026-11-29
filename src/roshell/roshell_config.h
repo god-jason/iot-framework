@@ -26,7 +26,9 @@
 #define RS_LINE_SRC_MAX  256U    /* 按行源（文件/流）最大行数 */
 #endif
 #ifndef RS_SHELL_RX_MAX
-#define RS_SHELL_RX_MAX  256U    /* 会话接收环形缓冲字节数 */
+#define RS_SHELL_RX_MAX  2048U   /* 会话接收环形缓冲字节数：
+                                  * 至少容纳一个 YMODEM-1K 包（1029B）+ 余量，
+                                  * 否则 rz/sz 期间喂入的字节会被丢弃 */
 #endif
 #ifndef RS_SHELL_PRIO
 #define RS_SHELL_PRIO    4U      /* 会话输入任务优先级（0 最高） */

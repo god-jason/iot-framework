@@ -61,7 +61,9 @@ int stepper_init(stepper_t *st, const stepper_ops_t *ops)
     st->ramp_pulses_left = 0U;
     st->ramp_pulses_done = 0U;
     (void)ros_sem_init(&st->ramp_done, 0U);
+#ifndef ROS_NO_CMD_AUTO_REGISTER
     stepper_cmd_add(st);
+#endif
     return 0;
 }
 

@@ -61,6 +61,15 @@ void ros_port_idle(void);
 void ros_port_idle_timeout(uint32_t ms);
 
 /*
+ * 单调毫秒时钟（面向墙钟的等待/超时判定）。
+ *   - PC 模拟端：跟随真实时间（与 tick 的模拟推进解耦，超时不会被 tick 批量
+ *     推进"瞬间走完"）；
+ *   - MCU 端：等价于 ros_tick_get()（SysTick 1ms）。
+ * 协议类命令（ymodem 等）用它算超时，不要用 ros_task/ros_sleep 的 tick 计数。
+ */
+uint32_t ros_port_now_ms(void);
+
+/*
  * 请求一次重新调度。
  *   - MCU 端：置位 PendSV，在中断退出后完成切换；
  *   - 协作式 PC 端：空实现。

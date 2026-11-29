@@ -1,7 +1,7 @@
 /*
  * stm32f103cb.ld - STM32F1 128KB Flash 板 App 固件链接脚本（GNU ld）
  *
- * App 区：FLASH 0x08013000 起 52KB；SRAM 20KB @ 0x20000000。
+ * App 区：FLASH 0x08013000 起 100KB；SRAM 20KB @ 0x20000000。
  * Bootloader 占 0x08000000..0x08001FFF（8KB），KV 双区 8KB×2 紧随其后，
  * 升级包区在 0x08006000（52KB）。App 启动时把 SCB->VTOR 指向 App 区基址。
  */
@@ -10,17 +10,17 @@ ENTRY(Reset_Handler)
 
 MEMORY
 {
-    FLASH (rx)  : ORIGIN = 0x08013000, LENGTH = 52K
+    FLASH (rx)  : ORIGIN = 0x08013000, LENGTH = 100K
     RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 20K
 }
 
 /* 主栈（MSP）从 SRAM 顶端向下增长 */
 _estack = ORIGIN(RAM) + LENGTH(RAM);
 
-/* 给 newlib 的 _sbrk 留堆空间（固件不使用 newlib malloc），栈顶预留 1KB 主栈
- * （任务上下文在 PSP，MSP 仅中断使用；省出的 512B 给 TLSF 任务堆） */
+/* 给 newlib 的 _sbrk 留堆空间（固件不使用 newlib malloc），栈顶预留 768B 主栈
+ * （任务上下文在 PSP，MSP 仅中断使用；F1 SRAM 紧张，压到 768B） */
 _Min_Heap_Size  = 0x200;
-_Min_Stack_Size = 0x400;
+_Min_Stack_Size = 0x300;
 
 /* newlib 堆上限：主栈预留区之下，_sbrk 不再越过栈 */
 PROVIDE ( __heap_limit = _estack - _Min_Stack_Size );

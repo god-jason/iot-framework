@@ -36,7 +36,9 @@ int motor_init(motor_t *motor, const motor_ops_t *ops)
     motor->speed = 0;
     motor->max_speed = 1000;
     motor->direction = MOTOR_STOPPED;
+#ifndef ROS_NO_CMD_AUTO_REGISTER
     motor_cmd_add(motor);
+#endif
     return 0;
 }
 

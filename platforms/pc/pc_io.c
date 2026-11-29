@@ -17,6 +17,7 @@
 #if defined(_WIN32)
 #include <conio.h>
 #include <io.h>
+#include <windows.h>
 #else
 #include <errno.h>
 #include <fcntl.h>
@@ -31,7 +32,21 @@ static bool pc_io_stdin_ready(void)
     if (_isatty(_fileno(stdin))) {
         return (_kbhit() != 0);
     }
-    return true;                /* 管道 / 重定向：read 立即返回数据或 EOF */
+    {
+        /*
+         * 管道：先探测可读字节数，别直接 read——Windows 的 _read 在空管道上
+         * 会阻塞，而 PC 移植是单线程 ucontext 调度，阻塞整个进程会让会话
+         * 任务（roshell_io 等）永远得不到执行机会。
+         */
+        HANDLE h = (HANDLE)_get_osfhandle(_fileno(stdin));
+        DWORD avail = 0U;
+
+        if (h != INVALID_HANDLE_VALUE &&
+            PeekNamedPipe(h, NULL, 0U, NULL, &avail, NULL)) {
+            return (avail > 0U);
+        }
+        return true;            /* 文件重定向 / 其它句柄：交给 read 判定 EOF */
+    }
 #else
     fd_set rfds;
     struct timeval tv;
@@ -65,8 +80,24 @@ static int pc_io_read(ros_io_t *io, void *buf, uint32_t len)
         return 1;
     }
     {
-        int n = _read(_fileno(stdin), buf, (unsigned int)len);
+        HANDLE h = (HANDLE)_get_osfhandle(_fileno(stdin));
+        DWORD avail = 0U;
+        int n;
 
+        /*
+         * 只读"当前确实可用"的字节数：请求超过可用时，Windows 的 _read 可能
+         * 一直等到凑满（协作式调度下等于整进程卡死），rz 收 1KB 包就会卡住。
+         */
+        if (h != INVALID_HANDLE_VALUE &&
+            PeekNamedPipe(h, NULL, 0U, NULL, &avail, NULL)) {
+            if (avail == 0U) {
+                return 0;
+            }
+            if (len > avail) {
+                len = avail;
+            }
+        }
+        n = _read(_fileno(stdin), buf, (unsigned int)len);
         return (n > 0) ? n : -1;        /* 0 = EOF */
     }
 #else

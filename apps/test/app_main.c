@@ -109,6 +109,7 @@ void ut_fan(void);
 void ut_roshell(void);
 void ut_roshell_cmd(void);
 void ut_roshell_io(void);
+void ut_ymodem(void);
 void ut_net(void);
 void ut_http(void);
 void ut_mqtt(void);
@@ -209,6 +210,7 @@ void app_main(void *arg)
     ut_roshell();
     ut_roshell_cmd();
     ut_roshell_io();
+    ut_ymodem();
     ut_net();
     ut_http();
     ut_mqtt();

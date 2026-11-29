@@ -11,21 +11,30 @@ if is_plat("cross") and ROS_FAMILY == "f1" then
     if dfp_inc ~= "" then table.insert(incs, dfp_inc) end
     if cmsis_inc ~= "" then table.insert(incs, cmsis_inc) end
 
+    -- 精简固件：不编译 roshell / 文件系统 / 命令注册 / ML307 演示命令
     ros_object("app-f103cb", {
         scope = "none",
-        files = { "app_main.c", "app_cmd.c", "app_uart.c", "app_device.c",
-                  "app_ml307.c", "app_sched.c", "app_shell.c" },
+        files = { "app_main.c", "app_uart.c", "app_device.c", "app_sched.c" },
         defines = { "STM32F10X_MD", "HSE_VALUE=8000000" },
         includedirs = incs,
     })
 
     -- 可烧录固件：框架对象（内核+组件+驱动+第三方+平台）+ 板级对象 + 应用对象
+    -- 精简目标：不编译 roshell / 文件系统 / 网络协议栈 / ML307 演示
+    local skip_deps = {
+        ["ros-roshell"] = true,
+        ["ros-fs"] = true, ["ros-mfs"] = true, ["vendor-littlefs"] = true,
+        ["ros-at"] = true, ["ros-net"] = true, ["ros-mqtt"] = true,
+        ["ros-http"] = true, ["mod-ml307"] = true,
+    }
     local fw_deps = { "plat-board-f103cb", "app-f103cb" }
-    for _, dep in ipairs(ROS_OBJ_CROSS) do table.insert(fw_deps, dep) end
+    for _, dep in ipairs(ROS_OBJ_CROSS) do
+        if not skip_deps[dep] then table.insert(fw_deps, dep) end
+    end
 
     ros_firmware("app-fw-f103cb", {
         deps = fw_deps,
-        defines = { "ROS_PLATFORM_STM32", "ROS_STM32_F1", "STM32F10X_MD",
+        defines = { "ROS_STM32_F1", "STM32F10X_MD",
                     "HSE_VALUE=8000000" },
         includedirs = incs,
         ldflags = {

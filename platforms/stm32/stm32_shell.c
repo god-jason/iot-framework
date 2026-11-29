@@ -20,8 +20,6 @@
  * 此时 rs_platform_start() 返回 -1，不影响内核其余部分。
  */
 
-#if defined(ROS_PLATFORM_STM32)
-
 #include "roshell.h"
 #include "roshell_repl.h"
 #include "ros.h"
@@ -162,4 +160,3 @@ int rs_platform_start(const char *version)
     return (s_watch_task != NULL) ? 0 : -1;
 }
 
-#endif /* ROS_PLATFORM_STM32 */

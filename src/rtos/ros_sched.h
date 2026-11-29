@@ -27,9 +27,6 @@ extern ros_task_t *ros_current_task;
  */
 extern volatile uint8_t ros_switch_pending;
 
-/* 临时诊断：打印上次崩溃前保留在 SRAM 的切换轨迹 */
-void ros_diag_dump(void);
-
 /* 获取当前运行任务，可能为 NULL（尚未启动） */
 ros_task_t *ros_current(void);
 

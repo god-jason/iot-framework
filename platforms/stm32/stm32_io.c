@@ -7,8 +7,6 @@
  * 此时 read/write 返回错误，不影响内核其余部分。
  */
 
-#if defined(ROS_PLATFORM_STM32)
-
 #include "ros.h"
 #include "common.h"
 #include "hal_uart.h"
@@ -92,4 +90,3 @@ void ros_io_platform_init(void)
     ros_io_set_default(ros_io_platform_default());
 }
 
-#endif /* ROS_PLATFORM_STM32 */

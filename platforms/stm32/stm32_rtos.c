@@ -17,10 +17,8 @@
  *   保存最外层进入时的 PRIMASK，退出到最外层时原样恢复，
  *   因此在中断上下文中嵌套调用也不会误开中断。
  *
- * 注意：本文件通过 ROS_PLATFORM_STM32 门控，仅在交叉编译 STM32 时编译。
+ * 本文件只由 platforms/stm32 目标在交叉编译时编入，不再做宏门控。
  */
-
-#if defined(ROS_PLATFORM_STM32)
 
 #include "ros.h"
 #include "common.h"
@@ -394,6 +392,12 @@ void ros_port_idle(void)
     __asm volatile ("wfi");
 }
 
+/* 单调毫秒时钟：MCU 端 tick 本身就是 1ms 墙钟 */
+uint32_t ros_port_now_ms(void)
+{
+    return ros_tick_get();
+}
+
 /*
  * tickless 空闲：把 SysTick 从 1ms 周期临时改成 ms 毫秒的一次性唤醒，
  * 进入 WFI；唤醒后按实际经过时间一次性补偿内核 tick。
@@ -486,4 +490,3 @@ void ros_port_idle_timeout(uint32_t ms)
     }
 }
 
-#endif /* ROS_PLATFORM_STM32 */
