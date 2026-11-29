@@ -19,7 +19,7 @@
     # 原始镜像（不压缩）
     python tools/build_ota.py --bin build/cross/arm/release/f407ve.bin
 
-    # DEFLATE 压缩（Bootloader 需启用 FLASH_OTA_COMPRESS，当前 F407VE）
+    # DEFLATE 压缩（Bootloader 需开启 BOOT_OTA_DEFLATE，F4 默认开启、F1 关闭）
     python tools/build_ota.py --compress \
         --bin build/cross/arm/release/f407ve.bin
 

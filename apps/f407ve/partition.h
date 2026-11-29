@@ -22,7 +22,7 @@
  *   1. 上位机把升级包写入 OTA 区，包格式见 src/fota/fota.h：
  *      32B 包头（魔术字/版本/flags/镜像与负载长度、CRC）+ 负载；
  *   2. Bootloader 每次启动检测 OTA 区包头，有效则擦除 APP 区并写入镜像
- *      （负载为 DEFLATE 时流式解压，见 FLASH_OTA_COMPRESS）；
+ *      （负载为 DEFLATE 时流式解压，开关见 boot_config.h 的 BOOT_OTA_DEFLATE）；
  *   3. 校验通过后擦除 OTA 区；升级中断则包头仍在，下次启动重新升级。
  *
  * 修改后需同步：
@@ -62,12 +62,5 @@
  */
 #define FLASH_OTA_ERASE_FULL                     /* OTA 区按扇区整块擦除 */
 #define FLASH_PROGRESS_STEP      (16U * 1024U)   /* 写入进度点间隔 */
-
-/*
- * Bootloader 支持 DEFLATE 压缩升级包（负载为 raw deflate 时流式解压到
- * APP 区）。解压需要 32KB 回退窗口 + Huffman 表，F407 的 128KB SRAM 足够；
- * F103（20KB SRAM / 8KB Bootloader Flash）不启用。
- */
-#define FLASH_OTA_COMPRESS
 
 #endif /* BOARD_PARTITION_H */

@@ -130,8 +130,8 @@ def main() -> int:
     ap.add_argument("--slot-size", type=lambda s: int(s, 0), default=DEFAULT_SLOT_SIZE,
                     help="OTA 区容量（字节，含 32B 包头），用于长度合法性检查")
     ap.add_argument("--compress", action="store_true",
-                    help="用 raw deflate 压缩负载（需 Bootloader 启用 FLASH_OTA_COMPRESS，"
-                         "当前仅 F407VE）")
+                    help="用 raw deflate 压缩负载（需 Bootloader 开启 BOOT_OTA_DEFLATE，"
+                         "F4 默认开启、F1 关闭）")
     ap.add_argument("--chunk", type=int, default=64,
                     help="发送分片大小（字节）；Bootloader 缓冲为 64B，且写 Flash 期间不接收，"
                          "分片不要超过 64")

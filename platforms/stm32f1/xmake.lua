@@ -38,6 +38,8 @@ if is_plat("cross") and ROS_FAMILY == "f1" then
         scope = "none",
         files = { path.join(app_dir, "startup_stm32f10x_md.S"), "board_flash.c",
                   path.join(ROS_ROOT, "platforms/stm32/bootloader/bootloader.c"),
+                  path.join(ROS_ROOT, "platforms/stm32/bootloader/boot_uart.c"),
+                  path.join(ROS_ROOT, "platforms/stm32/bootloader/boot_ota.c"),
                   path.join(ROS_ROOT, "platforms/stm32/bootloader/boot_kv.c"),
                   path.join(ROS_ROOT, "platforms/stm32/bootloader/boot_meta.c"),
                   path.join(ROS_ROOT, "platforms/stm32/bootloader/boot_mem.c"),

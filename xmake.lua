@@ -230,7 +230,7 @@ local function ros_cross_defines(extra)
         add_defines("NET_STREAM_TX_MAX=64", "NET_STREAM_RX_MAX=64")
         -- F1 堆紧张：调度器任务表只需 3 个槽位，减半降低堆占用
         add_defines("SCHEDULER_MAX_ENTRIES=4")
-        add_cflags("-Oz", { force = true })
+        add_cflags("-Os", { force = true })
     elseif family == "f4" or family == "h7" then
         -- F4/H7 SRAM 充足：内核 TLSF 堆从默认 32KB 调到 64KB
         add_defines("ROS_MEM_HEAP_SIZE=65536")
@@ -500,7 +500,7 @@ function ros_firmware(name, opts)
         add_cflags("-ffunction-sections", "-fdata-sections", { force = true })
         add_cflags("-g", { force = true })
         if family == "f1" then
-            add_cflags("-Oz", { force = true })
+            add_cflags("-Os", { force = true })
         end
         ros_enable_mapfile()
         for _, dep in ipairs(opts.deps or {}) do
