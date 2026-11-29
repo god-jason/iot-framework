@@ -57,7 +57,7 @@ ROFS 是面向 MCU 的**只读静态资源文件系统**：
 | [rofs_file.c](../src/rofs/rofs_file.c) | 路径校验、顺序查找、open/read/seek/tell/size/eof/exists/stat |
 | [rofs_dir.c](../src/rofs/rofs_dir.c) | 基于路径前缀的 opendir/readdir/rewinddir/closedir |
 | [crc32.c](../src/crypto/crc32.c) | CRC-32/ISO-HDLC（与 `zlib.crc32` 一致） |
-| [rofs_test.c](../src/rofs/rofs_test.c) | RAM 镜像单元测试（仅 host `ros-test`） |
+| [rofs_test.c](../src/rofs/rofs_test.c) | RAM 镜像单元测试（仅 host `app-test`） |
 | [make_rofs.py](../tools/make_rofs.py) | 目录打包、镜像查看、提取与校验 |
 
 模块关系：
@@ -412,8 +412,12 @@ python tools/make_rofs.py verify ./resource.bin
 
 ### 8.2 烧写到 Flash
 
-把 `resource.bin` 烧写到预留分区（例如 `0x08040000` 或 SPI Flash 的
-某个偏移），分区大小不小于镜像大小。
+把 `resource.bin` 烧写到预留分区（例如 SPI Flash 的某个偏移，或片内 Flash
+未被 Bootloader/KV/日志/APP/OTA 占用的区域），分区大小不小于镜像大小。
+
+> 注意：片内 Flash 的地址取决于具体分区表。以 `apps/f407ve/partition.h` 为例，
+> `0x08010000`~`0x0803FFFF` 是 OTA 区、`0x08040000`~`0x0807FFFF` 是 APP 区，
+> 都被占用，不能再放 rofs 镜像。
 
 ### 8.3 MCU 端挂载
 
@@ -463,7 +467,7 @@ void app_resource_init(void)
 | rofs/dir-sub | 多级目录遍历、缺失目录 |
 | rofs/corrupt | Body CRC 损坏、魔数错误、END 错误、恢复挂载 |
 
-`ros-test` 结果以 CI 实际输出为准。
+`app-test` 结果以 CI 实际输出为准。
 
 Python 工具额外验证：
 

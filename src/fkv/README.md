@@ -277,7 +277,7 @@ ARM Cortex-M4（`-Os`）实测：
 - 只读挂载
 
 ```bash
-xmake build ros-test && xmake run ros-test
+xmake build app-test && xmake run app-test
 ```
 
 也可直接用主机编译器单独做语法检查（组件不依赖平台层）：

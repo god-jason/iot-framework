@@ -1,6 +1,6 @@
 -- apps/f407ve/xmake.lua - F407VE + ML307 应用、固件与 Bootloader
 --
--- 目标命名：ros-app-* 应用对象、ros-fw-* 可烧录固件（-boot 后缀是 Bootloader）。
+-- 目标命名：app-* 应用对象、app-fw-* 可烧录固件（-boot 后缀是 Bootloader）。
 if is_plat("cross") and ROS_FAMILY == "f4" then
     local app_dir = path.join(ROS_ROOT, "apps/f407ve")
     local board_dir = path.join(ROS_ROOT, "platforms/stm32f4")
@@ -15,7 +15,7 @@ if is_plat("cross") and ROS_FAMILY == "f4" then
 
     local hal_ok = (ROS_HAL_SRC ~= "" and os.isdir(ROS_HAL_SRC))
 
-    ros_object("ros-app-f407ve", {
+    ros_object("app-f407ve", {
         scope = "none",
         files = { "app_main.c", "app_cmd.c", "app_config.c", "app_device.c",
                   "app_fs.c", "app_ml307.c", "app_master.c", "app_stress.c",
@@ -25,10 +25,10 @@ if is_plat("cross") and ROS_FAMILY == "f4" then
     })
 
     -- 可烧录固件：框架对象（内核+组件+HAL 子集+平台）+ 板级对象 + 应用对象
-    local fw_deps = { "ros-plat-f407ve", "ros-app-f407ve" }
+    local fw_deps = { "plat-board-f407ve", "app-f407ve" }
     for _, dep in ipairs(ROS_OBJ_CROSS) do table.insert(fw_deps, dep) end
 
-    ros_firmware("ros-fw-f407ve", {
+    ros_firmware("app-fw-f407ve", {
         deps = fw_deps,
         -- 本板 partition.h 启用 FLASH_OTA_COMPRESS，.ota 用 raw deflate 打包
         ota_compress = true,
@@ -44,16 +44,16 @@ if is_plat("cross") and ROS_FAMILY == "f4" then
         },
         after_load = function (target)
             if not hal_ok then
-                cprint("${yellow}[ros-fw-f407ve] 未找到 Cube HAL 源码，请用 " ..
+                cprint("${yellow}[app-fw-f407ve] 未找到 Cube HAL 源码，请用 " ..
                        "--cube_hal_dir=<.../STM32F4xx_HAL_Driver> 指定${clear}")
             end
-            cprint("${dim}[ros-fw-f407ve] chip=" .. chip .. "${clear}")
+            cprint("${dim}[app-fw-f407ve] chip=" .. chip .. "${clear}")
         end,
     })
 
     -- Bootloader 固件（不依赖内核与 libc）
-    ros_bootloader("ros-fw-f407ve-boot", {
-        deps = { "ros-boot-f407ve", "ros-src-fkv" },
+    ros_bootloader("app-fw-f407ve-boot", {
+        deps = { "plat-boot-f407ve", "ros-fkv" },
         defines = { ROS_CHIP, "HSE_VALUE=8000000" },
         includedirs = incs,
         ldflags = {

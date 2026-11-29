@@ -1,5 +1,5 @@
 -- vendor/cjson/xmake.lua - cJSON
-ros_object("ros-vendor-cjson", {
+ros_object("vendor-cjson", {
     scope = "both",
     files = { "*.c" },
 })

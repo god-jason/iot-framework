@@ -38,7 +38,7 @@ if is_plat("cross") and ROS_FAMILY == "f4" then
             table.insert(hal_files, sys_src)
         end
 
-        ros_object("ros-hal-stm32f4", {
+        ros_object("plat-hal-stm32f4", {
             scope = "cross",
             files = hal_files,
             defines = { "USE_HAL_DRIVER", ROS_CHIP, "HSE_VALUE=8000000" },
@@ -48,7 +48,7 @@ if is_plat("cross") and ROS_FAMILY == "f4" then
 
     -- 外设适配模块（板级文件由下方 board 目标单独编译）
     if hal_ok then
-        ros_object("ros-platform-stm32f4", {
+        ros_object("plat-stm32f4", {
             scope = "cross",
             files = { "*.c" },
             exclude = { "board.c", "board_flash.c", "board_rtc.c" },
@@ -58,7 +58,7 @@ if is_plat("cross") and ROS_FAMILY == "f4" then
     end
 
     -- App 板级对象（共享 boot/config/ota 实现依赖本板 partition.h，故在此编译）
-    ros_object("ros-plat-f407ve", {
+    ros_object("plat-board-f407ve", {
         scope = "none",
         files = { "board.c", "board_flash.c", "board_rtc.c",
                   path.join(app_dir, "startup_stm32f407.S"),
@@ -72,7 +72,7 @@ if is_plat("cross") and ROS_FAMILY == "f4" then
     })
 
     -- Bootloader 板级对象（-nostdlib：boot_mem.c 提供最小 libc 子集）
-    ros_object("ros-boot-f407ve", {
+    ros_object("plat-boot-f407ve", {
         scope = "none",
         files = { path.join(app_dir, "startup_stm32f407.S"), "board_flash.c",
                   path.join(ROS_ROOT, "platforms/stm32/bootloader/bootloader.c"),

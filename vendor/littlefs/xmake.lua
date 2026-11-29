@@ -1,6 +1,6 @@
 -- vendor/littlefs/xmake.lua - littlefs v2.9.3（嵌入式裁剪配置）
 -- 参与默认构建，由内核堆后端提供分配器；未被 VFS 引用时链接期会被 gc-sections 丢弃。
-ros_object("ros-vendor-littlefs", {
+ros_object("vendor-littlefs", {
     scope = "both",
     files = { "lfs.c", "lfs_util.c" },
     cflags = { "-include", "ros_mem.h" },

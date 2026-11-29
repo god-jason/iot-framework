@@ -12,7 +12,7 @@ if is_plat("cross") and ROS_FAMILY == "h7" then
     if cmsis_dev ~= "" then table.insert(incs, cmsis_dev) end
     if ROS_CMSIS_INC ~= "" then table.insert(incs, ROS_CMSIS_INC) end
 
-    ros_object("ros-platform-stm32h7", {
+    ros_object("plat-stm32h7", {
         scope = "cross",
         files = { "*.c" },
         defines = { "USE_HAL_DRIVER", ROS_CHIP },

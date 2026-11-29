@@ -1,2 +1,2 @@
 -- src/fan/xmake.lua
-ros_object("ros-src-fan", { scope = "both", files = { "*.c" } })
+ros_object("ros-fan", { scope = "both", files = { "*.c" } })

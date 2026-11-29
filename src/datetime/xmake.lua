@@ -1,2 +1,2 @@
 -- src/datetime/xmake.lua
-ros_object("ros-src-datetime", { scope = "both", files = { "*.c" } })
+ros_object("ros-datetime", { scope = "both", files = { "*.c" } })

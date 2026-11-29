@@ -1,2 +1,2 @@
 -- src/planner/xmake.lua
-ros_object("ros-src-planner", { scope = "both", files = { "*.c" } })
+ros_object("ros-planner", { scope = "both", files = { "*.c" } })

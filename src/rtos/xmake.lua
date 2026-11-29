@@ -1,5 +1,5 @@
--- src/rtos/xmake.lua - 实时内核（目标：ros-src-rtos）
-ros_object("ros-src-rtos", {
+-- src/rtos/xmake.lua - 实时内核（目标：ros-rtos）
+ros_object("ros-rtos", {
     scope = "both",
     files = { "*.c" },
 })

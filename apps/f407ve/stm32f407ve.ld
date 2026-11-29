@@ -1,16 +1,16 @@
 /*
  * stm32f407ve.ld - STM32F407VE APP 区固件链接脚本（GNU ld）
  *
- * APP 区：FLASH 0x08010000 起 192KB（S4 64KB + S5 128KB）；SRAM 128KB @0x20000000。
- * 前部为 Bootloader / KV 双区 / 错误日志，OTA 区 0x08040000 存放升级包
- * （S6+S7 共 256KB）。
+ * APP 区：FLASH 0x08040000 起 256KB（S6+S7 各 128KB）；SRAM 128KB @0x20000000。
+ * 前部为 Bootloader / KV 双区 / 错误日志，OTA 区 0x08010000 存放升级包
+ * （S4 64KB + S5 128KB 共 192KB）。
  */
 
 ENTRY(Reset_Handler)
 
 MEMORY
 {
-    FLASH (rx)  : ORIGIN = 0x08010000, LENGTH = 192K
+    FLASH (rx)  : ORIGIN = 0x08040000, LENGTH = 256K
     RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 128K
 }
 

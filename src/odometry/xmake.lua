@@ -1,2 +1,2 @@
 -- src/odometry/xmake.lua
-ros_object("ros-src-odometry", { scope = "both", files = { "*.c" } })
+ros_object("ros-odometry", { scope = "both", files = { "*.c" } })

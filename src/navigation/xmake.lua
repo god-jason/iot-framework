@@ -1,2 +1,2 @@
 -- src/navigation/xmake.lua
-ros_object("ros-src-navigation", { scope = "both", files = { "*.c" } })
+ros_object("ros-navigation", { scope = "both", files = { "*.c" } })

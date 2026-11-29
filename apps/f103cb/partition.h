@@ -8,8 +8,8 @@
  * 1     Bootloader        0x08000000      8KB
  * 2     KV 区 A           0x08002000      8KB
  * 3     KV 区 B           0x08004000      8KB
- * 4     主程序 App        0x08006000      52KB
- * 5     升级包 OTA        0x08013000      52KB
+ * 4     升级包 OTA        0x08006000      52KB
+ * 5     主程序 App        0x08013000      52KB
  *
  * KV 区由 src/fkv 使用（双区滚动日志、掉电安全）：
  *   - A/B 两区轮流追加，写满后把有效记录搬到另一区并擦除旧区；
@@ -23,8 +23,8 @@
  *   3. 校验通过后擦除 OTA 区；升级中断则包头仍在，下次启动重新升级。
  *
  * 修改后需同步：
- *   - apps/f103cb/stm32f103cb.ld（App=0x08006000，52KB）/ bootloader.ld
- *   - board.h 的 BOARD_APP_VECTOR_BASE=0x08006000U
+ *   - apps/f103cb/stm32f103cb.ld（App=0x08013000，52KB）/ bootloader.ld
+ *   - board.h 的 BOARD_APP_VECTOR_BASE=0x08013000U
  */
 
 #define FLASH_ROM_BASE               0x08000000U
@@ -35,10 +35,10 @@
 #define FLASH_KV_BASE1           0x08004000U
 #define FLASH_KV_SIZE            (8U * 1024U)
 
-#define FLASH_APP_BASE           0x08006000U
+#define FLASH_APP_BASE           0x08013000U
 #define FLASH_APP_SIZE           (52U * 1024U)
 
-#define FLASH_OTA_BASE           0x08013000U
+#define FLASH_OTA_BASE           0x08006000U
 #define FLASH_OTA_SIZE           (52U * 1024U)
 
 /* ---- 共享 boot_meta 使用的板级参数 ---- */

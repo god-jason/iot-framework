@@ -1,2 +1,2 @@
 -- src/scheduler/xmake.lua
-ros_object("ros-src-scheduler", { scope = "both", files = { "*.c" } })
+ros_object("ros-scheduler", { scope = "both", files = { "*.c" } })

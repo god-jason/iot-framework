@@ -32,7 +32,7 @@ if is_plat("cross") then
         end
     end
 
-    ros_object("ros-platform-stm32", {
+    ros_object("plat-stm32", {
         scope = "cross",
         files = files,
         exclude = exclude,

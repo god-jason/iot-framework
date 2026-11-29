@@ -1,2 +1,2 @@
 -- src/fota/xmake.lua
-ros_object("ros-src-fota", { scope = "both", files = { "*.c" } })
+ros_object("ros-fota", { scope = "both", files = { "*.c" } })

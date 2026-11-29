@@ -1,2 +1,2 @@
 -- src/stepper/xmake.lua
-ros_object("ros-src-stepper", { scope = "both", files = { "*.c" } })
+ros_object("ros-stepper", { scope = "both", files = { "*.c" } })

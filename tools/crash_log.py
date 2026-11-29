@@ -127,7 +127,8 @@ def find_addr2line(explicit: str | None) -> str:
 
 def default_elf(slot: str | None) -> str:
     # 不同芯片的崩溃记录必须用对应 ELF 解析，否则地址全部错位
-    name = "f407ve.elf" if slot and "f4" in slot.lower() else "f103cb.elf"
+    name = ("app-fw-f407ve.elf" if slot and "f4" in slot.lower()
+            else "app-fw-f103cb.elf")
     print(f"[提示] 使用默认 ELF: {name}（非对应芯片请用 --elf 指定）")
     return os.path.join(DEFAULT_BUILD_DIR, name)
 

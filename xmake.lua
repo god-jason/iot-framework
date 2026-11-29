@@ -4,44 +4,41 @@
     主机（Windows / Linux）：
         xmake f -c                          # 重新配置（自动识别主机平台）
         xmake b -r                          # 全量构建
-        xmake r ros-test                    # 运行单元测试
-        xmake b ros-demo                    # 只构建综合示例
-        xmake b ros-shell                   # 只构建 Shell 交互示例
+        xmake r app-test                    # 运行单元测试
+        xmake b app-demo                    # 只构建综合示例
+        xmake b app-shell                   # 只构建 Shell 交互示例
 
     STM32（arm-none-eabi-gcc）：
         # F1 固件（纯寄存器，不需要 Cube HAL）
         xmake f -p cross --stm32_family=f1 --cube_hal_dir="" ^
                 --sdk=C:\xpack-arm-none-eabi-gcc-15.2.1-1.1 ^
                 --bin=C:\xpack-arm-none-eabi-gcc-15.2.1-1.1\bin -c
-        xmake b f103cb
+        xmake b app-fw-f103cb
 
         # F4 固件（需要 Cube HAL 源码）
         xmake f -p cross --stm32_family=f4 --stm32_chip=STM32F407xx ^
                 --cube_hal_dir=C:\path\to\STM32F4xx_HAL_Driver ^
                 --sdk=... --bin=... -c
-        xmake b f407ve
+        xmake b app-fw-f407ve
 
-    目录结构（每个子目录一个独立 target）：
-        src/rtos/    -> ros-src-rtos（实时内核）
+    目录结构（每个子目录一个独立 target，前缀按目录区分）：
+        src/rtos/    -> ros-rtos（实时内核）
         src/hal/     -> 硬件抽象接口（仅头文件，无独立目标）
-        src/<x>/     -> ros-src-<x>（业务/算法组件）
-        vendor/<x>/  -> ros-vendor-<x>
-        drivers/     -> ros-drivers（静态库，按需链接）
-        modules/<x>/ -> ros-module-<x>
-        platforms/<x>/ -> 库目标（ros-platform-<x> / 板级对象库）
-        apps/<x>/    -> 最终可执行目标（PC 程序、嵌入式固件与 Bootloader）
+        src/<x>/     -> ros-<x>（业务/算法组件）
+        vendor/<x>/  -> vendor-<x>
+        drivers/     -> drv-lib（静态库，按需链接）
+        modules/<x>/ -> mod-<x>
+        platforms/<x>/ -> plat-<x>（平台层）/ plat-board-<x>（板级）/ plat-boot-<x>（Bootloader 板级）
+        apps/<x>/    -> app-<x>（应用对象）/ app-fw-<x>（固件）/ app-fw-<x>-boot（Bootloader 固件）
 
-    目标命名统一为 ros-<角色>-<名称>：
-        ros-src-rtos / ros-drivers                      内核 / 驱动
-        ros-src-<x> / ros-vendor-<x> / ros-module-<x>  组件 / 第三方 / 外设模块
-        ros-platform-<x>                            平台层（pc / stm32f1 / stm32f4 / stm32h7 / avr）
-        ros-plat-<x> / ros-boot-<x>                板级对象 / Bootloader 板级对象
-        ros-hal-stm32f4                             Cube HAL 子集
-        ros-lib-pc / ros-lib-stm32                  聚合静态库（主机 / 交叉，供外部工程）
-        ros-demo / ros-shell / ros-test / ros-timing 主机可执行程序
-        ros-fw-f103cb / ros-fw-f407ve               可烧录固件（elf/hex/bin/ota）
-        ros-fw-*-boot                               Bootloader 固件
-        ros-app-<x>                                 应用对象（固件内部使用）
+    命名规则：<目录前缀>-<名称>
+        ros-*          src/            内核与组件（ros-rtos / ros-fs / ros-roshell ...）
+        vendor-*       vendor/         第三方库（vendor-cjson / vendor-tlsf ...）
+        drv-*          drivers/        外设驱动（drv-lib）
+        mod-*          modules/        外设模块（mod-ml307）
+        plat-*         platforms/      平台层与板级（plat-pc / plat-board-f407ve / plat-hal-stm32f4）
+        app-*          apps/           应用（app-demo / app-fw-f407ve / app-fw-f407ve-boot）
+        ros-lib-*      根脚本          聚合静态库（ros-lib-pc / ros-lib-stm32，供外部工程）
 ]]
 
 add_rules("mode.debug", "mode.release")
@@ -443,10 +440,10 @@ function ros_object(name, opts)
 end
 
 -- 主机可执行目标：统一入口，应用只给文件与专属宏/依赖
---   name          目标名（ros-demo / ros-shell / ros-test / ros-timing）
+--   name          目标名（app-demo / app-shell / app-test / app-timing）
 --   opts.files    源文件列表（默认 {"app_main.c"}）
 --   opts.defines  额外宏（如 ROS_PC_REAL_TIME / RS_MATH_ENABLE=1）
---   opts.deps     额外依赖目标（默认自动依赖 ros-lib-pc + ros-plat-pc）
+--   opts.deps     额外依赖目标（默认自动依赖 ros-lib-pc + plat-board-pc）
 function ros_host_app(name, opts)
     opts = opts or {}
     target(name)
@@ -468,7 +465,7 @@ function ros_host_app(name, opts)
         for _, dep in ipairs(ROS_OBJ_HOST) do
             add_deps(dep)
         end
-        add_deps("ros-plat-pc")
+        add_deps("plat-board-pc")
         for _, dep in ipairs(opts.deps or {}) do
             add_deps(dep)
         end
@@ -586,10 +583,10 @@ if not is_plat("cross") then
         set_warnings("all")
         add_cflags("-Wextra", "-Wshadow", "-Wformat=2", { force = true })
         ros_host_defines()
-        -- 与 ros-src-roshell 主机配置保持一致，避免同一份源码两套语义
+        -- 与 ros-roshell 主机配置保持一致，避免同一份源码两套语义
         add_defines("RS_MATH_ENABLE=1")
         -- 复用子目录对象目标：各目标已用 ros_exclude_tests() 排除测试，
-        -- 且 ros-platform-pc 已排除 pc_shell.c / pc_main.c；避免重复编译。
+        -- 且 plat-pc 已排除 pc_shell.c / pc_main.c；避免重复编译。
         for _, dep in ipairs(ROS_OBJ_HOST) do
             add_deps(dep)
         end

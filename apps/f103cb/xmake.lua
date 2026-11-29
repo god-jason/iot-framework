@@ -1,6 +1,6 @@
 -- apps/f103cb/xmake.lua - F103CB + ML307 应用、固件与 Bootloader
 --
--- 目标命名：ros-app-* 应用对象、ros-fw-* 可烧录固件（-boot 后缀是 Bootloader）。
+-- 目标命名：app-* 应用对象、app-fw-* 可烧录固件（-boot 后缀是 Bootloader）。
 if is_plat("cross") and ROS_FAMILY == "f1" then
 
     local app_dir = path.join(ROS_ROOT, "apps/f103cb")
@@ -11,7 +11,7 @@ if is_plat("cross") and ROS_FAMILY == "f1" then
     if dfp_inc ~= "" then table.insert(incs, dfp_inc) end
     if cmsis_inc ~= "" then table.insert(incs, cmsis_inc) end
 
-    ros_object("ros-app-f103cb", {
+    ros_object("app-f103cb", {
         scope = "none",
         files = { "app_main.c", "app_cmd.c", "app_uart.c", "app_device.c",
                   "app_ml307.c", "app_sched.c", "app_shell.c" },
@@ -20,10 +20,10 @@ if is_plat("cross") and ROS_FAMILY == "f1" then
     })
 
     -- 可烧录固件：框架对象（内核+组件+驱动+第三方+平台）+ 板级对象 + 应用对象
-    local fw_deps = { "ros-plat-f103cb", "ros-app-f103cb" }
+    local fw_deps = { "plat-board-f103cb", "app-f103cb" }
     for _, dep in ipairs(ROS_OBJ_CROSS) do table.insert(fw_deps, dep) end
 
-    ros_firmware("ros-fw-f103cb", {
+    ros_firmware("app-fw-f103cb", {
         deps = fw_deps,
         defines = { "ROS_PLATFORM_STM32", "ROS_STM32_F1", "STM32F10X_MD",
                     "HSE_VALUE=8000000" },
@@ -36,18 +36,18 @@ if is_plat("cross") and ROS_FAMILY == "f1" then
         },
         after_load = function (target)
             if dfp_inc == "" or cmsis_inc == "" then
-                cprint("${yellow}[ros-fw-f103cb] 未找到 Keil STM32F1xx_DFP 或 CMSIS pack，" ..
+                cprint("${yellow}[app-fw-f103cb] 未找到 Keil STM32F1xx_DFP 或 CMSIS pack，" ..
                        "请用 --dfp_inc / --cmsis_inc 指定头文件目录${clear}")
             else
-                cprint("${dim}[ros-fw-f103cb] DFP: " .. dfp_inc .. "${clear}")
-                cprint("${dim}[ros-fw-f103cb] CMSIS: " .. cmsis_inc .. "${clear}")
+                cprint("${dim}[app-fw-f103cb] DFP: " .. dfp_inc .. "${clear}")
+                cprint("${dim}[app-fw-f103cb] CMSIS: " .. cmsis_inc .. "${clear}")
             end
         end,
     })
 
     -- Bootloader 固件（不依赖内核与 libc：boot_mem.c 提供最小实现）
-    ros_bootloader("ros-fw-f103cb-boot", {
-        deps = { "ros-boot-f103cb", "ros-src-fkv" },
+    ros_bootloader("app-fw-f103cb-boot", {
+        deps = { "plat-boot-f103cb", "ros-fkv" },
         defines = { "STM32F10X_MD", "HSE_VALUE=8000000" },
         includedirs = incs,
         ldflags = {

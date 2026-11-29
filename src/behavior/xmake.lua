@@ -1,2 +1,2 @@
 -- src/behavior/xmake.lua
-ros_object("ros-src-behavior", { scope = "both", files = { "*.c" } })
+ros_object("ros-behavior", { scope = "both", files = { "*.c" } })

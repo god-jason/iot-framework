@@ -42,7 +42,7 @@ MFS（Record-Oriented File System）是一个面向 SPI NOR / 内部 Flash 的�
 | `mfs_file.c` | 文件打开/读写/seek/truncate，Chunk 读写策略 |
 | `mfs_gc.c` | 有效记录判定、牺牲块选择、有效记录复制、GC 主流程 |
 | `mfs_maint.c` | GC 公开接口、磨损统计、坏块标记、事务占位、错误字符串 |
-| `mfs_test.c` | RAM 块设备上的 20 组单元测试（仅 host `ros-test`） |
+| `mfs_test.c` | RAM 块设备上的 20 组单元测试（仅 host `app-test`） |
 
 依赖方向：
 
@@ -474,7 +474,7 @@ Flash 剩余约 29.5KB（131,072 - 101,572）。
 | mfs/bad-skip-gc | GC 不选中/不擦除坏块 |
 | mfs/bad-erase-fail | 格式化擦除失败自动标坏并继续 |
 
-回归结果以 `xmake r ros-test` / CI 实际输出为准。
+回归结果以 `xmake r app-test` / CI 实际输出为准。
 
 ---
 
