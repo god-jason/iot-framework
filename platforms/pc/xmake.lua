@@ -4,6 +4,9 @@
 --   plat-board-pc   板级入口（pc_main.c：main + app 任务创建），由可执行目标依赖
 --   plat-pc 平台层（时钟/调度/IO 模拟），由 ros-lib-pc 聚合
 if not is_plat("cross") then
+    -- 版本信息里的平台名取 platforms 下的子目录名
+    ROS_PLATFORM_NAME = "pc"
+
     -- PC 入口（main + app 任务创建），供各主机可执行目标依赖
     ros_object("plat-board-pc", {
         scope = "none",

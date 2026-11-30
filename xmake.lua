@@ -93,6 +93,31 @@ option("log_level")
     set_description("全局日志级别；必须作用于每个编译单元（不能只在 binary 目标上定义）")
 option_end()
 
+option("compiler_name")
+    set_default("GCC")
+    set_description("版本信息中的编译器标识（COMPILER 宏，可按需带版本号）")
+option_end()
+
+option("project_name")
+    set_default("")
+    set_description("强制覆盖版本信息中的项目名（PROJECT 宏）；留空则用 apps 子目录名")
+option_end()
+
+option("project_version")
+    set_default("")
+    set_description("强制覆盖版本信息中的版本号（VERSION 宏）；留空则用 apps 子目录默认值")
+option_end()
+
+option("license")
+    set_default("MIT")
+    set_description("版本信息中的许可证（LICENSE 宏）")
+option_end()
+
+option("copyright")
+    set_default("Copyright (c) 2026 zgwit Ltd")
+    set_description("版本信息中的版权声明（COPYRIGHT 宏）")
+option_end()
+
 -- ============================================================================
 -- 工具链
 -- ============================================================================
@@ -137,6 +162,13 @@ ROS_HAL_INC    = (hal_root ~= "") and path.join(hal_root, "Inc") or ""
 ROS_HAL_SRC    = (hal_root ~= "") and path.join(hal_root, "Src") or ""
 ROS_FAMILY     = family
 ROS_CHIP       = chip
+
+-- 版本信息宏：
+--   COMPILER / LICENSE / COPYRIGHT 全局注入；
+--   PROJECT / VERSION 由 apps/<name>/xmake.lua 指定；
+--   PLATFORM 由 platforms/<name>/xmake.lua 指定。
+ROS_COMPILER = get_config("compiler_name") or "GCC"
+ROS_PLATFORM_NAME = nil
 
 -- 在 Keil / CMSIS pack 的常见安装位置查找已安装的版本目录
 local function ros_find_pack_version(rel)
@@ -382,6 +414,10 @@ local function ros_target_common(opts)
     -- 全局宏：写在二进制目标（ros_firmware）上的 add_defines 不会传递给任何 .c，
     -- 因此日志级别在这里统一注入到每个目录/应用对象目标。
     add_defines("LOG_LEVEL=LOG_LEVEL_" .. string.upper(get_config("log_level") or "info"))
+    add_defines("COMPILER=\"" .. ROS_COMPILER .. "\"")
+    add_defines("LICENSE=\"" .. (get_config("license") or "MIT") .. "\"")
+    add_defines("COPYRIGHT=\"" ..
+                (get_config("copyright") or "Copyright (c) 2026 zgwit Ltd") .. "\"")
     add_includedirs(ROS_INCLUDEDIRS)
     if opts and opts.includedirs then
         add_includedirs(opts.includedirs)
@@ -459,6 +495,10 @@ function ros_host_app(name, opts)
         set_warnings("all")
         add_cflags("-Wextra", "-Wshadow", "-Wformat=2", { force = true })
         ros_host_defines()
+        add_defines("COMPILER=\"" .. ROS_COMPILER .. "\"")
+        add_defines("LICENSE=\"" .. (get_config("license") or "MIT") .. "\"")
+        add_defines("COPYRIGHT=\"" ..
+                    (get_config("copyright") or "Copyright (c) 2026 zgwit Ltd") .. "\"")
         if opts.defines then
             add_defines(opts.defines)
         end

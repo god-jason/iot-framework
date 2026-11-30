@@ -5,8 +5,11 @@
  * version.h - 版本 / 构建信息注册表
  *
  * 每条信息为 (name, value) 字符串对，内部用 vec_t 动态保存：
- *   - 内核版本、roshell 版本、编译时间、编译器、平台、授权等在首次使用时
- *     自动注册（version_init）；
+ *   - 内核版本、roshell 版本、编译时间等内置项在首次使用时自动注册
+ *     （version_init）；
+ *   - project / version / compiler / platform / license / copyright 由 xmake
+ *     通过 PROJECT、VERSION、COMPILER、PLATFORM、LICENSE、COPYRIGHT 宏注入，
+ *     同样由 version_init 统一注册；
  *   - 业务/模块可通过 version_register() 追加自己的版本信息；
  *   - version_print() 逐行输出，默认 app_main() 会调用它。
  *
@@ -20,6 +23,30 @@
 
 #ifdef __cplusplus
 extern "C" {
+#endif
+
+#ifndef PROJECT
+#define PROJECT "robotos"
+#endif
+
+#ifndef VERSION
+#define VERSION "0.0.1"
+#endif
+
+#ifndef COMPILER
+#define COMPILER "gcc"
+#endif
+
+#ifndef PLATFORM
+#define PLATFORM "stm32"
+#endif
+
+#ifndef LICENSE
+#define LICENSE     "MIT"
+#endif
+
+#ifndef COPYRIGHT
+#define COPYRIGHT   "Copyright (c) 2026 zGwit Ltd., All rights reserved."
 #endif
 
 typedef struct {

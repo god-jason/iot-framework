@@ -4,6 +4,8 @@
 -- H7 的 Cube HAL 源码（STM32H7xx_HAL_Driver）需通过 --cube_hal_dir 指定；
 -- stm32h7xx_hal_conf.h 由板级/用户工程提供（本目录不提供默认配置）。
 if is_plat("cross") and ROS_FAMILY == "h7" then
+    -- 版本信息里的平台名取 platforms 下的子目录名
+    ROS_PLATFORM_NAME = "stm32h7"
     local incs = {}
     -- H7 的 CMSIS 设备头位于 STM32H7xx_HAL_Driver/CMSIS/Device/ST/STM32H7xx/Include
     local cmsis_dev = (ROS_HAL_DRV ~= "")

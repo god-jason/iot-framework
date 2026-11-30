@@ -45,6 +45,7 @@ int main(void)
     board_init();
 
     ros_init();
+
     board_trace_start(115200U);   /* trace 经 USART1/PA9 输出，串口助手 115200 8N1 */
 
     /* roshell 绑定 UART1；printf 由 stm32_syscalls.c 的 _write 同样走 UART1 */

@@ -15,47 +15,7 @@
 #include <stddef.h>
 #include <string.h>
 
-/* ------------------------------ 固定信息 ------------------------------ */
 
-#define VERSION_PROJECT     "robotos"
-#define VERSION_LICENSE     "MIT"
-#define VERSION_COPYRIGHT   "Copyright (c) 2026 zgwit Ltd"
-
-#if defined(ROS_PLATFORM_STM32)
-#  if defined(ROS_STM32_F1)
-#    define VERSION_PLATFORM "STM32F1"
-#  elif defined(ROS_STM32_F4)
-#    define VERSION_PLATFORM "STM32F4"
-#  elif defined(ROS_STM32_H7)
-#    define VERSION_PLATFORM "STM32H7"
-#  else
-#    define VERSION_PLATFORM "STM32"
-#  endif
-#elif defined(ROS_PLATFORM_PC)
-#  if defined(_WIN32)
-#    define VERSION_PLATFORM "Windows"
-#  elif defined(__linux__)
-#    define VERSION_PLATFORM "Linux"
-#  elif defined(__APPLE__)
-#    define VERSION_PLATFORM "macOS"
-#  else
-#    define VERSION_PLATFORM "PC"
-#  endif
-#elif defined(ROS_PLATFORM_AVR)
-#  define VERSION_PLATFORM "AVR"
-#else
-#  define VERSION_PLATFORM "unknown"
-#endif
-
-#if defined(__clang__)
-#  define VERSION_COMPILER "Clang " __clang_version__
-#elif defined(__GNUC__)
-#  define VERSION_COMPILER "GCC " __VERSION__
-#elif defined(_MSC_VER)
-#  define VERSION_COMPILER "MSVC"
-#else
-#  define VERSION_COMPILER "unknown"
-#endif
 
 /* ------------------------------ 注册表 ------------------------------ */
 
@@ -85,14 +45,15 @@ void version_init(void)
         return;
     }
 
-    (void)version_add("project", VERSION_PROJECT);
     (void)version_add("kernel", ROS_VERSION);
     (void)version_add("roshell", ROSHELL_VERSION);
+    (void)version_add("project", PROJECT);
+    (void)version_add("version", VERSION);
+    (void)version_add("compiler", COMPILER);
+    (void)version_add("platform", PLATFORM);
     (void)version_add("build", __DATE__ " " __TIME__);
-    (void)version_add("compiler", VERSION_COMPILER);
-    (void)version_add("platform", VERSION_PLATFORM);
-    (void)version_add("license", VERSION_LICENSE);
-    (void)version_add("copyright", VERSION_COPYRIGHT);
+    (void)version_add("license", LICENSE);
+    (void)version_add("copyright", COPYRIGHT);
 }
 
 int version_register(const char *name, const char *value)

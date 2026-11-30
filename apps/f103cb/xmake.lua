@@ -2,6 +2,12 @@
 --
 -- 目标命名：app-* 应用对象、app-fw-* 可烧录固件（-boot 后缀是 Bootloader）。
 if is_plat("cross") and ROS_FAMILY == "f1" then
+    -- 版本信息：默认取 apps 子目录名，--project_name / --project_version 可强制覆盖
+    local project = get_config("project_name") or ""
+    if project == "" then project = "f103cb" end
+    local version = get_config("project_version") or ""
+    if version == "" then version = "1.0.0" end
+    local platform = ROS_PLATFORM_NAME or "stm32f1"
 
     local app_dir = path.join(ROS_ROOT, "apps/f103cb")
     local board_dir = path.join(ROS_ROOT, "platforms/stm32f1")
@@ -14,8 +20,12 @@ if is_plat("cross") and ROS_FAMILY == "f1" then
     -- 精简固件：不编译 roshell / 文件系统 / 命令注册 / ML307 演示命令
     ros_object("app-f103cb", {
         scope = "none",
-        files = { "app_main.c", "app_uart.c", "app_device.c", "app_sched.c" },
-        defines = { "STM32F10X_MD", "HSE_VALUE=8000000" },
+        files = { "app_main.c", "app_uart.c", "app_device.c", "app_sched.c",
+                  path.join(ROS_ROOT, "src/app/version.c") },
+        defines = { "STM32F10X_MD", "HSE_VALUE=8000000",
+                    "PROJECT=\"" .. project .. "\"",
+                    "VERSION=\"" .. version .. "\"",
+                    "PLATFORM=\"" .. platform .. "\"" },
         includedirs = incs,
     })
 

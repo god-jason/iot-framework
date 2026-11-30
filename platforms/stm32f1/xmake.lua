@@ -2,6 +2,8 @@
 -- 公共实现见 platforms/stm32/xmake.lua；最终固件/Bootloader 目标定义在
 -- apps/f103cb/xmake.lua。
 if is_plat("cross") and ROS_FAMILY == "f1" then
+    -- 版本信息里的平台名取 platforms 下的子目录名
+    ROS_PLATFORM_NAME = "stm32f1"
     local board = "platforms/stm32f1"
     local app_dir = path.join(ROS_ROOT, "apps/f103cb")
     local dfp_inc = ROS_DFP_INC or ""
