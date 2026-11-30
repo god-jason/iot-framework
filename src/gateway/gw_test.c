@@ -1,0 +1,259 @@
+/*
+ * gw_test.c - 网关单元测试（不依赖网络/硬件）
+ *
+ *   gw/json        主站/设备/模型解析（模型池共享、poller 合并）
+ *   gw/decode      属性解码：缩放、字序、取位、BCD、越界
+ *   gw/values      值表写入（map：key -> {ts,var_t value,qual,dirty}）
+ *   gw/report-json 上报载荷组包（平台报文结构 + 单帧点数限制）
+ */
+
+#include "test.h"
+#include "gateway.h"
+
+#include <string.h>
+#include <stdio.h>
+
+static const char S_DEVICES[] =
+    "{"
+    "\"links\":[{\"id\":\"tcp-1\",\"protocol\":\"modbus-tcp\","
+    "\"host\":\"127.0.0.1\",\"port\":502}],"
+    "\"devices\":["
+    "{\"id\":\"dev-1\",\"name\":\"电表\",\"model_id\":\"m1\","
+    "\"link_id\":\"tcp-1\",\"address\":\"1\",\"period_ms\":1000},"
+    "{\"id\":\"dev-2\",\"name\":\"温控\",\"model_id\":\"m2\","
+    "\"link_id\":\"tcp-1\",\"address\":\"H2\"}"
+    "],"
+    "\"report\":{\"period_ms\":30000,\"max_points\":2}"
+    "}";
+
+static const char S_MODEL1[] =
+    "{"
+    "\"protocol\":\"modbus\","
+    "\"pollers\":[{\"register\":\"holding_register\",\"address\":\"0\","
+    "\"length\":4}],"
+    "\"properties\":["
+    "{\"key\":\"temperature\",\"type\":\"float\",\"precision\":1,"
+    "\"register\":\"holding_register\",\"address\":\"0\","
+    "\"format\":\"int16\",\"rate\":0.1},"
+    "{\"key\":\"humidity\",\"type\":\"float\",\"precision\":0,"
+    "\"register\":\"holding_register\",\"address\":\"1\","
+    "\"format\":\"uint16\",\"rate\":0.1},"
+    "{\"key\":\"voltage\",\"type\":\"float\",\"precision\":3,"
+    "\"register\":\"holding_register\",\"address\":\"2\","
+    "\"format\":\"float32\",\"little_endian\":true},"
+    "{\"key\":\"relay\",\"type\":\"bool\","
+    "\"register\":\"holding_register\",\"address\":\"0\","
+    "\"format\":\"uint16\",\"bit\":2}"
+    "]}";
+
+static const char S_MODEL2[] =
+    "{"
+    "\"properties\":["
+    "{\"key\":\"a\",\"register\":\"input_register\",\"address\":\"10\","
+    "\"format\":\"uint16\"},"
+    "{\"key\":\"b\",\"register\":\"input_register\",\"address\":\"11\","
+    "\"format\":\"uint16\",\"correct\":5},"
+    "{\"key\":\"c\",\"register\":\"holding_register\",\"address\":\"20\","
+    "\"format\":\"bcd\"}"
+    "]}";
+
+static void load_all(void)
+{
+    (void)gw_init("/gw");
+    TF_CHECK_INT(gw_load_devices_json(S_DEVICES,
+                                      (uint32_t)(sizeof(S_DEVICES) - 1U)),
+                 GW_OK);
+    TF_CHECK_INT(gw_load_model_json("m1", S_MODEL1,
+                                    (uint32_t)(sizeof(S_MODEL1) - 1U),
+                                    "dev-1"), GW_OK);
+    TF_CHECK_INT(gw_load_model_json("m2", S_MODEL2,
+                                    (uint32_t)(sizeof(S_MODEL2) - 1U),
+                                    "dev-2"), GW_OK);
+}
+
+void ut_gateway(void)
+{
+    gw_master_t *m;
+    gw_dev_t *d1;
+    gw_dev_t *d2;
+    const gw_model_t *m1;
+    const gw_model_t *m2;
+    const gw_property_t *pr;
+    gw_poller_t poller;
+    uint16_t regs[4];
+    float v = 0.0f;
+    char buf[256];
+    int n;
+
+    /* ------------------------------ 解析 ------------------------------ */
+    tf_begin("gw/json");
+
+    load_all();
+    TF_CHECK_INT(gw_master_count(), 1);
+    m = gw_master_at(0U);
+    TF_CHECK(m != NULL);
+    TF_CHECK_INT(m->link.kind, GW_LINK_TCP);
+    TF_CHECK_INT(vec_size(&m->devs), 2);
+    TF_CHECK_INT(gw_model_count(), 2);
+    TF_CHECK_INT(gw_report_period_ms(), 30000);
+    TF_CHECK_INT(gw_report_max_points(), 2);
+
+    d1 = gw_find_dev("dev-1");
+    TF_CHECK(d1 != NULL);
+    TF_CHECK_INT(d1->addr, 1);
+    TF_CHECK_INT(d1->period_ms, 1000);
+    TF_CHECK_STR(d1->model_id, "m1");
+    TF_CHECK(d1->master == m);
+
+    m1 = d1->model;
+    TF_CHECK(m1 != NULL);
+    TF_CHECK_INT(vec_size(&m1->props), 4);
+    TF_CHECK_INT(vec_size(&m1->pollers), 1);      /* 显式 poller */
+    TF_CHECK_INT(m1->refs, 1);
+
+    d2 = gw_find_dev("dev-2");
+    TF_CHECK(d2 != NULL);
+    TF_CHECK_INT(d2->addr, 2);                    /* "H2" 前缀被剥离 */
+    m2 = d2->model;
+    TF_CHECK(m2 != NULL);
+    TF_CHECK_INT(vec_size(&m2->pollers), 2);      /* 10,11 合并 + 20 独立 */
+    {
+        const gw_poller_t *p0 = (const gw_poller_t *)vec_at(&m2->pollers, 0U);
+        const gw_poller_t *p1 = (const gw_poller_t *)vec_at(&m2->pollers, 1U);
+
+        TF_CHECK_INT(p0->addr, 10);
+        TF_CHECK_INT(p0->len, 2);
+        TF_CHECK_INT(p1->addr, 20);
+    }
+
+    /* ------------------------------ 解码 ------------------------------ */
+    tf_begin("gw/decode");
+
+    poller.reg = GW_REG_HOLDING;
+    poller.addr = 0U;
+    poller.len = 4U;
+
+    regs[0] = 255U;
+    regs[1] = 623U;
+    {
+        float f = 220.5f;
+        uint32_t u;
+
+        memcpy(&u, &f, sizeof(u));
+        regs[2] = (uint16_t)(u & 0xFFFFU);
+        regs[3] = (uint16_t)(u >> 16);
+    }
+
+    pr = (const gw_property_t *)vec_at(&m1->props, 0U);
+    TF_CHECK_INT(gw_point_decode(pr, &poller, regs, 4U, &v), 0);
+    TF_CHECK((v > 25.4f) && (v < 25.6f));
+
+    pr = (const gw_property_t *)vec_at(&m1->props, 1U);
+    TF_CHECK_INT(gw_point_decode(pr, &poller, regs, 4U, &v), 0);
+    TF_CHECK((v > 62.2f) && (v < 62.4f));
+
+    pr = (const gw_property_t *)vec_at(&m1->props, 2U);
+    TF_CHECK_INT(gw_point_decode(pr, &poller, regs, 4U, &v), 0);
+    TF_CHECK((v > 220.4f) && (v < 220.6f));
+
+    pr = (const gw_property_t *)vec_at(&m1->props, 3U);   /* bit2 */
+    TF_CHECK_INT(gw_point_decode(pr, &poller, regs, 4U, &v), 0);
+    TF_CHECK_INT((int)v, 1);
+    regs[0] = 0x0001U;
+    TF_CHECK_INT(gw_point_decode(pr, &poller, regs, 4U, &v), 0);
+    TF_CHECK_INT((int)v, 0);
+
+    pr = (const gw_property_t *)vec_at(&m2->props, 2U);   /* BCD */
+    poller.reg = GW_REG_HOLDING;
+    poller.addr = 20U;
+    poller.len = 1U;
+    regs[0] = 0x1234U;
+    TF_CHECK_INT(gw_point_decode(pr, &poller, regs, 1U, &v), 0);
+    TF_CHECK_INT((int)v, 1234);
+
+    poller.addr = 21U;
+    TF_CHECK_INT(gw_point_decode(pr, &poller, regs, 1U, &v), -1);
+
+    /* ------------------------------ 值表 ------------------------------ */
+    tf_begin("gw/values");
+
+    {
+        gw_value_t *val;
+
+        TF_CHECK_INT(d1->value_count, 4);     /* 绑定模型时预建 */
+        val = gw_dev_value(d1, "temperature");
+        TF_CHECK(val != NULL);
+        TF_CHECK_INT(val->qual, GW_Q_NOT_INIT);
+
+        pr = (const gw_property_t *)vec_at(&m1->props, 0U);
+        gw_dev_value_update(d1, pr, 25.5f, 1234U);
+        val = gw_dev_value(d1, "temperature");
+        TF_CHECK_INT(val->qual, GW_Q_GOOD);
+        TF_CHECK_INT(val->ts, 1234);
+        TF_CHECK(val->dirty);
+        TF_CHECK_INT(val->value.type, VAR_FLOAT32);   /* precision=1 */
+
+        pr = (const gw_property_t *)vec_at(&m1->props, 1U);
+        gw_dev_value_update(d1, pr, 62.4f, 1235U);
+        val = gw_dev_value(d1, "humidity");
+        TF_CHECK_INT(val->value.type, VAR_INT32);
+        TF_CHECK_INT(val->value.value.i32, 62);
+
+        val->dirty = false;
+        gw_dev_value_update(d1, pr, 62.4f, 1236U);    /* 同值不重报 */
+        TF_CHECK(!val->dirty);
+
+        gw_dev_value_set_bad(d1, pr);
+        TF_CHECK_INT(val->qual, GW_Q_BAD);
+        gw_dev_value_update(d1, pr, 62.4f, 1237U);
+        TF_CHECK_INT(val->qual, GW_Q_GOOD);
+        TF_CHECK(val->dirty);
+    }
+
+    /* ------------------------------ 上报组包 ------------------------------ */
+    tf_begin("gw/report-json");
+
+    {
+        map_iter_t it;
+        map_item_t item;
+
+        map_iter_begin(&d1->values, &it);
+        while (map_iter_next(&it, &item)) {
+            gw_value_t *val = (gw_value_t *)item.value;
+
+            val->qual = GW_Q_GOOD;
+            val->dirty = true;
+        }
+        gw_dev_value_update(d1, (const gw_property_t *)vec_at(&m1->props, 0U),
+                            25.5f, 1U);
+        gw_dev_value_update(d1, (const gw_property_t *)vec_at(&m1->props, 1U),
+                            62.0f, 1U);
+        gw_dev_value_update(d1, (const gw_property_t *)vec_at(&m1->props, 2U),
+                            220.5f, 1U);
+        gw_dev_value_update(d1, (const gw_property_t *)vec_at(&m1->props, 3U),
+                            1.0f, 1U);
+
+        gw_set_report_max_points(4U);
+        n = gw_uplink_build_json(d1, true, buf, sizeof(buf));
+        TF_CHECK(n > 0);
+        TF_CHECK(strstr(buf, "\"params\"") != NULL);
+        TF_CHECK(strstr(buf, "\"temperature\":25.5") != NULL);
+        TF_CHECK(strstr(buf, "\"humidity\":62") != NULL);
+        TF_CHECK(strstr(buf, "\"relay\":1") != NULL);
+        TF_CHECK(strstr(buf, "\"voltage\":220.5") != NULL);
+        TF_CHECK(strstr(buf, "\"time\"") != NULL);
+
+        gw_set_report_max_points(2U);      /* 单帧最多 2 个点 */
+        n = gw_uplink_build_json(d1, true, buf, sizeof(buf));
+        TF_CHECK(n > 0);
+        TF_CHECK(strstr(buf, "\"voltage\"") == NULL);
+
+        map_iter_begin(&d1->values, &it);
+        while (map_iter_next(&it, &item)) {
+            ((gw_value_t *)item.value)->dirty = false;
+        }
+        TF_CHECK_INT(gw_uplink_build_json(d1, false, buf, sizeof(buf)), 0);
+    }
+
+    tf_end();
+}

@@ -2,7 +2,7 @@
  * net_bsd.c - BSD socket 后端的原始接口（PC / lwIP）
  *
  * 提供 net_init / net_open / net_send / net_recv / net_close 与
- * net_dns_resolve / net_ping；流式接口在 net_stream.c 中复用这些原语。
+ * net_dns_resolve / net_ping 中复用这些原语。
  * 非阻塞 connect + select 实现超时。
  *
  * 本文件仅在主机（或使用 lwIP 的目标）参与编译；

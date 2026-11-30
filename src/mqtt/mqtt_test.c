@@ -9,7 +9,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#if NET_ENABLE
 
 #define MQTT_TEST_PORT  18083U
 
@@ -232,13 +231,3 @@ void ut_mqtt(void)
     TF_CHECK_INT(net_deinit(), NET_OK);
     tf_end();
 }
-
-#else
-
-void ut_mqtt(void)
-{
-    tf_begin("mqtt/连接 订阅 发布");
-    tf_end();
-}
-
-#endif /* NET_ENABLE */

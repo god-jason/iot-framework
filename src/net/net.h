@@ -6,15 +6,12 @@
  *
  * 提供两层接口：
  *   1) 原始接口：net_open / net_send / net_recv / net_close；
- *   2) 流式接口：net_stream_*，带收发缓冲，读写更接近文件语义；
- *      并通过 net_io_bind() 绑定成 ros_io_t，可直接作为任务 stdio 使用。
  *
  * 编译方式：
  *   后端由构建系统选择参与编译的文件，不再使用后端宏：
  *   - 主机（PC）：src/net/net_bsd.c（Winsock / POSIX socket）；
  *   - ML307：modules/ml307/ml307_net.c（AT 指令）；
  *   - lwIP：按 BSD 路径编译 net_bsd.c（定义 NET_USE_LWIP）。
- *   src/net/net_stream.c 为通用流式层，所有后端共用。
  *
  * 约定：
  *   - 对象由调用者分配，内部不申请堆内存；
@@ -33,8 +30,7 @@
 extern "C" {
 #endif
 
-/* 接口始终可见；具体实现由构建系统选择编译哪个后端文件 */
-#define NET_ENABLE          1
+/* 具体实现由构建系统选择编译哪个后端文件 */
 
 /* 错误码 */
 #define NET_OK              0
@@ -46,8 +42,6 @@ extern "C" {
 #define NET_ERR_NOMEM       (-6)
 
 #define NET_HOST_MAX        96
-#define NET_STREAM_TX_MAX   256
-#define NET_STREAM_RX_MAX   256
 #define NET_DEFAULT_TIMEOUT 5000U
 #define NET_SELECT_MAX      16U
 
@@ -64,18 +58,6 @@ typedef struct {
     void    *user;   /* 后端私有数据，如 ML307 的 ml307_net_socket_t* */
 } net_sock_t;
 
-/* 流式连接：带发送 / 接收缓冲 */
-typedef struct {
-    net_sock_t *sock;
-    uint32_t    timeout_ms;
-    uint32_t    tx_len;
-    uint32_t    rx_pos;
-    uint32_t    rx_len;
-    uint8_t     tx[NET_STREAM_TX_MAX];
-    uint8_t     rx[NET_STREAM_RX_MAX];
-} net_stream_t;
-
-#if NET_ENABLE
 
 /* 全局初始化 / 反初始化（Windows 下为 WSAStartup/WSACleanup） */
 int net_init(void);
@@ -136,28 +118,6 @@ int net_accept(net_sock_t *listen_sock, net_sock_t *client_sock);
 int net_select(net_sock_t *const *socks, uint32_t count, uint32_t timeout_ms,
                bool *readable);
 
-/* ---- 流式接口 ---- */
-
-int net_stream_init(net_stream_t *st, net_sock_t *sock, uint32_t timeout_ms);
-
-/* 写入流缓冲；缓冲满时自动 flush。返回写入字节数或 NET_ERR_* */
-int net_stream_write(net_stream_t *st, const void *data, uint32_t len);
-
-/* 立即发送缓冲区中的数据 */
-int net_stream_flush(net_stream_t *st);
-
-/*
- * 读取流数据：缓冲区有数据立即返回；否则阻塞到超时。
- * 返回 >0 字节数；0 超时；NET_ERR_CLOSED 对端关闭。
- */
-int net_stream_read(net_stream_t *st, void *data, uint32_t len);
-
-/* flush 后关闭底层连接 */
-int net_stream_close(net_stream_t *st);
-
-/* 用流填充 ros_io_t：read/write/close 全部转发到 net_stream_* */
-void net_io_bind(ros_io_t *io, net_stream_t *st);
-
 /* ---- DNS ---- */
 
 /*
@@ -197,7 +157,6 @@ int net_ping(const char *host, uint32_t count, uint32_t interval_ms,
              uint32_t timeout_ms, net_ping_cb cb, void *user,
              net_ping_stat_t *stat);
 
-#endif /* NET_ENABLE */
 
 #ifdef __cplusplus
 }

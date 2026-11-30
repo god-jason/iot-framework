@@ -139,7 +139,7 @@ static int ros_task_create_impl(ros_task_t *task, const char *name,
                                 uint8_t priority, ros_entry_t entry,
                                 void *arg, void *stack_mem,
                                 uint32_t stack_size, bool stack_owned,
-                                ros_io_t *stdio)
+                                stream_t *stdio)
 {
     int rc;
 
@@ -222,7 +222,7 @@ int ros_task_create(ros_task_t *task, const char *name,
 /* 静态创建任务：并显式指定 stdio。 */
 int ros_task_create_io(ros_task_t *task, const char *name,
                        uint8_t priority, ros_entry_t entry, void *arg,
-                       void *stack_mem, uint32_t stack_size, ros_io_t *stdio)
+                       void *stack_mem, uint32_t stack_size, stream_t *stdio)
 {
     return ros_task_create_impl(task, name, priority, entry, arg,
                                 stack_mem, stack_size, false, stdio);
@@ -233,7 +233,7 @@ static ros_task_t *ros_task_create_dynamic_impl(const char *name,
                                                 uint8_t priority,
                                                 ros_entry_t entry, void *arg,
                                                 uint32_t stack_size,
-                                                ros_io_t *stdio)
+                                                stream_t *stdio)
 {
     ros_task_t *task;
     void *stack;
@@ -277,13 +277,13 @@ ros_task_t *ros_task_create_dynamic(const char *name, uint8_t priority,
 /* 动态创建任务：并显式指定 stdio。 */
 ros_task_t *ros_task_create_dynamic_io(const char *name, uint8_t priority,
                                        ros_entry_t entry, void *arg,
-                                       uint32_t stack_size, ros_io_t *stdio)
+                                       uint32_t stack_size, stream_t *stdio)
 {
     return ros_task_create_dynamic_impl(name, priority, entry, arg,
                                         stack_size, stdio);
 }
 
-ros_io_t *ros_task_get_stdio(const ros_task_t *task)
+stream_t *ros_task_get_stdio(const ros_task_t *task)
 {
     if (task == NULL) {
         task = ros_current_task;
@@ -294,7 +294,7 @@ ros_io_t *ros_task_get_stdio(const ros_task_t *task)
     return ros_io_default();
 }
 
-int ros_task_set_stdio(ros_task_t *task, ros_io_t *stdio)
+int ros_task_set_stdio(ros_task_t *task, stream_t *stdio)
 {
     if (task == NULL) {
         task = ros_current_task;

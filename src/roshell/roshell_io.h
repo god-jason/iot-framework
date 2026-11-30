@@ -2,10 +2,10 @@
 #define RS_IO_H
 
 /*
- * roshell_io.h - 把 roshell 会话接到 ros_io_t 字节流上
+ * roshell_io.h - 把 roshell 会话接到 stream_t 字节流上
  *
  * 与 roshell_repl（rs_shell_*）的分工：
- *   roshell_io   面向“流”：tty / UART / 管道 / socket 只要实现 ros_io_t 的
+ *   roshell_io   面向“流”：tty / UART / 管道 / socket 只要实现 stream_t 的
  *                read/write 就能驱动会话。输入靠轮询（rs_repl_poll）或
  *                阻塞循环（rs_repl_run），不强制创建任务，也不依赖环形缓冲。
  *   roshell_repl 面向“会话外壳”：保留 rs_shell_* 旧接口（环形缓冲 + 输入任务 +
@@ -26,10 +26,10 @@ extern "C" {
  * 绑定输入/输出流并启动会话：初始化行编辑状态、命令 hook（rs_cmd_install）、
  * cwd（重置为 "/"），随后打印 banner 与提示符。
  *   in  : 输入流；传 NULL 表示只用手工投喂（rs_repl_feed / rs_shell_feed）
- *   out : 输出流；传 NULL 表示使用当前任务 stdio（ros_io_write(NULL, ...)）
+ *   out : 输出流；传 NULL 表示使用当前任务 stdio（stream_write(NULL, ...)）
  * 返回 RS_OK；参数非法返回 RS_ERR_PARAM。实例由调用方用 rs_create() 创建。
  */
-int rs_repl_open(roshell_t *rs, ros_io_t *in, ros_io_t *out, const char *version);
+int rs_repl_open(roshell_t *rs, stream_t *in, stream_t *out, const char *version);
 
 /* 从输入流读取当前可用字节并处理（不阻塞），返回提交的行数；
  * 流结束（read < 0）时置 EOF 并请求会话退出。 */
@@ -42,8 +42,8 @@ uint32_t rs_repl_feed(roshell_t *rs, const char *data, uint32_t len);
 int rs_repl_run(roshell_t *rs);
 
 /* 替换输出流（NULL = 回到当前任务 stdio）；用于切换串口 / 重定向 */
-void rs_repl_set_out(roshell_t *rs, ros_io_t *out);
-ros_io_t *rs_repl_out(const roshell_t *rs);
+void rs_repl_set_out(roshell_t *rs, stream_t *out);
+stream_t *rs_repl_out(const roshell_t *rs);
 
 /* 输入流是否已结束；未提交编辑行的字节数 */
 bool rs_repl_eof(const roshell_t *rs);

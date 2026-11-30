@@ -152,7 +152,7 @@ int rs_cmd_ver(roshell_t *rs, int argc, char **argv,
     ros_printf("Build: %s\n", ver != NULL ? ver : "-");
     n = version_format(info, sizeof(info));
     if (n > 0) {
-        (void)ros_io_write(NULL, info, (uint32_t)n);
+        (void)stream_write(ros_stdio(), info, (uint32_t)n);
     }
     ros_printf("LINE=%u SCRIPT=%u\n",
                (unsigned)RS_LINE_MAX, (unsigned)RS_SCRIPT_MAX);
@@ -197,11 +197,11 @@ int rs_cmd_echo(roshell_t *rs, int argc, char **argv,
                 }
                 if (rs_var_text(rs, &tok[start], (uint16_t)(end - start),
                                 buf, sizeof(buf))) {
-                    (void)ros_io_write(NULL, buf, (uint32_t)strlen(buf));
+                    (void)stream_write(ros_stdio(), buf, (uint32_t)strlen(buf));
                 } else {
                     ros_printf("WARN: undefined $%.*s\n",
                                (int)(end - start), &tok[start]);
-                    (void)ros_io_write(NULL, &tok[start - 1U],
+                    (void)stream_write(ros_stdio(), &tok[start - 1U],
                                        (uint32_t)(end - start + 1U));
                 }
                 i = end;
@@ -742,7 +742,7 @@ int rs_builtin_help(roshell_t *rs, int argc, char **argv,
                 return 0;
             }
             if (rs_cmd_help(cmd, buf, sizeof(buf)) > 0) {
-                (void)ros_io_write(NULL, buf, (uint32_t)strlen(buf));
+                (void)stream_write(ros_stdio(), buf, (uint32_t)strlen(buf));
                 return 0;
             }
         }

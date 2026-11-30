@@ -16,12 +16,12 @@
  */
 
 #include "net.h"
+#include "stream_net.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#if NET_ENABLE
 
 #define MQTT_TOPIC_MAX      96
 
@@ -39,7 +39,7 @@ typedef void (*mqtt_message_cb)(const char *topic, const uint8_t *payload,
 
 typedef struct {
     net_sock_t    sock;
-    net_stream_t  stream;
+    stream_net_t  stream;
     bool          connected;
     uint16_t      next_pid;
     mqtt_message_cb cb;
@@ -70,7 +70,6 @@ int mqtt_disconnect(mqtt_client_t *c);
 
 bool mqtt_is_connected(const mqtt_client_t *c);
 
-#endif /* NET_ENABLE */
 
 #ifdef __cplusplus
 }

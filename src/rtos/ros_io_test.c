@@ -1,5 +1,5 @@
 /*
- * ros_io_test.c - 标准输入输出抽象回归测试
+ * stream_test.c - 标准输入输出抽象回归测试
  */
 
 #include "ros.h"
@@ -13,7 +13,7 @@ static uint32_t s_out_len;
 static const char *s_in = "abc";
 static uint32_t s_in_pos;
 
-static int fake_read(ros_io_t *io, void *buf, uint32_t len)
+static int fake_read(stream_t *io, void *buf, uint32_t len)
 {
     uint32_t left = (uint32_t)strlen(s_in) - s_in_pos;
 
@@ -29,7 +29,7 @@ static int fake_read(ros_io_t *io, void *buf, uint32_t len)
     return (int)len;
 }
 
-static int fake_write(ros_io_t *io, const void *buf, uint32_t len)
+static int fake_write(stream_t *io, const void *buf, uint32_t len)
 {
     uint32_t n = len;
 
@@ -42,13 +42,13 @@ static int fake_write(ros_io_t *io, const void *buf, uint32_t len)
     return (int)len;
 }
 
-static int fake_close(ros_io_t *io)
+static int fake_close(stream_t *io)
 {
     (void)io;
     return 0;
 }
 
-static ros_io_t s_fake = { fake_read, fake_write, fake_close, NULL };
+static stream_t s_fake = { fake_read, fake_write, fake_close, NULL };
 
 static void io_task_entry(void *arg)
 {
@@ -57,8 +57,8 @@ static void io_task_entry(void *arg)
 
 void ut_io(void)
 {
-    ros_io_t *saved_default = ros_io_default();
-    ros_io_t *saved_stdio = ros_stdio();
+    stream_t *saved_default = ros_io_default();
+    stream_t *saved_stdio = ros_stdio();
     ros_task_t *task;
 
     tf_begin("ros/标准输入输出");
@@ -69,30 +69,30 @@ void ut_io(void)
 
     /* 显式 io 读写 */
     s_out_len = 0U;
-    TF_CHECK_INT(ros_io_write(&s_fake, "hi", 2U), 2);
-    TF_CHECK_INT(ros_io_puts(&s_fake, "ok"), 2);
+    TF_CHECK_INT(stream_write(&s_fake, "hi", 2U), 2);
+    TF_CHECK_INT(stream_puts(&s_fake, "ok"), 2);
     TF_CHECK_INT((int)s_out_len, 4);
     TF_CHECK(s_out_len == 4U && memcmp(s_out, "hiok", 4) == 0);
 
     s_in_pos = 0U;
     {
         char b[8];
-        int n = ros_io_read(&s_fake, b, 2U);
+        int n = stream_read(&s_fake, b, 2U);
 
         TF_CHECK_INT(n, 2);
         TF_CHECK(n == 2 && memcmp(b, "ab", 2) == 0);
-        n = ros_io_read(&s_fake, b, (uint32_t)sizeof(b));
+        n = stream_read(&s_fake, b, (uint32_t)sizeof(b));
         TF_CHECK_INT(n, 1);
         TF_CHECK(n == 1 && b[0] == 'c');
-        TF_CHECK_INT(ros_io_read(&s_fake, b, 1U), 0);   /* 已读完 */
+        TF_CHECK_INT(stream_read(&s_fake, b, 1U), 0);   /* 已读完 */
     }
 
     /* null io：丢弃输出、无输入 */
-    TF_CHECK_INT(ros_io_write(ros_io_null(), "x", 1U), 1);
+    TF_CHECK_INT(stream_write(ros_io_null(), "x", 1U), 1);
     {
         char b[1];
 
-        TF_CHECK_INT(ros_io_read(ros_io_null(), b, 1U), 0);
+        TF_CHECK_INT(stream_read(ros_io_null(), b, 1U), 0);
     }
 
     /* 当前任务 stdio 绑定（ut_ros 之后调度器已停止，任务上下文可能仍在） */
@@ -151,7 +151,7 @@ void ut_io(void)
 
     /* 未指定时继承创建者的 stdio */
     {
-        ros_io_t *inherit = ros_stdio();
+        stream_t *inherit = ros_stdio();
 
         task = ros_task_create_dynamic("iow2", 5U, io_task_entry, NULL, 1024U);
         TF_CHECK(task != NULL);

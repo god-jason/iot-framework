@@ -194,6 +194,8 @@ static void srv_task(void *arg)
 
         rc = net_select(socks, n, MB_SRV_TIMEOUT_MS, readable);
         if (rc <= 0) {
+            /* 超时/错误：必须让出 CPU，否则单线程协作调度下会饿死 shell 等任务 */
+            ros_sleep_ms(1U);
             continue;
         }
         if (readable[0]) {

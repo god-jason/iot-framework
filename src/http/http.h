@@ -16,7 +16,6 @@
 extern "C" {
 #endif
 
-#if NET_ENABLE
 
 #define HTTP_PATH_MAX   192
 
@@ -67,7 +66,6 @@ int http_download(const char *url, const http_header_t *headers,
                   uint32_t header_count, const char *path,
                   uint32_t timeout_ms);
 
-#endif /* NET_ENABLE */
 
 #ifdef __cplusplus
 }

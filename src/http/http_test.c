@@ -10,7 +10,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if NET_ENABLE
 
 #define HTTP_TEST_PORT  18082U
 
@@ -217,13 +216,3 @@ void ut_http(void)
     TF_CHECK_INT(net_deinit(), NET_OK);
     tf_end();
 }
-
-#else
-
-void ut_http(void)
-{
-    tf_begin("http/GET POST 下载");
-    tf_end();
-}
-
-#endif /* NET_ENABLE */

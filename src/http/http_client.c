@@ -12,6 +12,7 @@
 #include "http.h"
 #include "ros.h"
 #include "common.h"
+#include "stream_net.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -86,7 +87,7 @@ static int http_request(const char *method, const char *url,
 {
     http_url_t u;
     net_sock_t sock;
-    net_stream_t stream;
+    stream_net_t stream;
     char line[HTTP_LINE_MAX];
     char header[HTTP_HDR_MAX];
     uint32_t hlen = 0U;
@@ -117,10 +118,10 @@ static int http_request(const char *method, const char *url,
     if (rc != NET_OK) {
         return rc;
     }
-    rc = net_stream_init(&stream, &sock, timeout_ms);
-    if (rc != NET_OK) {
+    rc = stream_net_attach(&stream, &sock, timeout_ms);
+    if (rc != 0) {
         (void)net_close(&sock);
-        return rc;
+        return NET_ERR_IO;
     }
 
     n = str_printf(line, sizeof(line),
@@ -134,7 +135,7 @@ static int http_request(const char *method, const char *url,
         rc = NET_ERR_PARAM;
         goto close_stream;
     }
-    rc = net_stream_write(&stream, line, (uint32_t)n);
+    rc = stream_write(&stream.base, line, (uint32_t)n);
     if (rc < 0) {
         goto close_stream;
     }
@@ -147,7 +148,7 @@ static int http_request(const char *method, const char *url,
             rc = NET_ERR_PARAM;
             goto close_stream;
         }
-        rc = net_stream_write(&stream, line, (uint32_t)n);
+        rc = stream_write(&stream.base, line, (uint32_t)n);
         if (rc < 0) {
             goto close_stream;
         }
@@ -163,32 +164,28 @@ static int http_request(const char *method, const char *url,
             rc = NET_ERR_PARAM;
             goto close_stream;
         }
-        rc = net_stream_write(&stream, line, (uint32_t)n);
+        rc = stream_write(&stream.base, line, (uint32_t)n);
         if (rc < 0) {
             goto close_stream;
         }
     }
 
-    rc = net_stream_write(&stream, "\r\n", 2U);
+    rc = stream_write(&stream.base, "\r\n", 2U);
     if (rc < 0) {
         goto close_stream;
     }
     if (body != NULL && body_len > 0U) {
-        rc = net_stream_write(&stream, body, body_len);
+        rc = stream_write(&stream.base, body, body_len);
         if (rc < 0) {
             goto close_stream;
         }
-    }
-    rc = net_stream_flush(&stream);
-    if (rc < 0) {
-        goto close_stream;
     }
 
     /* 逐字节读头部，直到空行 */
     while (hlen < sizeof(header) - 1U) {
         char c;
 
-        rc = net_stream_read(&stream, &c, 1U);
+        rc = stream_read(&stream.base, &c, 1U);
         if (rc <= 0) {
             rc = NET_ERR_IO;
             goto close_stream;
@@ -211,9 +208,9 @@ static int http_request(const char *method, const char *url,
         uint32_t received = 0U;
 
         for (;;) {
-            rc = net_stream_read(&stream, chunk, sizeof(chunk));
-            if (rc == NET_ERR_CLOSED) {
-                break;
+            rc = stream_read(&stream.base, chunk, sizeof(chunk));
+            if (rc < 0) {
+                break;              /* 对端关闭：响应体结束 */
             }
             if (rc < 0) {
                 goto close_stream;
@@ -240,7 +237,7 @@ static int http_request(const char *method, const char *url,
     rc = NET_OK;
 
 close_stream:
-    (void)net_stream_close(&stream);
+    stream_net_close(&stream);
     return rc;
 }
 

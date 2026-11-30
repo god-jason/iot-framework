@@ -28,6 +28,7 @@
 
 #include "vec.h"
 #include "map.h"
+#include "stream.h"
 #include "roshell_config.h"
 #include "roshell_args.h"
 #include "roshell_cmd.h"
@@ -115,8 +116,8 @@ struct roshell {
     /* -------------------- 交互会话（roshell_repl / roshell_io 初始化） -------------------- */
     struct ros_task     *task;            /* 会话输入任务 */
     const char          *version;         /* banner / ver 版本串 */
-    struct ros_io       *in;              /* 流式输入（roshell_io 绑定；NULL 表示手工投喂） */
-    struct ros_io       *out;             /* 流式输出（NULL 表示当前任务 stdio） */
+    stream_t            *in;              /* 流式输入（roshell_io 绑定；NULL 表示手工投喂） */
+    stream_t            *out;             /* 流式输出（NULL 表示当前任务 stdio） */
     bool                 eof;             /* 输入流已结束（EOF / 读错误） */
     ringbuf_t            rx;              /* 接收环形缓冲（feed 模式） */
     uint8_t              rx_mem[RS_SHELL_RX_MAX];
@@ -253,7 +254,7 @@ void rs_cmd_install(roshell_t *rs);
  * 本文件只声明“引擎本体”：实例生命周期、执行、顶层变量读取、执行上下文。
  * 其余能力按用途拆到独立模块，按需包含：
  *   roshell_repl.h  REPL 会话外壳 rs_shell_*（环形缓冲 + 输入任务 + cwd/exit）
- *   roshell_io.h    基于 ros_io_t 的流式会话（rs_repl_open/poll/run）
+ *   roshell_io.h    基于 stream_t 的流式会话（rs_repl_open/poll/run）
  *   roshell_fs.h    直接执行文件 / 按行源（流式，不整读）
  *   roshell_cmd.h   命令表与分派（rs_cmd_register / rs_cmd_dispatch）
  *   roshell_args.h  命令参数解析

@@ -10,7 +10,7 @@
  * 不处理批量传输的“第二个空 block0”（连续多文件），需要时在命令层循环调用。
  *
  * 字节通道与存储都由调用方注入：
- *   ym_io_t    字节收发（读带超时），适配 UART / ros_io_t / 内存
+ *   ym_io_t    字节收发（读带超时），适配 UART / stream_t / 内存
  *   ym_sink_t  接收端落盘（open/write/close），命令层用 VFS 适配
  *   ym_source_t 发送端读源
  *

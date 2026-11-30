@@ -28,6 +28,5 @@
 #include "ringbuf.h"  /* 字节环形缓冲 */
 #include "var.h"      /* 通用值容器（bool/int/float/string/array/object） */
 #include "var_json.h" /* var_t 与 JSON 互转 */
-#include "json.h"     /* cJSON 宏封装 */
 
 #endif /* COMMON_H */

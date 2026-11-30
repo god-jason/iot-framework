@@ -256,7 +256,7 @@ static int cmd_cat(roshell_t *rs, int argc, char **argv,
     }
 
     while ((n = vfs_read(&f, buf, sizeof(buf))) > 0) {
-        (void)ros_io_write(NULL, buf, (uint32_t)n);
+        (void)stream_write(ros_stdio(), buf, (uint32_t)n);
     }
     if (n < 0) {
         ros_printf("\ncat: %s\n", fs_strerror(n));

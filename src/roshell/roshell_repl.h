@@ -6,7 +6,7 @@
  *
  * 分层：
  *   roshell.h        引擎本体（rs_create / rs_exec / rs_exec_line），不含交互；
- *   roshell_io.h     字节流 <-> 行编辑/分派（ros_io_t 输入输出，本文件的实现基础）；
+ *   roshell_io.h     字节流 <-> 行编辑/分派（stream_t 输入输出，本文件的实现基础）；
  *   roshell_repl.h   本文件：会话外壳（feed/process/任务/口令/回收/cwd/exit）。
  *
  * 会话生命周期（每个会话一个句柄 roshell_t*，平台层只依赖本头文件）：

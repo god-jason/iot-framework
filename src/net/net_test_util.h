@@ -10,7 +10,7 @@
 
 #include "net.h"
 
-#if NET_ENABLE && defined(ROS_PLATFORM_PC)
+#if defined(ROS_PLATFORM_PC)
 
 #include <stdio.h>
 #include <string.h>
@@ -176,6 +176,6 @@ static inline int ntu_recv_exact(intptr_t fd, void *data, uint32_t len)
     return (int)got;
 }
 
-#endif /* NET_ENABLE && ROS_PLATFORM_PC */
+#endif /* ROS_PLATFORM_PC */
 
 #endif /* NET_TEST_UTIL_H */

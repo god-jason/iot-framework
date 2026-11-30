@@ -1,0 +1,261 @@
+/*
+ * gw_uplink.c - 平台上行（遍历主站/设备的值表）与下行
+ */
+
+#include "gw_uplink.h"
+#include "gw_master.h"
+#include "gateway.h"
+#include "gw_poll.h"
+
+#include "ros.h"
+#include "strings.h"
+#include "master.h"
+#include "var.h"
+#include "var_json.h"
+
+#include <string.h>
+
+/* ============================== 组包 ============================== */
+
+static void make_msg_id(char *buf, uint32_t cap)
+{
+    static uint32_t seq;
+
+    (void)str_printf(buf, cap, "gw-%08x%04x", (unsigned)ros_tick_get(),
+                     (unsigned)(seq++ & 0xFFFFU));
+}
+
+static int build_frame(const char *const *keys, gw_value_t *const *vals,
+                       uint16_t count, char *buf, uint32_t cap)
+{
+    var_t root;
+    var_t params;
+    char id[40];
+    char *text;
+    int len;
+    uint16_t i;
+
+    if (var_object_new(&root) == NULL) {
+        return GW_ERR_IO;
+    }
+    make_msg_id(id, sizeof(id));
+    (void)var_object_put_str(&root, "id", id);
+
+    if (var_object_new(&params) == NULL) {
+        var_free(&root);
+        return GW_ERR_IO;
+    }
+    for (i = 0U; i < count; i++) {
+        (void)var_object_put_var(&params, keys[i], &vals[i]->value);
+    }
+    (void)var_object_put_var(&root, "params", &params);
+    var_free(&params);
+    (void)var_object_put_int64(&root, "time",
+                               (int64_t)(ros_tick_get() + 1700000000000ULL));
+
+    text = var_to_json(&root);
+    var_free(&root);
+    if (text == NULL) {
+        return GW_ERR_IO;
+    }
+    len = (int)strlen(text);
+    if ((uint32_t)len + 1U > cap) {
+        var_free_json(text);
+        return GW_ERR_LIMIT;
+    }
+    memcpy(buf, text, (uint32_t)len);
+    buf[len] = '\0';
+    var_free_json(text);
+    return len;
+}
+
+static uint16_t collect_values(gw_dev_t *dev, bool force,
+                               const char **keys, gw_value_t **vals,
+                               uint16_t max)
+{
+    map_iter_t it;
+    map_item_t item;
+    uint16_t n = 0U;
+
+    map_iter_begin(&dev->values, &it);
+    while (map_iter_next(&it, &item) && n < max) {
+        gw_value_t *val = (gw_value_t *)item.value;
+
+        if (val == NULL || val->qual != GW_Q_GOOD) {
+            continue;
+        }
+        if (!force && !val->dirty) {
+            continue;
+        }
+        keys[n] = item.key;
+        vals[n] = val;
+        n++;
+    }
+    return n;
+}
+
+int gw_uplink_build_json(const gw_dev_t *dev, bool force, char *buf,
+                         uint32_t cap)
+{
+    const char *keys[GW_MAX_POINTS];
+    gw_value_t *vals[GW_MAX_POINTS];
+    uint16_t n;
+
+    if (dev == NULL || buf == NULL || cap == 0U) {
+        return GW_ERR_PARAM;
+    }
+    n = collect_values((gw_dev_t *)dev, force, keys, vals,
+                       (uint16_t)gw_report_max_points());
+    if (n == 0U) {
+        return 0;
+    }
+    return build_frame(keys, vals, n, buf, cap);
+}
+
+int gw_uplink_report(bool force)
+{
+    char topic[96];
+    char payload[512];
+    uint32_t i;
+    int sent = 0;
+
+    if (gw_master_count() == 0U) {
+        return GW_ERR_PARAM;
+    }
+    if (!master_is_online()) {
+        return 0;                          /* 离线：保留 dirty */
+    }
+
+    for (i = 0U; i < gw_master_count(); i++) {
+        gw_master_t *m = gw_master_at(i);
+        uint32_t k;
+
+        if (m == NULL) {
+            continue;
+        }
+        for (k = 0U; k < vec_size(&m->devs); k++) {
+            gw_dev_t *dev = (gw_dev_t *)vec_at(&m->devs, k);
+            const char *keys[GW_MAX_POINTS];
+            gw_value_t *vals[GW_MAX_POINTS];
+            uint16_t total;
+            uint16_t off = 0U;
+            bool any = false;
+
+            if (dev == NULL || dev->disabled || dev->value_count == 0U ||
+                dev->model == NULL) {
+                continue;
+            }
+            total = collect_values(dev, force, keys, vals,
+                                   (uint16_t)GW_MAX_POINTS);
+            while (off < total) {
+                uint16_t n = (uint16_t)(total - off);
+                int len;
+
+                if (n > gw_report_max_points()) {
+                    n = gw_report_max_points();
+                }
+                len = build_frame(&keys[off], &vals[off], n, payload,
+                                  sizeof(payload));
+                if (len <= 0) {
+                    break;
+                }
+                (void)str_printf(topic, sizeof(topic),
+                                 "$thing/%s/property/report", dev->id);
+                if (master_publish_topic(topic, payload, (uint32_t)len) != 0) {
+                    return sent;
+                }
+                any = true;
+                for (uint16_t j = 0U; j < n; j++) {
+                    vals[off + j]->dirty = false;
+                }
+                off = (uint16_t)(off + n);
+            }
+            if (any) {
+                sent++;
+            }
+        }
+    }
+    return sent;
+}
+
+/* ============================== 下行 ============================== */
+
+static void reply_status(const master_msg_t *msg)
+{
+    var_t data;
+    var_t devs;
+    uint32_t i;
+
+    if (var_object_new(&data) == NULL) {
+        return;
+    }
+    (void)var_object_put_int32(&data, "masters", (int32_t)gw_master_count());
+    (void)var_object_put_int32(&data, "models", (int32_t)gw_model_count());
+    (void)var_object_put_int32(&data, "online",
+                               (int32_t)gw_dev_online_count());
+    if (var_object_new(&devs) != NULL) {
+        for (i = 0U; i < gw_master_count(); i++) {
+            gw_master_t *m = gw_master_at(i);
+            uint32_t k;
+
+            if (m == NULL) {
+                continue;
+            }
+            for (k = 0U; k < vec_size(&m->devs); k++) {
+                const gw_dev_t *d = (const gw_dev_t *)vec_at(&m->devs, k);
+
+                if (d != NULL) {
+                    (void)var_object_put_int32(&devs, d->id,
+                                               d->online ? 1 : 0);
+                }
+            }
+        }
+        (void)var_object_put_var(&data, "dev", &devs);
+        var_free(&devs);
+    }
+    (void)master_reply(msg, 1, "success", &data);
+    var_free(&data);
+}
+
+static void on_service(const master_msg_t *msg)
+{
+    const char *svc = (msg->service != NULL) ? msg->service : "";
+
+    if (str_icmp(svc, "poll") || str_icmp(svc, "gw.poll")) {
+        int n = gw_poll_once(NULL);
+
+        (void)master_reply(msg, (n >= 0) ? 1 : 0,
+                           (n >= 0) ? "success" : "poll failed", NULL);
+        return;
+    }
+    if (str_icmp(svc, "report") || str_icmp(svc, "gw.report")) {
+        (void)gw_uplink_report(true);
+        (void)master_reply(msg, 1, "success", NULL);
+        return;
+    }
+    (void)master_reply(msg, 0, "unknown service", NULL);
+}
+
+static void on_master_msg(const master_msg_t *msg, void *user)
+{
+    (void)user;
+
+    if (msg == NULL) {
+        return;
+    }
+    switch (msg->cmd) {
+    case MASTER_CMD_PROPERTY_GET:
+        reply_status(msg);
+        break;
+    case MASTER_CMD_SERVICE_CALL:
+        on_service(msg);
+        break;
+    default:
+        break;
+    }
+}
+
+void gw_uplink_attach(void)
+{
+    master_set_fallback(on_master_msg, NULL);
+}

@@ -1,13 +1,12 @@
 /*
  * mqtt.c - MQTT 3.1.1 最小客户端
  *
- * 收发都基于 net_stream_*（带缓冲）；入站 PUBLISH 通过回调上抛，
+ * 收发都基于 stream_net_t（src/stream/stream_net.h）；入站 PUBLISH 通过回调上抛，
  * QoS1 会自动回 PUBACK；QoS1 发布等待 PUBACK。
  */
 
 #include "mqtt.h"
 
-#if NET_ENABLE
 
 #include <stdio.h>
 #include <string.h>
@@ -45,18 +44,19 @@ static int mqtt_read_full(mqtt_client_t *c, uint8_t *buf, uint32_t len,
 {
     uint32_t got = 0U;
 
-    c->stream.timeout_ms = timeout_ms;
+    stream_net_set_timeout(&c->stream, timeout_ms);
     while (got < len) {
-        int n = net_stream_read(&c->stream, &buf[got], len - got);
+        int n = stream_read(&c->stream.base, &buf[got], len - got);
 
         if (n > 0) {
             got += (uint32_t)n;
             continue;
         }
-        if (n == NET_ERR_CLOSED) {
+        if (n < 0) {
             c->connected = false;
+            return NET_ERR_CLOSED;
         }
-        return (n == 0) ? NET_ERR_TIMEOUT : n;
+        return NET_ERR_TIMEOUT;
     }
     return NET_OK;
 }
@@ -81,17 +81,17 @@ static int mqtt_send(mqtt_client_t *c, uint8_t type, const uint8_t *body,
         hdr[n++] = d;
     } while (v != 0U);
 
-    rc = net_stream_write(&c->stream, hdr, n);
+    rc = stream_write(&c->stream.base, hdr, n);
     if (rc < 0) {
         return rc;
     }
     if (len != 0U) {
-        rc = net_stream_write(&c->stream, body, len);
+        rc = stream_write(&c->stream.base, body, len);
         if (rc < 0) {
             return rc;
         }
     }
-    return net_stream_flush(&c->stream);
+    return NET_OK;
 }
 
 static int mqtt_rx(mqtt_client_t *c, uint8_t *type, uint8_t *body,
@@ -265,8 +265,8 @@ int mqtt_connect(mqtt_client_t *c, const char *host, uint16_t port,
     if (rc != NET_OK) {
         return rc;
     }
-    rc = net_stream_init(&c->stream, &c->sock, timeout_ms);
-    if (rc != NET_OK) {
+    rc = stream_net_attach(&c->stream, &c->sock, timeout_ms);
+    if (rc != 0) {
         (void)net_close(&c->sock);
         return rc;
     }
@@ -284,7 +284,7 @@ int mqtt_connect(mqtt_client_t *c, const char *host, uint16_t port,
 
     if (!mqtt_put_str(body, sizeof(body), &n, "MQTT") ||
         n + 4U > sizeof(body)) {
-        (void)net_stream_close(&c->stream);
+        stream_net_close(&c->stream);
         return NET_ERR_PARAM;
     }
     body[n++] = 4U;                 /* protocol level */
@@ -292,32 +292,32 @@ int mqtt_connect(mqtt_client_t *c, const char *host, uint16_t port,
     body[n++] = (uint8_t)(keepalive >> 8);
     body[n++] = (uint8_t)(keepalive & 0xFFU);
     if (!mqtt_put_str(body, sizeof(body), &n, opt->client_id)) {
-        (void)net_stream_close(&c->stream);
+        stream_net_close(&c->stream);
         return NET_ERR_PARAM;
     }
     if ((flags & 0x80U) != 0U &&
         !mqtt_put_str(body, sizeof(body), &n, opt->username)) {
-        (void)net_stream_close(&c->stream);
+        stream_net_close(&c->stream);
         return NET_ERR_PARAM;
     }
     if ((flags & 0x40U) != 0U &&
         !mqtt_put_str(body, sizeof(body), &n, opt->password)) {
-        (void)net_stream_close(&c->stream);
+        stream_net_close(&c->stream);
         return NET_ERR_PARAM;
     }
 
     rc = mqtt_send(c, MQTT_CONNECT, body, n);
     if (rc < 0) {
-        (void)net_stream_close(&c->stream);
+        stream_net_close(&c->stream);
         return rc;
     }
     rc = mqtt_wait(c, MQTT_CONNACK, ack, sizeof(ack), &ack_len, timeout_ms);
     if (rc != NET_OK) {
-        (void)net_stream_close(&c->stream);
+        stream_net_close(&c->stream);
         return rc;
     }
     if (ack_len < 2U || ack[1] != 0U) {
-        (void)net_stream_close(&c->stream);
+        stream_net_close(&c->stream);
         return NET_ERR_IO;
     }
     c->connected = true;
@@ -463,7 +463,7 @@ int mqtt_disconnect(mqtt_client_t *c)
     if (c->connected) {
         (void)mqtt_send(c, MQTT_DISCONNECT, NULL, 0U);
     }
-    (void)net_stream_close(&c->stream);
+    stream_net_close(&c->stream);
     c->connected = false;
     return NET_OK;
 }
@@ -473,4 +473,3 @@ bool mqtt_is_connected(const mqtt_client_t *c)
     return (c != NULL && c->connected);
 }
 
-#endif /* NET_ENABLE */

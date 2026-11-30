@@ -109,6 +109,12 @@ static int publish_full_topic(const char *topic, const char *payload,
     return mqtt_publish(&s_m.mqtt, topic, payload, len, 1U, false);
 }
 
+/* 向任意主题发布原始 JSON（供网关按子设备主题上报） */
+int master_publish_topic(const char *topic, const char *payload, uint32_t len)
+{
+    return publish_full_topic(topic, payload, len);
+}
+
 static int publish_full_topic_var(const char *topic, const var_t *root)
 {
     char *text;
@@ -170,6 +176,16 @@ static master_cmd_t suffix_to_cmd(const char *suffix)
         }
     }
     return MASTER_CMD_UNKNOWN;
+}
+
+static master_topic_cb s_fallback;
+static void *s_fallback_user;
+
+/* 兜底回调：应用未注册的主题交给它（网关等组件级订阅者使用） */
+void master_set_fallback(master_topic_cb cb, void *user)
+{
+    s_fallback = cb;
+    s_fallback_user = user;
 }
 
 static master_topic_cb pick_callback(const master_callbacks_t *cbs,
@@ -249,6 +265,8 @@ static void dispatch(const char *topic, const uint8_t *payload, uint32_t len)
     cb = pick_callback(&s_m.cbs, msg.cmd);
     if (cb != NULL) {
         cb(&msg, s_m.cbs.user);
+    } else if (s_fallback != NULL) {
+        s_fallback(&msg, s_fallback_user);
     } else if (msg.cmd != MASTER_CMD_UNKNOWN) {
         (void)master_reply(&msg, 1, "success", NULL);
     }

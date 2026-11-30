@@ -8,7 +8,7 @@
  *   - 日志走 stdout，与实例是否存在无关。
  *
  * 输出：stdout（与 log 的 printf 同一路，保证顺序一致）
- * 输入：本文件的监听任务统一读取 stdin（ros_io_read），
+ * 输入：本文件的监听任务统一读取 stdin（stream_read），
  *       会话未激活时匹配口令，激活后投喂 rs_shell_feed()
  *     - 管道/重定向输入：会话激活时读到 EOF 先关闭会话，
  *       回到监听态后再次 EOF 停止内核
@@ -90,7 +90,7 @@ static bool pc_open_word_match(uint8_t ch)
  */
 static void pc_shell_rx_task(void *arg)
 {
-    ros_io_t *io = ros_io_platform_default();
+    stream_t *io = ros_io_platform_default();
     uint8_t ch;
 
     (void)arg;
@@ -104,7 +104,7 @@ static void pc_shell_rx_task(void *arg)
         }
 
         {
-            int n = ros_io_read(io, &ch, 1U);
+            int n = stream_read(io, &ch, 1U);
 
             if (n < 0) {
                 if (rs_shell_started(s_shell)) {

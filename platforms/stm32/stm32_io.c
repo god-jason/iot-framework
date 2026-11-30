@@ -34,7 +34,7 @@ static hal_uart_t *stm32_io_uart(void)
     return STM32_IO_UART_DEFAULT;
 }
 
-static int stm32_io_read(ros_io_t *io, void *buf, uint32_t len)
+static int stm32_io_read(stream_t *io, void *buf, uint32_t len)
 {
     (void)io;
     if (buf == NULL || len == 0U) {
@@ -50,7 +50,7 @@ static int stm32_io_read(ros_io_t *io, void *buf, uint32_t len)
     return (int)len;
 }
 
-static int stm32_io_write(ros_io_t *io, const void *buf, uint32_t len)
+static int stm32_io_write(stream_t *io, const void *buf, uint32_t len)
 {
     (void)io;
     if (buf == NULL) {
@@ -67,15 +67,15 @@ static int stm32_io_write(ros_io_t *io, const void *buf, uint32_t len)
     return (int)len;
 }
 
-static int stm32_io_close(ros_io_t *io)
+static int stm32_io_close(stream_t *io)
 {
     (void)io;
     return 0;
 }
 
-ros_io_t *ros_io_platform_default(void)
+stream_t *ros_io_platform_default(void)
 {
-    static ros_io_t io;
+    static stream_t io;
 
     io.read = stm32_io_read;
     io.write = stm32_io_write;

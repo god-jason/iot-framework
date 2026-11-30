@@ -39,7 +39,7 @@ robotos/
 │   ├── stm32/      STM32 共用层（启动流程、Boot、内存/移植）
 │   ├── stm32f1/    F1 外设 HAL + F103CB 板级/固件/Bootloader
 │   └── stm32f4/    F4 外设 HAL + F407VE 板级/固件/Bootloader
-├── vendor/         cjson、tlsf、arena
+├── vendor/         tlsf、littlefs、arena
 ├── docs/           设计文档
 └── xmake.lua       构建脚本
 ```
@@ -98,7 +98,7 @@ arm-none-eabi-addr2line -e app-fw-f407ve -f -C 0x0800xxxx
 | 前缀 | 目录 | 说明 | 示例 |
 | --- | --- | --- | --- |
 | `ros-` | `src/` | 内核与组件 | `ros-rtos`、`ros-fs`、`ros-roshell` |
-| `vendor-` | `vendor/` | 第三方库 | `vendor-cjson`、`vendor-tlsf` |
+| `vendor-` | `vendor/` | 第三方库 | `vendor-tlsf`、`vendor-littlefs` |
 | `drv-` | `drivers/` | 外设驱动集合 | `drv-lib` |
 | `mod-` | `modules/` | 外设模块 | `mod-ml307` |
 | `plat-` | `platforms/` | 平台层 / 板级 / HAL 子集 | `plat-pc`、`plat-board-f407ve`、`plat-hal-stm32f4` |

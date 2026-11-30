@@ -33,6 +33,7 @@
 #include "servo_cmd.h"
 #include "stepper_cmd.h"
 #include "ymodem_cmd.h"
+#include "gw_cmd.h"
 #include "app_ml307.h"
 #include "app_master.h"
 #include "app_crcbench.h"
@@ -55,6 +56,9 @@ void app_cmd_register(void)
 
     /* 传输命令 */
     (void)ymodem_cmd_register();        /* rz / sz */
+
+    /* 采集网关 */
+    (void)gw_cmd_register();            /* gw status/load/poll/report */
 
     /* 应用模块命令 */
     app_ml307_register();               /* ml307/sim/ntp/http/net/mqtt */

@@ -33,7 +33,7 @@
 
     命名规则：<目录前缀>-<名称>
         ros-*          src/            内核与组件（ros-rtos / ros-fs / ros-roshell ...）
-        vendor-*       vendor/         第三方库（vendor-cjson / vendor-tlsf ...）
+        vendor-*       vendor/         第三方库（vendor-tlsf / vendor-littlefs ...）
         drv-*          drivers/        外设驱动（drv-lib）
         mod-*          modules/        外设模块（mod-ml307）
         plat-*         platforms/      平台层与板级（plat-pc / plat-board-f407ve / plat-hal-stm32f4）

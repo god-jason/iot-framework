@@ -41,8 +41,8 @@ void ut_queue(void);
 void ut_ringbuf(void);
 void ut_var(void);
 void ut_var_json(void);
+void ut_var_json_stream(void);
 void ut_fsm(void);
-void ut_json(void);
 void ut_log(void);
 
 void ut_bytes(void);
@@ -111,6 +111,7 @@ void ut_roshell(void);
 void ut_roshell_cmd(void);
 void ut_roshell_io(void);
 void ut_ymodem(void);
+void ut_gateway(void);
 void ut_net(void);
 void ut_http(void);
 void ut_mqtt(void);
@@ -146,8 +147,8 @@ void app_main(void *arg)
     ut_ringbuf();
     ut_var();
     ut_var_json();
+    ut_var_json_stream();
     ut_fsm();
-    ut_json();
     ut_log();
     ut_bytes();
     ut_bcd();
@@ -212,6 +213,7 @@ void app_main(void *arg)
     ut_roshell_cmd();
     ut_roshell_io();
     ut_ymodem();
+    ut_gateway();
     ut_net();
     ut_http();
     ut_mqtt();

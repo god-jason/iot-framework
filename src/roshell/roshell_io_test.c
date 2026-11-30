@@ -2,7 +2,7 @@
  * roshell_io_test.c - 流式会话（roshell_io）与按行执行（roshell_fs）用例
  *
  * 两套件都不依赖串口 / 文件系统：
- *   roshell/io-stream   用内存假流验证 ros_io_t 驱动的行编辑与分派；
+ *   roshell/io-stream   用内存假流验证 stream_t 驱动的行编辑与分派；
  *   roshell/lines-exec  用内存行表验证“按行取源”的扫描、执行、错误行号与上限。
  * 真正读文件的 rs_exec_file 由 fs 组件的 run 用例（fs/run-script）覆盖。
  */
@@ -27,7 +27,7 @@ typedef struct {
     uint32_t    out_len;
 } fake_io_t;
 
-static int fake_read(ros_io_t *io, void *buf, uint32_t cap)
+static int fake_read(stream_t *io, void *buf, uint32_t cap)
 {
     fake_io_t *f = (fake_io_t *)io->user;
     uint32_t n;
@@ -44,7 +44,7 @@ static int fake_read(ros_io_t *io, void *buf, uint32_t cap)
     return (int)n;
 }
 
-static int fake_write(ros_io_t *io, const void *buf, uint32_t len)
+static int fake_write(stream_t *io, const void *buf, uint32_t len)
 {
     fake_io_t *f = (fake_io_t *)io->user;
 
@@ -86,8 +86,8 @@ static void test_io_stream(void)
 {
     fake_io_t in;
     fake_io_t out;
-    ros_io_t s_in;
-    ros_io_t s_out;
+    stream_t s_in;
+    stream_t s_out;
     roshell_t *rs;
     int32_t v = 0;
 

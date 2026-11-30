@@ -1,5 +1,5 @@
 /*
- * roshell_io.c - 基于 ros_io_t 字节流的会话：行编辑 + 行分派
+ * roshell_io.c - 基于 stream_t 字节流的会话：行编辑 + 行分派
  *
  * 本文件是唯一的“把字节变成行”的实现：roshell_repl（环形缓冲 + 输入任务）
  * 也把字节交给 rs_repl_feed() 处理，两条路径的行编辑行为完全一致。
@@ -11,10 +11,12 @@
 
 #include <string.h>
 
-/* 输出到会话流；out 为 NULL 时落到当前任务 stdio */
+/* 输出到会话流；会话未绑定时落到当前任务 stdio */
 static int rs_io_out(roshell_t *rs, const char *s, uint32_t len)
 {
-    return ros_io_write((rs != NULL) ? (ros_io_t *)rs->out : NULL, s, len);
+    stream_t *out = (rs != NULL) ? (stream_t *)rs->out : NULL;
+
+    return stream_write((out != NULL) ? out : ros_stdio(), s, len);
 }
 
 static void rs_io_prompt(roshell_t *rs)
@@ -135,7 +137,7 @@ uint32_t rs_repl_poll(roshell_t *rs)
         return 0U;
     }
     for (;;) {
-        n = ros_io_read((ros_io_t *)rs->in, buf, (uint32_t)sizeof(buf));
+        n = stream_read((stream_t *)rs->in, buf, (uint32_t)sizeof(buf));
         if (n <= 0) {
             if (n < 0) {                    /* 输入关闭：视为 EOF */
                 rs->eof = true;
@@ -168,13 +170,14 @@ int rs_repl_run(roshell_t *rs)
     return RS_OK;
 }
 
-int rs_repl_open(roshell_t *rs, ros_io_t *in, ros_io_t *out, const char *version)
+int rs_repl_open(roshell_t *rs, stream_t *in, stream_t *out, const char *version)
 {
     if (rs == NULL) {
         return RS_ERR_PARAM;
     }
     rs->in = in;
-    rs->out = out;
+    /* stream_write 不再回落默认流：这里把"未指定输出"固化为当前 stdio */
+    rs->out = (out != NULL) ? out : ros_stdio();
     rs->eof = false;
     rs->version = version;
     rs->line_len = 0U;
@@ -199,16 +202,16 @@ int rs_repl_open(roshell_t *rs, ros_io_t *in, ros_io_t *out, const char *version
     return RS_OK;
 }
 
-void rs_repl_set_out(roshell_t *rs, ros_io_t *out)
+void rs_repl_set_out(roshell_t *rs, stream_t *out)
 {
     if (rs != NULL) {
-        rs->out = out;
+        rs->out = (out != NULL) ? out : ros_stdio();
     }
 }
 
-ros_io_t *rs_repl_out(const roshell_t *rs)
+stream_t *rs_repl_out(const roshell_t *rs)
 {
-    return (rs != NULL) ? (ros_io_t *)rs->out : NULL;
+    return (rs != NULL) ? (stream_t *)rs->out : NULL;
 }
 
 bool rs_repl_eof(const roshell_t *rs)

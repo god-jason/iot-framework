@@ -136,6 +136,19 @@ int  master_reply(const master_msg_t *req, int ret, const char *message,
 int  master_publish_suffix(const char *suffix, const char *payload,
                            uint32_t len);
 
+/*
+ * 向指定主题发布原始 JSON（QoS1）。
+ * 网关用它按子设备主题上报：$thing/{device_id}/property/report。
+ * 返回 0 成功；未连接或参数非法返回 -1。
+ */
+int  master_publish_topic(const char *topic, const char *payload, uint32_t len);
+
+/*
+ * 兜底回调：应用自己的回调为 NULL 时，才把下行消息交给 cb。
+ * 供网关这类"组件级"订阅者挂载（应用回调优先），可重复调用覆盖。
+ */
+void master_set_fallback(master_topic_cb cb, void *user);
+
 /* 上报：params 为 var 对象，可为 NULL（空对象） */
 int  master_report_property(const var_t *params);
 int  master_report_status(const var_t *params);
