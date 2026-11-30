@@ -1,8 +1,9 @@
 /*
- * Modbus 主站：请求组帧、transport 收发、响应解析与寄存器读写。
+ * Modbus 主站：请求组帧、字节流收发、响应解析与寄存器读写。
  *
- * 数据流：读写 API -> master_transact（组帧/收发/解帧/功能码比对）->
+ * 数据流：读写 API -> master_transact（组帧/写流/读帧/解帧/功能码比对）->
  *         解析数据区 -> 写回调用方缓冲。
+ * 字节流由应用提供（net_stream / uart_stream 等），本模块只管帧。
  * 所有读写接口返回 0 成功、负值本地错误（MODBUS_ERR_*）、正值从站异常码。
  */
 #include "modbus.h"
@@ -11,12 +12,12 @@
 
 /*
  * 初始化主站并清零统计。
- * 参数：master 主站对象；mode RTU/TCP；address 默认从站地址；transport 收发
- *       回调（可稍后设置）；user 回调上下文；timeout_ms 单帧超时。
+ * 参数：master 主站对象；mode RTU/TCP；address 默认从站地址；io 字节流
+ *       （可传 NULL，稍后用 modbus_master_set_stream 设置）；timeout_ms 单帧超时。
  * 返回：0 成功；MODBUS_ERR_PARAM 表示 master 为空。
  */
 int modbus_master_init(modbus_master_t *master, modbus_mode_e mode, uint8_t address,
-                       modbus_transport_fn transport, void *user, uint32_t timeout_ms)
+                       stream_t *io, uint32_t timeout_ms)
 {
     if (master == NULL) {
         return MODBUS_ERR_PARAM;
@@ -24,22 +25,38 @@ int modbus_master_init(modbus_master_t *master, modbus_mode_e mode, uint8_t addr
     memset(master, 0, sizeof(*master));
     master->mode = mode;
     master->address = address;
-    master->transport = transport;
-    master->user = user;
+    master->io = io;
     master->timeout_ms = timeout_ms;
+    master->gap_ms = MODBUS_RTU_GAP_MS;
     master->transaction_id = 0;
     return 0;
 }
 
-/* 替换收发回调与上下文；master 为空时静默返回。 */
-void modbus_master_set_transport(modbus_master_t *master, modbus_transport_fn transport,
-                                 void *user)
+/* 替换字节流；master 为空时静默返回。 */
+void modbus_master_set_stream(modbus_master_t *master, stream_t *io)
 {
     if (master == NULL) {
         return;
     }
-    master->transport = transport;
-    master->user = user;
+    master->io = io;
+}
+
+/* 修改响应超时（毫秒）；master 为空时静默返回。 */
+void modbus_master_set_timeout(modbus_master_t *master, uint32_t timeout_ms)
+{
+    if (master == NULL) {
+        return;
+    }
+    master->timeout_ms = timeout_ms;
+}
+
+/* 修改 RTU 帧间隔（毫秒）；master 为空时静默返回。 */
+void modbus_master_set_gap(modbus_master_t *master, uint32_t gap_ms)
+{
+    if (master == NULL) {
+        return;
+    }
+    master->gap_ms = gap_ms;
 }
 
 /* 修改从站地址；master 为空时静默返回。 */
@@ -50,7 +67,7 @@ void modbus_master_set_address(modbus_master_t *master, uint8_t address)
     }
 }
 
-/* 一次完整事务：组帧 -> transport -> 解帧 -> 校验功能码。
+/* 一次完整事务：组帧 -> 写流 -> 读帧 -> 解帧 -> 校验功能码。
  * resp 返回 PDU 数据区（含读响应中的字节数字）。 */
 
 /*
@@ -76,7 +93,7 @@ static int master_transact(modbus_master_t *master, uint8_t fc,
     uint8_t rfc = 0;
     int r;
 
-    if (master == NULL || master->transport == NULL || resp == NULL) {
+    if (master == NULL || master->io == NULL || resp == NULL) {
         return MODBUS_ERR_PARAM;
     }
     /* 1) 组帧：写入 RTU 地址/CRC 或 TCP MBAP 头 */
@@ -92,15 +109,20 @@ static int master_transact(modbus_master_t *master, uint8_t fc,
     }
 
     master->request_count++;
-    /* 3) 交给 transport 完成一帧收发 */
-    r = master->transport(master->user, req, req_len, rsp, sizeof(rsp),
-                          &rsp_len, master->timeout_ms);
-    if (r != 0 || rsp_len == 0) {
+    /* 3) 写出请求帧 */
+    if (modbus_write_frame(master->io, req, req_len) < 0) {
         master->error_count++;
         return MODBUS_ERR_TRANSPORT;
     }
+    /* 4) 读回一帧响应（TCP 按 MBAP 长度域，RTU 按字节间隔） */
+    r = modbus_read_frame(master->mode, master->io, rsp, sizeof(rsp), &rsp_len,
+                          master->timeout_ms, master->gap_ms);
+    if (r != 0 || rsp_len == 0) {
+        master->error_count++;
+        return (r != 0) ? r : MODBUS_ERR_TRANSPORT;
+    }
 
-    /* 4) 解析响应：CRC/MBAP 校验 + 异常码识别 */
+    /* 5) 解析响应：CRC/MBAP 校验 + 异常码识别 */
     r = modbus_parse_response(master->mode, rsp, rsp_len, &rfc,
                               resp, resp_cap, &data_len);
     if (r > 0) {
@@ -111,7 +133,7 @@ static int master_transact(modbus_master_t *master, uint8_t fc,
         master->error_count++;
         return MODBUS_ERR_FRAME;
     }
-    /* 5) 响应功能码必须与请求一致，否则视为错帧 */
+    /* 6) 响应功能码必须与请求一致，否则视为错帧 */
     if (rfc != fc) {
         master->error_count++;
         return MODBUS_ERR_FRAME;

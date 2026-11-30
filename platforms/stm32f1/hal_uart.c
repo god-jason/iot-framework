@@ -489,6 +489,9 @@ int hal_uart_receive(hal_uart_t *handle, uint8_t *data,
             got++;
             continue;
         }
+        if (got > 0U) {
+            break;              /* 已有数据：不再等后续字节 */
+        }
         if (timeout == HAL_TIMEOUT_NONE) {
             break;
         }
@@ -497,7 +500,7 @@ int hal_uart_receive(hal_uart_t *handle, uint8_t *data,
             break;
         }
     }
-    return (got == length) ? HAL_OK : HAL_TIMEOUT;
+    return (int)got;
 }
 
 size_t hal_uart_get_rx_count(hal_uart_t *handle)

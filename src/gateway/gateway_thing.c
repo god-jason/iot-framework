@@ -1,11 +1,12 @@
 /*
- * gw_thing.c - 物模型全局池（map: model_id -> gw_model_t*）+ 属性解码
+ * gateway_thing.c - 物模型全局池（map: model_id -> gateway_model_t*）+ 属性解码
  *
  * 模型内容用 vec_t 动态存放（pollers / props），设备只持有指针；
  * 同一 model_id 只解析一份，refs 归零时从池中删除。
  */
 
-#include "gw_thing.h"
+#include "gateway_thing.h"
+#include "var_json_file.h"
 #include "gateway.h"
 
 #include "ros.h"
@@ -76,137 +77,248 @@ static int parse_addr(const char *s, uint16_t *out)
 static uint8_t parse_reg(const char *s)
 {
     if (s == NULL) {
-        return GW_REG_HOLDING;
+        return GATEWAY_REG_HOLDING;
     }
     if (str_icmp(s, "coil")) {
-        return GW_REG_COIL;
+        return GATEWAY_REG_COIL;
     }
     if (str_icmp(s, "discrete_input") || str_icmp(s, "discrete")) {
-        return GW_REG_DISCRETE;
+        return GATEWAY_REG_DISCRETE;
     }
     if (str_icmp(s, "input_register") || str_icmp(s, "input")) {
-        return GW_REG_INPUT;
+        return GATEWAY_REG_INPUT;
     }
-    return GW_REG_HOLDING;
+    return GATEWAY_REG_HOLDING;
 }
 
 static uint8_t parse_fmt(const char *s)
 {
     if (s == NULL) {
-        return GW_FMT_U16;
+        return GATEWAY_FMT_U16;
     }
     if (str_icmp(s, "int16")) {
-        return GW_FMT_I16;
+        return GATEWAY_FMT_I16;
     }
     if (str_icmp(s, "uint32")) {
-        return GW_FMT_U32;
+        return GATEWAY_FMT_U32;
     }
     if (str_icmp(s, "int32")) {
-        return GW_FMT_I32;
+        return GATEWAY_FMT_I32;
     }
     if (str_icmp(s, "float32") || str_icmp(s, "float")) {
-        return GW_FMT_F32;
+        return GATEWAY_FMT_F32;
     }
     if (str_icmp(s, "float64") || str_icmp(s, "double")) {
-        return GW_FMT_F64;
+        return GATEWAY_FMT_F64;
     }
     if (str_icmp(s, "uint8")) {
-        return GW_FMT_U8;
+        return GATEWAY_FMT_U8;
     }
     if (str_icmp(s, "int8")) {
-        return GW_FMT_I8;
+        return GATEWAY_FMT_I8;
     }
     if (str_icmp(s, "bcd")) {
-        return GW_FMT_BCD;
+        return GATEWAY_FMT_BCD;
     }
-    return GW_FMT_U16;
+    return GATEWAY_FMT_U16;
 }
 
-uint16_t gw_thing_fmt_regs(uint8_t fmt)
+uint16_t gateway_thing_fmt_regs(uint8_t fmt)
 {
     switch (fmt) {
-    case GW_FMT_U32:
-    case GW_FMT_I32:
-    case GW_FMT_F32:
+    case GATEWAY_FMT_U32:
+    case GATEWAY_FMT_I32:
+    case GATEWAY_FMT_F32:
         return 2U;
-    case GW_FMT_F64:
+    case GATEWAY_FMT_F64:
         return 4U;
     default:
         return 1U;
     }
 }
 
-/* ============================== 轮询器合并 ============================== */
+/* ============================== 轮询器自动生成 ============================== */
 
-static int poller_has(const gw_model_t *m, uint8_t reg, uint16_t a, uint16_t n)
+/* 属性占用的地址宽度：线圈/离散输入按 1 位，寄存器按 format 推导 */
+static uint16_t prop_span(const gateway_property_t *p)
+{
+    if (p->reg == GATEWAY_REG_COIL || p->reg == GATEWAY_REG_DISCRETE) {
+        return 1U;
+    }
+    return gateway_thing_fmt_regs(p->fmt);
+}
+
+/* 属性是否已落在某个 poller 的区间内；返回下标，-1 表示未覆盖 */
+static int poller_cover(const gateway_model_t *m, uint8_t reg, uint16_t addr,
+                        uint16_t span)
 {
     uint32_t i;
 
     for (i = 0U; i < vec_size(&m->pollers); i++) {
-        const gw_poller_t *p = (const gw_poller_t *)vec_at(&m->pollers, i);
+        const gateway_poller_t *p =
+            (const gateway_poller_t *)vec_at(&m->pollers, i);
 
-        if (p->reg == reg && a >= p->addr &&
-            (uint32_t)a + n <= (uint32_t)p->addr + p->len) {
+        if (p->reg == reg && addr >= p->addr &&
+            (uint32_t)addr + span <= (uint32_t)p->addr + p->len) {
             return (int)i;
         }
     }
     return -1;
 }
 
-/* 未声明 pollers 时，按属性地址自动合并成最少的读请求 */
-static int poller_add_for(gw_model_t *m, uint8_t reg, uint16_t a, uint16_t n)
+/* 排序辅助：按 (寄存器类型首次出现顺序, address) 升序 */
+typedef struct {
+    uint16_t idx;              /* props 下标 */
+    uint8_t  reg;
+    uint8_t  rank;             /* 寄存器类型的首次出现次序 */
+    uint16_t addr;
+    uint16_t span;
+} poller_order_t;
+
+/*
+ * 生成读请求（pollers）：
+ *   1) 属性按（寄存器类型首次出现次序, address）升序，保证不同类型的
+ *      地址不会混进同一个读请求；
+ *   2) 同一寄存器类型内贪心合并：与当前区间地址相邻（空隙 <=
+ *      GATEWAY_POLLER_GAP）且合并后不超过 GATEWAY_MAX_REGS 就并入；
+ *   3) 回填每个属性的 poller 下标。
+ * 模型里已声明的 pollers 优先保留：属性先归属已声明区间，
+ * 其余（未覆盖的）再按上面的规则补新的。
+ */
+static int build_pollers(gateway_model_t *m)
 {
+    uint32_t n = vec_size(&m->props);
     uint32_t i;
+    uint32_t j;
+    poller_order_t *ord;
+    int cur = -1;
+    int rc = GATEWAY_OK;
 
-    if (n == 0U || n > GW_MAX_REGS) {
-        return -1;
+    if (n == 0U) {
+        return GATEWAY_OK;
     }
-    for (i = 0U; i < vec_size(&m->pollers); i++) {
-        gw_poller_t *p = (gw_poller_t *)vec_at(&m->pollers, i);
+    ord = (poller_order_t *)ros_mem_malloc(n * sizeof(*ord));
+    if (ord == NULL) {
+        return GATEWAY_ERR_IO;
+    }
 
-        if (p->reg != reg) {
+    for (i = 0U; i < n; i++) {
+        gateway_property_t *p = (gateway_property_t *)vec_at(&m->props, i);
+        uint8_t regs[8];
+        uint8_t nreg = 0U;
+        uint32_t k;
+
+        p->poller = 0xFFFFU;                   /* 未分配 */
+        ord[i].idx = (uint16_t)i;
+        ord[i].reg = p->reg;
+        ord[i].addr = p->addr;
+        ord[i].span = prop_span(p);
+
+        /* 寄存器类型按"首次出现"排序：保证不同类型不会混在一个读请求里，
+         * 同时保持模型里声明的先后次序 */
+        for (k = 0U; k < nreg; k++) {
+            if (regs[k] == p->reg) {
+                break;
+            }
+        }
+        if (k == nreg && nreg < (uint8_t)(sizeof(regs) / sizeof(regs[0]))) {
+            regs[nreg++] = p->reg;
+        }
+        ord[i].rank = (uint8_t)k;
+    }
+
+    /* 插入排序（属性数很少，避免引入 qsort 依赖） */
+    for (i = 1U; i < n; i++) {
+        poller_order_t key = ord[i];
+
+        j = i;
+        while (j > 0U && (ord[j - 1U].rank > key.rank ||
+                          (ord[j - 1U].rank == key.rank &&
+                           ord[j - 1U].addr > key.addr))) {
+            ord[j] = ord[j - 1U];
+            j--;
+        }
+        ord[j] = key;
+    }
+
+    /* 已声明区间：先做归属 */
+    if (vec_size(&m->pollers) > 0U) {
+        for (i = 0U; i < n; i++) {
+            gateway_property_t *p =
+                (gateway_property_t *)vec_at(&m->props, ord[i].idx);
+            int pi = poller_cover(m, ord[i].reg, ord[i].addr, ord[i].span);
+
+            if (pi >= 0) {
+                p->poller = (uint16_t)pi;
+            }
+        }
+    }
+
+    /* 贪心合并 / 新建 */
+    for (i = 0U; i < n; i++) {
+        gateway_property_t *p =
+            (gateway_property_t *)vec_at(&m->props, ord[i].idx);
+        gateway_poller_t *pl;
+
+        if (p->poller != 0xFFFFU) {
+            cur = (int)p->poller;
             continue;
         }
-        if (a >= p->addr && (uint32_t)a + n <= (uint32_t)p->addr + p->len) {
-            return (int)i;
-        }
-        if (p->addr >= a && (uint32_t)p->addr + p->len <= (uint32_t)a + n &&
-            n <= GW_MAX_REGS) {
-            p->addr = a;
-            p->len = n;
-            return (int)i;
-        }
-        if (a >= p->addr && (uint32_t)a <= (uint32_t)p->addr + p->len &&
-            (uint32_t)a + n <= (uint32_t)p->addr + GW_MAX_REGS) {
-            p->len = (uint16_t)((uint32_t)a + n - p->addr);
-            return (int)i;
-        }
-    }
-    {
-        gw_poller_t np;
+        if (cur >= 0) {
+            pl = (gateway_poller_t *)vec_at(&m->pollers, (uint32_t)cur);
+            if (pl != NULL && pl->reg == ord[i].reg) {
+                uint32_t end = (uint32_t)pl->addr + pl->len;
+                uint32_t stop = (uint32_t)ord[i].addr + ord[i].span;
 
-        np.reg = reg;
-        np.addr = a;
-        np.len = n;
-        if (vec_push(&m->pollers, &np) != 0) {
-            return -1;
+                if (ord[i].addr >= pl->addr && stop <= end) {
+                    p->poller = (uint16_t)cur;              /* 已被覆盖 */
+                    continue;
+                }
+                if (ord[i].addr >= pl->addr &&
+                    (uint32_t)ord[i].addr <= end + GATEWAY_POLLER_GAP &&
+                    stop - pl->addr <= GATEWAY_MAX_REGS) {
+                    pl->len = (uint16_t)(stop - pl->addr);  /* 向右扩展 */
+                    p->poller = (uint16_t)cur;
+                    continue;
+                }
+            }
         }
-        return (int)(vec_size(&m->pollers) - 1U);
+
+        {
+            gateway_poller_t np;
+
+            np.reg = ord[i].reg;
+            np.addr = ord[i].addr;
+            np.len = ord[i].span;
+            if (np.len == 0U || np.len > GATEWAY_MAX_REGS) {
+                rc = GATEWAY_ERR_LIMIT;
+                break;
+            }
+            if (vec_push(&m->pollers, &np) != 0) {
+                rc = GATEWAY_ERR_LIMIT;
+                break;
+            }
+            cur = (int)(vec_size(&m->pollers) - 1U);
+            p->poller = (uint16_t)cur;
+        }
     }
+
+    ros_mem_free(ord);
+    return rc;
 }
 
 /* ============================== 模型池 ============================== */
 
-gw_model_t *gw_model_find(const char *model_id)
+gateway_model_t *gateway_model_find(const char *model_id)
 {
     models_ensure();
     if (model_id == NULL) {
         return NULL;
     }
-    return (gw_model_t *)map_get_ptr(&s_models, model_id);
+    return (gateway_model_t *)map_get_ptr(&s_models, model_id);
 }
 
-uint32_t gw_model_count(void)
+uint32_t gateway_model_count(void)
 {
     models_ensure();
     return map_size(&s_models);
@@ -214,7 +326,7 @@ uint32_t gw_model_count(void)
 
 static void model_free(void *p)
 {
-    gw_model_t *m = (gw_model_t *)p;
+    gateway_model_t *m = (gateway_model_t *)p;
 
     if (m == NULL) {
         return;
@@ -224,7 +336,7 @@ static void model_free(void *p)
     ros_mem_free(m);
 }
 
-void gw_model_release(gw_model_t *model)
+void gateway_model_release(gateway_model_t *model)
 {
     if (model == NULL) {
         return;
@@ -239,7 +351,7 @@ void gw_model_release(gw_model_t *model)
     }
 }
 
-void gw_model_reset(void)
+void gateway_model_reset(void)
 {
     map_iter_t it;
     map_item_t item;
@@ -323,48 +435,32 @@ static const var_t *v_at(const var_t *arr, uint32_t i)
     return (arr != NULL && arr->type == VAR_ARRAY) ? var_array_get(arr, i) : NULL;
 }
 
-gw_model_t *gw_model_load(const char *model_id, const char *json, uint32_t len)
+gateway_model_t *gateway_model_from_var(const char *product_id, const var_t *root)
 {
-    char *sb;
-    var_t root;
     const var_t *props;
     const var_t *pollers;
-    gw_model_t *m;
+    gateway_model_t *m;
     uint32_t i;
 
-    if (model_id == NULL || json == NULL || len == 0U) {
-        return NULL;
-    }
-    sb = (char *)ros_mem_malloc(GW_JSON_MAX);
-    if (sb == NULL) {
-        return NULL;
-    }
-    if (!var_from_json_ex(json, &root, sb, GW_JSON_MAX)) {
-        ros_mem_free(sb);
+    if (product_id == NULL || root == NULL) {
         return NULL;
     }
     models_ensure();
 
-    m = gw_model_find(model_id);
+    m = gateway_model_find(product_id);
     if (m == NULL) {
-        m = (gw_model_t *)ros_mem_calloc(1U, sizeof(gw_model_t));
+        m = (gateway_model_t *)ros_mem_calloc(1U, sizeof(gateway_model_t));
         if (m == NULL) {
-            var_free(&root);
-            ros_mem_free(sb);
             return NULL;
         }
-        str_copy(m->id, sizeof(m->id), model_id);
-        if (vec_init(&m->pollers, sizeof(gw_poller_t), 4U) != 0 ||
-            vec_init(&m->props, sizeof(gw_property_t), 8U) != 0) {
+        str_copy(m->id, sizeof(m->id), product_id);
+        if (vec_init(&m->pollers, sizeof(gateway_poller_t), 4U) != 0 ||
+            vec_init(&m->props, sizeof(gateway_property_t), 8U) != 0) {
             model_free(m);
-            var_free(&root);
-            ros_mem_free(sb);
             return NULL;
         }
-        if (!map_put(&s_models, model_id, m)) {
+        if (!map_put(&s_models, product_id, m)) {
             model_free(m);
-            var_free(&root);
-            ros_mem_free(sb);
             return NULL;
         }
     } else {
@@ -374,22 +470,22 @@ gw_model_t *gw_model_load(const char *model_id, const char *json, uint32_t len)
     }
 
     {
-        const char *p = v_obj_str(&root, "protocol");
+        const char *p = v_obj_str(root, "protocol");
 
         str_copy(m->protocol, sizeof(m->protocol), (p != NULL) ? p : "modbus");
     }
 
-    pollers = var_object_get(&root, "pollers");
+    pollers = var_object_get(root, "pollers");
     for (i = 0U; i < v_len(pollers); i++) {
         const var_t *it = v_at(pollers, i);
-        gw_poller_t np;
+        gateway_poller_t np;
         uint16_t addr = 0U;
 
         np.reg = parse_reg(v_obj_str(it, "register"));
         (void)parse_addr(v_obj_str(it, "address"), &addr);
         np.addr = addr;
         np.len = (uint16_t)v_obj_num(it, "length", 1);
-        if (np.len == 0U || np.len > GW_MAX_REGS) {
+        if (np.len == 0U || np.len > GATEWAY_MAX_REGS) {
             np.len = 1U;
         }
         if (vec_push(&m->pollers, &np) != 0) {
@@ -397,14 +493,12 @@ gw_model_t *gw_model_load(const char *model_id, const char *json, uint32_t len)
         }
     }
 
-    props = var_object_get(&root, "properties");
+    props = var_object_get(root, "properties");
     for (i = 0U; i < v_len(props); i++) {
         const var_t *it = v_at(props, i);
-        gw_property_t pr;
+        gateway_property_t pr;
         const char *key = v_obj_str(it, "key");
         uint16_t addr = 0U;
-        uint16_t regs;
-        int pi;
 
         if (key == NULL || key[0] == '\0') {
             continue;
@@ -433,20 +527,62 @@ gw_model_t *gw_model_load(const char *model_id, const char *json, uint32_t len)
             pr.has_range = (pr.min < pr.max);
         }
 
-        regs = gw_thing_fmt_regs(pr.fmt);
-        pi = poller_has(m, pr.reg, pr.addr, regs);
-        if (pi < 0) {
-            pi = poller_add_for(m, pr.reg, pr.addr, regs);
-        }
-        if (pi < 0) {
-            break;
-        }
-        pr.poller = (uint16_t)pi;
+        pr.poller = 0xFFFFU;               /* build_pollers() 统一分配 */
         if (vec_push(&m->props, &pr) != 0) {
             break;
         }
     }
 
+    /* 生成/补全读请求：显式 pollers 优先，未覆盖的按地址贪心合并 */
+    (void)build_pollers(m);
+
+    return m;
+}
+
+/* 文本入口：解析 JSON 文本后交给 from_var */
+gateway_model_t *gateway_model_load(const char *product_id, const char *json,
+                                   uint32_t len)
+{
+    char *sb;
+    var_t root;
+    gateway_model_t *m;
+
+    if (product_id == NULL || json == NULL || len == 0U) {
+        return NULL;
+    }
+    sb = (char *)ros_mem_malloc(GATEWAY_JSON_MAX);
+    if (sb == NULL) {
+        return NULL;
+    }
+    if (!var_from_json_ex(json, &root, sb, GATEWAY_JSON_MAX)) {
+        ros_mem_free(sb);
+        return NULL;
+    }
+    m = gateway_model_from_var(product_id, &root);
+    var_free(&root);
+    ros_mem_free(sb);
+    return m;
+}
+
+/* 文件入口：统一走 var_json_file */
+gateway_model_t *gateway_model_load_file(const char *product_id, const char *path)
+{
+    char *sb;
+    var_t root;
+    gateway_model_t *m;
+
+    if (product_id == NULL || path == NULL) {
+        return NULL;
+    }
+    sb = (char *)ros_mem_malloc(GATEWAY_JSON_MAX);
+    if (sb == NULL) {
+        return NULL;
+    }
+    if (!var_from_json_file(path, &root, sb, GATEWAY_JSON_MAX)) {
+        ros_mem_free(sb);
+        return NULL;
+    }
+    m = gateway_model_from_var(product_id, &root);
     var_free(&root);
     ros_mem_free(sb);
     return m;
@@ -465,7 +601,7 @@ static float decode_bcd(uint16_t r)
     return v;
 }
 
-int gw_point_decode(const gw_property_t *prop, const gw_poller_t *poller,
+int gateway_point_decode(const gateway_property_t *prop, const gateway_poller_t *poller,
                     const uint16_t *regs, uint16_t nregs, float *out)
 {
     uint16_t off;
@@ -481,48 +617,48 @@ int gw_point_decode(const gw_property_t *prop, const gw_poller_t *poller,
         return -1;
     }
     off = (uint16_t)(prop->addr - poller->addr);
-    need = gw_thing_fmt_regs(prop->fmt);
+    need = gateway_thing_fmt_regs(prop->fmt);
     if ((uint32_t)off + need > nregs) {
         return -1;
     }
 
     switch (prop->fmt) {
-    case GW_FMT_U16:
-    case GW_FMT_U8:
+    case GATEWAY_FMT_U16:
+    case GATEWAY_FMT_U8:
         u16 = regs[off];
         if (prop->le) {
             u16 = (uint16_t)((u16 >> 8) | (u16 << 8));
         }
         v = (float)u16;
         break;
-    case GW_FMT_I16:
-    case GW_FMT_I8:
+    case GATEWAY_FMT_I16:
+    case GATEWAY_FMT_I8:
         u16 = regs[off];
         if (prop->le) {
             u16 = (uint16_t)((u16 >> 8) | (u16 << 8));
         }
         v = (float)(int16_t)u16;
         break;
-    case GW_FMT_BCD:
+    case GATEWAY_FMT_BCD:
         v = decode_bcd(regs[off]);
         break;
-    case GW_FMT_U32:
-    case GW_FMT_I32:
-    case GW_FMT_F32: {
+    case GATEWAY_FMT_U32:
+    case GATEWAY_FMT_I32:
+    case GATEWAY_FMT_F32: {
         uint16_t a = regs[off];
         uint16_t b = regs[off + 1U];
 
         u32 = prop->le ? (((uint32_t)b << 16) | a) : (((uint32_t)a << 16) | b);
-        if (prop->fmt == GW_FMT_F32) {
+        if (prop->fmt == GATEWAY_FMT_F32) {
             memcpy(&v, &u32, sizeof(v));
-        } else if (prop->fmt == GW_FMT_I32) {
+        } else if (prop->fmt == GATEWAY_FMT_I32) {
             v = (float)(int32_t)u32;
         } else {
             v = (float)u32;
         }
         break;
     }
-    case GW_FMT_F64: {
+    case GATEWAY_FMT_F64: {
         uint64_t u64;
         double d;
 
@@ -544,8 +680,8 @@ int gw_point_decode(const gw_property_t *prop, const gw_poller_t *poller,
     }
 
     if (prop->bit >= 1U) {
-        uint32_t raw = (prop->fmt == GW_FMT_U32 || prop->fmt == GW_FMT_I32 ||
-                        prop->fmt == GW_FMT_F32)
+        uint32_t raw = (prop->fmt == GATEWAY_FMT_U32 || prop->fmt == GATEWAY_FMT_I32 ||
+                        prop->fmt == GATEWAY_FMT_F32)
                            ? u32
                            : (uint32_t)regs[off];
 

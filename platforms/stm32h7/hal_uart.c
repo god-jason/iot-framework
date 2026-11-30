@@ -158,7 +158,8 @@ int hal_uart_transmit(hal_uart_t *handle, const uint8_t *data,
                                  size_t length, uint32_t timeout)
 {
     UART_HandleTypeDef *huart;
-    HAL_StatusTypeDef status;
+    uint32_t start;
+    size_t i;
 
     if ((handle == NULL) || (data == NULL)) {
         return HAL_INVALID_PARAM;
@@ -197,10 +198,7 @@ int hal_uart_receive(hal_uart_t *handle, uint8_t *data,
         return HAL_NOT_READY;
     }
     if (length == 0U) {
-        return HAL_OK;
-    }
-    if (length > 0xFFFFU) {
-        return HAL_INVALID_PARAM;
+        return 0;
     }
 
     huart = (UART_HandleTypeDef *)handle->base.instance;
@@ -208,10 +206,27 @@ int hal_uart_receive(hal_uart_t *handle, uint8_t *data,
         return HAL_NOT_READY;
     }
 
-    handle->base.state = HAL_STATE_BUSY_RX;
-    status = HAL_UART_Receive(huart, data, (uint16_t)length, timeout);
-    handle->base.state = (status == HAL_OK) ? HAL_STATE_READY : HAL_STATE_ERROR;
-    return ros_cube_status(status);
+    /*
+     * 一次尽可能多读：轮询 RXNE 等首字节（timeout），之后把已就绪数据
+     * 取满即返回；H7 侧没有接收环形缓冲，直接寄存器搬运。
+     */
+    start = HAL_GetTick();
+    for (i = 0U; i < length; i++) {
+        while (__HAL_UART_GET_FLAG(huart, UART_FLAG_RXNE) == RESET) {
+            if (i > 0U) {
+                return (int)i;              /* 已有数据：不再等待 */
+            }
+            if (timeout == HAL_TIMEOUT_NONE) {
+                return 0;
+            }
+            if (timeout != HAL_TIMEOUT_FOREVER &&
+                ((uint32_t)(HAL_GetTick() - start) >= timeout)) {
+                return 0;
+            }
+        }
+        data[i] = (uint8_t)(huart->Instance->RDR & 0xFFU);
+    }
+    return (int)i;
 }
 
 int hal_uart_transmit_it(hal_uart_t *handle,

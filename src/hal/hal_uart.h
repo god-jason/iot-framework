@@ -128,11 +128,16 @@ int hal_uart_transmit(hal_uart_t *handle, const uint8_t *data,
                                  size_t length, uint32_t timeout);
 
 /*
- * 阻塞接收指定长度。
+ * 阻塞接收（一次尽可能多读）。
  * data    : 接收缓冲区，不可为 NULL。
- * length  : 期望字节数；为 0 时直接返回 HAL_OK。
- * timeout : 最大等待毫秒数。
- * 返回    : HAL_OK；HAL_INVALID_PARAM；HAL_TIMEOUT；HAL_OVERFLOW（缓冲不足）。
+ * length  : 最多接收的字节数；为 0 时直接返回 0。
+ * timeout : 等待"首字节"的最大毫秒数；HAL_TIMEOUT_NONE 表示非阻塞，
+ *           HAL_TIMEOUT_FOREVER 表示无限等待。
+ * 返回    : >0 本次实际读到的字节数（可以小于 length，剩余数据留在接收缓冲）；
+ *           0  timeout 内没有收到任何字节；
+ *           负值为错误（HAL_INVALID_PARAM / HAL_NOT_READY 等）。
+ * 说明    : 收到首字节后不再等待后续字节，把"已就绪"的数据一次取满即返回，
+ *           因此不会因为 length 大于实际报文长度而卡到超时。
  */
 int hal_uart_receive(hal_uart_t *handle, uint8_t *data,
                                 size_t length, uint32_t timeout);

@@ -209,7 +209,7 @@ static void modbus_task(void *arg)
         uint8_t ch;
         bool got = false;
 
-        while (hal_uart_receive(uart, &ch, 1U, 0U) == HAL_OK) {
+        while (hal_uart_receive(uart, &ch, 1U, 0U) > 0) {
             got = true;
             if (len < MB_RX_MAX) {
                 s_rx[len++] = ch;

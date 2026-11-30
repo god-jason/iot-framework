@@ -1,8 +1,8 @@
 /*
- * stream_file.c - 文件字节流（VFS 适配）
+ * file_stream.c - 文件字节流（VFS 适配）
  */
 
-#include "stream_file.h"
+#include "file_stream.h"
 
 #include "fs.h"
 #include "ros.h"
@@ -13,13 +13,18 @@
 
 static int file_read(stream_t *s, void *buf, uint32_t len)
 {
-    stream_file_t *fs = (stream_file_t *)s;
+    file_stream_t *fs = (file_stream_t *)s;
     int32_t n;
 
     if (fs == NULL || !fs->opened || fs->file == NULL || buf == NULL ||
         len == 0U) {
         return -1;
     }
+    /*
+     * 读：vfs_read 返回实际字节数，0 表示文件尾。
+     * stream 约定 <0 为 EOF，这里把"文件尾"和"读错误"统一折算成 -1，
+     * 同时置 eof 让上层（如 file_stream_eof）能区分是否正常读完。
+     */
     n = vfs_read(fs->file, buf, len);
     if (n > 0) {
         return (int)n;
@@ -32,7 +37,7 @@ static int file_read(stream_t *s, void *buf, uint32_t len)
 
 static int file_write(stream_t *s, const void *buf, uint32_t len)
 {
-    stream_file_t *fs = (stream_file_t *)s;
+    file_stream_t *fs = (file_stream_t *)s;
     int32_t n;
 
     if (fs == NULL || !fs->opened || fs->file == NULL || buf == NULL) {
@@ -41,19 +46,20 @@ static int file_write(stream_t *s, const void *buf, uint32_t len)
     if (len == 0U) {
         return 0;
     }
+    /* 写：如实返回写入字节数；0/负值（磁盘满、只读）统一折算成 -1 */
     n = vfs_write(fs->file, buf, len);
     return (n > 0) ? (int)n : -1;
 }
 
 static int file_close_cb(stream_t *s)
 {
-    stream_file_close((stream_file_t *)s);
+    file_stream_close((file_stream_t *)s);
     return 0;
 }
 
 /* ============================== 绑定 ============================== */
 
-static void file_bind(stream_file_t *fs, vfs_file_t *file, bool owns)
+static void file_bind(file_stream_t *fs, vfs_file_t *file, bool owns)
 {
     fs->file = file;
     fs->owns = owns;
@@ -65,7 +71,7 @@ static void file_bind(stream_file_t *fs, vfs_file_t *file, bool owns)
     fs->base.user = fs;
 }
 
-int stream_file_open(stream_file_t *fs, const char *path, uint32_t flags)
+int file_stream_open(file_stream_t *fs, const char *path, uint32_t flags)
 {
     int rc;
 
@@ -81,18 +87,18 @@ int stream_file_open(stream_file_t *fs, const char *path, uint32_t flags)
     return 0;
 }
 
-int stream_file_open_read(stream_file_t *fs, const char *path)
+int file_stream_open_read(file_stream_t *fs, const char *path)
 {
-    return stream_file_open(fs, path, FS_O_RDONLY);
+    return file_stream_open(fs, path, FS_O_RDONLY);
 }
 
-int stream_file_open_write(stream_file_t *fs, const char *path)
+int file_stream_open_write(file_stream_t *fs, const char *path)
 {
-    return stream_file_open(fs, path,
+    return file_stream_open(fs, path,
                             FS_O_CREAT | FS_O_TRUNC | FS_O_WRONLY);
 }
 
-int stream_file_attach(stream_file_t *fs, vfs_file_t *file)
+int file_stream_attach(file_stream_t *fs, vfs_file_t *file)
 {
     if (fs == NULL || file == NULL) {
         return -1;
@@ -102,17 +108,17 @@ int stream_file_attach(stream_file_t *fs, vfs_file_t *file)
     return 0;
 }
 
-bool stream_file_opened(const stream_file_t *fs)
+bool file_stream_opened(const file_stream_t *fs)
 {
     return (fs != NULL) && fs->opened;
 }
 
-bool stream_file_eof(const stream_file_t *fs)
+bool file_stream_eof(const file_stream_t *fs)
 {
     return (fs != NULL) && fs->eof;
 }
 
-void stream_file_close(stream_file_t *fs)
+void file_stream_close(file_stream_t *fs)
 {
     if (fs == NULL || !fs->opened) {
         return;
@@ -125,7 +131,7 @@ void stream_file_close(stream_file_t *fs)
     fs->owns = false;
 }
 
-stream_t *stream_file_stream(stream_file_t *fs)
+stream_t *file_stream_io(file_stream_t *fs)
 {
     return (fs != NULL) ? &fs->base : NULL;
 }

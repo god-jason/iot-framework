@@ -64,6 +64,7 @@ void ut_var_json_stream(void)
     io.write = memio_write;
     io.close = NULL;
     io.user = &m;
+    io.set_timeout = NULL;
 
     /* 流式输出与整串输出逐字节一致 */
     n = var_to_json_stream(&obj, &io);

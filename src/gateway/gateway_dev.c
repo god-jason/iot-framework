@@ -1,12 +1,12 @@
 /*
- * gw_dev.c - 设备封装（实体 + 值表）
+ * gateway_dev.c - 设备封装（实体 + 值表）
  *
- * 设备存放在所属主站的 devs（vec_t<gw_dev_t>）里；
- * 值表 map 的 value 是 gw_value_t*，由本文件分配/释放。
+ * 设备存放在所属主站的 devs（vec_t<gateway_dev_t>）里；
+ * 值表 map 的 value 是 gateway_value_t*，由本文件分配/释放。
  */
 
-#include "gw_dev.h"
-#include "gw_master.h"
+#include "gateway_dev.h"
+#include "gateway_master.h"
 #include "gateway.h"
 
 #include "ros.h"
@@ -102,14 +102,14 @@ static uint8_t parse_addr(const char *s)
 static void value_free(void *p)
 {
     if (p != NULL) {
-        var_free(&((gw_value_t *)p)->value);
+        var_free(&((gateway_value_t *)p)->value);
         ros_mem_free(p);
     }
 }
 
-static gw_value_t *value_new(uint8_t qual)
+static gateway_value_t *value_new(uint8_t qual)
 {
-    gw_value_t *v = (gw_value_t *)ros_mem_calloc(1U, sizeof(gw_value_t));
+    gateway_value_t *v = (gateway_value_t *)ros_mem_calloc(1U, sizeof(gateway_value_t));
 
     if (v != NULL) {
         var_init(&v->value);
@@ -118,26 +118,26 @@ static gw_value_t *value_new(uint8_t qual)
     return v;
 }
 
-gw_value_t *gw_dev_value(gw_dev_t *dev, const char *key)
+gateway_value_t *gateway_dev_value(gateway_dev_t *dev, const char *key)
 {
     if (dev == NULL || key == NULL) {
         return NULL;
     }
-    return (gw_value_t *)map_get_ptr(&dev->values, key);
+    return (gateway_value_t *)map_get_ptr(&dev->values, key);
 }
 
-gw_value_t *gw_dev_value_ensure(gw_dev_t *dev, const char *key)
+gateway_value_t *gateway_dev_value_ensure(gateway_dev_t *dev, const char *key)
 {
-    gw_value_t *v;
+    gateway_value_t *v;
 
     if (dev == NULL || key == NULL) {
         return NULL;
     }
-    v = (gw_value_t *)map_get_ptr(&dev->values, key);
+    v = (gateway_value_t *)map_get_ptr(&dev->values, key);
     if (v != NULL) {
         return v;
     }
-    v = value_new(GW_Q_NOT_INIT);
+    v = value_new(GATEWAY_Q_NOT_INIT);
     if (v == NULL) {
         return NULL;
     }
@@ -149,7 +149,7 @@ gw_value_t *gw_dev_value_ensure(gw_dev_t *dev, const char *key)
     return v;
 }
 
-static bool value_equals(const gw_value_t *val, float v)
+static bool value_equals(const gateway_value_t *val, float v)
 {
     switch (val->value.type) {
     case VAR_INT32:
@@ -161,16 +161,16 @@ static bool value_equals(const gw_value_t *val, float v)
     }
 }
 
-void gw_dev_value_update(gw_dev_t *dev, const gw_property_t *prop, float v,
+void gateway_dev_value_update(gateway_dev_t *dev, const gateway_property_t *prop, float v,
                          uint32_t ts)
 {
-    gw_value_t *val;
+    gateway_value_t *val;
     bool changed;
 
     if (dev == NULL || prop == NULL) {
         return;
     }
-    val = gw_dev_value_ensure(dev, prop->key);
+    val = gateway_dev_value_ensure(dev, prop->key);
     if (val == NULL) {
         return;
     }
@@ -178,33 +178,33 @@ void gw_dev_value_update(gw_dev_t *dev, const gw_property_t *prop, float v,
     if (prop->precision == 0U) {
         int32_t iv = (int32_t)((v >= 0.0f) ? (v + 0.5f) : (v - 0.5f));
 
-        changed = (val->qual != GW_Q_GOOD) || !value_equals(val, (float)iv);
+        changed = (val->qual != GATEWAY_Q_GOOD) || !value_equals(val, (float)iv);
         var_set_int32(&val->value, iv);
     } else {
-        changed = (val->qual != GW_Q_GOOD) || !value_equals(val, v);
+        changed = (val->qual != GATEWAY_Q_GOOD) || !value_equals(val, v);
         var_set_float32(&val->value, v);
     }
     val->ts = ts;
-    val->qual = GW_Q_GOOD;
+    val->qual = GATEWAY_Q_GOOD;
     if (changed) {
         val->dirty = true;
     }
 }
 
-void gw_dev_value_set_bad(gw_dev_t *dev, const gw_property_t *prop)
+void gateway_dev_value_set_bad(gateway_dev_t *dev, const gateway_property_t *prop)
 {
-    gw_value_t *val;
+    gateway_value_t *val;
 
     if (dev == NULL || prop == NULL) {
         return;
     }
-    val = gw_dev_value_ensure(dev, prop->key);
+    val = gateway_dev_value_ensure(dev, prop->key);
     if (val != NULL) {
-        val->qual = GW_Q_BAD;
+        val->qual = GATEWAY_Q_BAD;
     }
 }
 
-void gw_dev_values_mark_bad(gw_dev_t *dev)
+void gateway_dev_values_mark_bad(gateway_dev_t *dev)
 {
     map_iter_t it;
     map_item_t item;
@@ -215,18 +215,18 @@ void gw_dev_values_mark_bad(gw_dev_t *dev)
     map_iter_begin(&dev->values, &it);
     while (map_iter_next(&it, &item)) {
         if (item.value != NULL) {
-            ((gw_value_t *)item.value)->qual = GW_Q_BAD;
+            ((gateway_value_t *)item.value)->qual = GATEWAY_Q_BAD;
         }
     }
 }
 
 /* ============================== 设备表 ============================== */
 
-gw_dev_t *gw_dev_add(struct gw_master *m, const var_t *obj)
+gateway_dev_t *gateway_dev_add(struct gateway_master *m, const var_t *obj)
 {
-    gw_dev_t dev;
+    gateway_dev_t dev;
     const char *s;
-    gw_dev_t *slot;
+    gateway_dev_t *slot;
 
     if (m == NULL || obj == NULL) {
         return NULL;
@@ -243,12 +243,12 @@ gw_dev_t *gw_dev_add(struct gw_master *m, const var_t *obj)
     str_copy(dev.name, sizeof(dev.name), (s != NULL) ? s : dev.id);
     s = v_obj_str(obj, "sn");
     str_copy(dev.sn, sizeof(dev.sn), (s != NULL) ? s : "");
-    s = v_obj_str(obj, "model_id");
-    str_copy(dev.model_id, sizeof(dev.model_id), (s != NULL) ? s : "");
+    s = v_obj_str(obj, "product_id");
+    str_copy(dev.product_id, sizeof(dev.product_id), (s != NULL) ? s : "");
 
     dev.addr = parse_addr(v_obj_str(obj, "address"));
     dev.disabled = v_obj_bool(obj, "disabled", false);
-    dev.period_ms = (uint32_t)v_obj_num(obj, "period_ms", GW_DEFAULT_PERIOD);
+    dev.period_ms = (uint32_t)v_obj_num(obj, "period_ms", GATEWAY_DEFAULT_PERIOD);
     if (dev.period_ms < 100U) {
         dev.period_ms = 100U;
     }
@@ -260,61 +260,61 @@ gw_dev_t *gw_dev_add(struct gw_master *m, const var_t *obj)
         map_deinit(&dev.values);
         return NULL;
     }
-    slot = (gw_dev_t *)vec_at(&m->devs, vec_size(&m->devs) - 1U);
+    slot = (gateway_dev_t *)vec_at(&m->devs, vec_size(&m->devs) - 1U);
     return slot;
 }
 
-int gw_dev_bind(gw_dev_t *dev, gw_model_t *model)
+int gateway_dev_bind(gateway_dev_t *dev, gateway_model_t *model)
 {
     uint32_t i;
 
     if (dev == NULL || model == NULL) {
-        return GW_ERR_PARAM;
+        return GATEWAY_ERR_PARAM;
     }
     dev->model = model;
     if (model->refs < 0xFFU) {
         model->refs++;
     }
     for (i = 0U; i < vec_size(&model->props); i++) {
-        const gw_property_t *pr =
-            (const gw_property_t *)vec_at(&model->props, i);
+        const gateway_property_t *pr =
+            (const gateway_property_t *)vec_at(&model->props, i);
 
-        if (gw_dev_value_ensure(dev, pr->key) == NULL) {
-            return GW_ERR_LIMIT;
+        if (gateway_dev_value_ensure(dev, pr->key) == NULL) {
+            return GATEWAY_ERR_LIMIT;
         }
     }
-    return GW_OK;
+    return GATEWAY_OK;
 }
 
-void gw_dev_clear(gw_dev_t *dev)
+void gateway_dev_clear(gateway_dev_t *dev)
 {
     if (dev == NULL) {
         return;
     }
     map_deinit(&dev->values);
     if (dev->model != NULL) {
-        gw_model_release(dev->model);
+        gateway_model_release(dev->model);
         dev->model = NULL;
     }
     memset(dev, 0, sizeof(*dev));
 }
 
-gw_dev_t *gw_dev_find(const char *id)
+gateway_dev_t *gateway_dev_find(const char *id)
 {
     uint32_t i;
 
     if (id == NULL) {
         return NULL;
     }
-    for (i = 0U; i < gw_master_count(); i++) {
-        gw_master_t *m = gw_master_at(i);
+    for (i = 0U; i < gateway_master_count(); i++) {
+        gateway_master_t *m = gateway_master_at(i);
         uint32_t k;
 
         if (m == NULL) {
             continue;
         }
         for (k = 0U; k < vec_size(&m->devs); k++) {
-            gw_dev_t *d = (gw_dev_t *)vec_at(&m->devs, k);
+            gateway_dev_t *d = (gateway_dev_t *)vec_at(&m->devs, k);
 
             if (d != NULL && strcmp(d->id, id) == 0) {
                 return d;
@@ -324,20 +324,20 @@ gw_dev_t *gw_dev_find(const char *id)
     return NULL;
 }
 
-uint8_t gw_dev_online_count(void)
+uint8_t gateway_dev_online_count(void)
 {
     uint32_t i;
     uint8_t n = 0U;
 
-    for (i = 0U; i < gw_master_count(); i++) {
-        gw_master_t *m = gw_master_at(i);
+    for (i = 0U; i < gateway_master_count(); i++) {
+        gateway_master_t *m = gateway_master_at(i);
         uint32_t k;
 
         if (m == NULL) {
             continue;
         }
         for (k = 0U; k < vec_size(&m->devs); k++) {
-            const gw_dev_t *d = (const gw_dev_t *)vec_at(&m->devs, k);
+            const gateway_dev_t *d = (const gateway_dev_t *)vec_at(&m->devs, k);
 
             if (d != NULL && d->online) {
                 n++;

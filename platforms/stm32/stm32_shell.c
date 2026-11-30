@@ -125,7 +125,7 @@ static void stm32_shell_watch_task(void *arg)
          * 硬件缓冲而溢出丢失。无数据时休眠 5ms 让出 CPU。
          */
         while ((hal_uart_receive != NULL) &&
-               (hal_uart_receive(uart, &ch, 1U, 0U) == HAL_OK)) {
+               (hal_uart_receive(uart, &ch, 1U, 0U) > 0)) {
             got = true;
             if (rs_shell_started(s_shell)) {
                 rs_shell_feed(s_shell, (const char *)&ch, 1U);

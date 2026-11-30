@@ -43,11 +43,12 @@ static int stm32_io_read(stream_t *io, void *buf, uint32_t len)
     if (hal_uart_receive == NULL) {
         return -1;
     }
-    if (hal_uart_receive(stm32_io_uart(), (uint8_t *)buf, (size_t)len,
-                         STM32_IO_TIMEOUT_MS) != HAL_OK) {
-        return 0;               /* 超时：当前暂无数据 */
+    {
+        int n = hal_uart_receive(stm32_io_uart(), (uint8_t *)buf, (size_t)len,
+                                 STM32_IO_TIMEOUT_MS);
+
+        return (n > 0) ? n : 0;     /* 超时 / 无数据统一返回 0 */
     }
-    return (int)len;
 }
 
 static int stm32_io_write(stream_t *io, const void *buf, uint32_t len)

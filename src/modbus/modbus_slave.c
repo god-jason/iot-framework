@@ -808,3 +808,50 @@ int modbus_slave_poll(modbus_slave_t *slave, const uint8_t *in, uint32_t in_len,
     *out_len = total;
     return 0;
 }
+
+/* ============================== 流式从站 ============================== */
+
+/*
+ * 流式从站：读一帧请求 -> modbus_slave_process -> 写回响应。
+ * 参数：mode 传输模式；io 字节流；slave 从站地址；iface 数据访问接口；
+ *       timeout_ms 等待请求的超时；gap_ms RTU 帧间隔（3.5T）。
+ * 返回：0 成功（已回复）；MODBUS_ERR_PARAM 参数非法；
+ *       MODBUS_ERR_TRANSPORT 收发失败；MODBUS_ERR_FRAME 请求帧非法（不回复）。
+ */
+int modbus_slave_serve(modbus_mode_e mode, stream_t *io, uint8_t slave,
+                       const modbus_slave_if_t *iface,
+                       uint32_t timeout_ms, uint32_t gap_ms)
+{
+    uint8_t adu[MODBUS_TCP_MAX_ADU];
+    uint8_t rsp[MODBUS_TCP_MAX_ADU];
+    uint32_t adu_len = 0U;
+    uint32_t rsp_len = 0U;
+    int r;
+
+    if (io == NULL || iface == NULL) {
+        return MODBUS_ERR_PARAM;
+    }
+
+    /* 1) 读一帧请求 */
+    r = modbus_read_frame(mode, io, adu, sizeof(adu), &adu_len,
+                          timeout_ms, gap_ms);
+    if (r != 0) {
+        return r;
+    }
+
+    /* 2) 处理（非法帧不回复） */
+    r = modbus_slave_process(mode, slave, iface, adu, adu_len,
+                             rsp, sizeof(rsp), &rsp_len);
+    if (r != 0) {
+        return MODBUS_ERR_FRAME;
+    }
+    if (rsp_len == 0U) {
+        return 0;                       /* 无需回复 */
+    }
+
+    /* 3) 写回响应 */
+    if (modbus_write_frame(io, rsp, rsp_len) < 0) {
+        return MODBUS_ERR_TRANSPORT;
+    }
+    return 0;
+}

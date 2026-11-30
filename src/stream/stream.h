@@ -43,6 +43,12 @@ struct stream {
     int  (*write)(stream_t *s, const void *buf, uint32_t len);
     int  (*close)(stream_t *s);        /* 可为 NULL */
     void *user;                        /* 实现私有上下文，可为 NULL */
+    /*
+     * 可选：运行时调整"读等待超时"（毫秒）。
+     * 为 NULL 表示该流不支持动态调整（调用方只能沿用创建时的超时值）。
+     * 典型用途：Modbus RTU 需要"首字节用响应超时、后续字节用 3.5T 帧间隔"。
+     */
+    int  (*set_timeout)(stream_t *s, uint32_t timeout_ms);
 };
 
 /* ============================== 基本读写（inline） ============================== */
@@ -66,6 +72,18 @@ static inline int stream_write(stream_t *s, const void *buf, uint32_t len)
         return 0;
     }
     return s->write(s, buf, len);
+}
+
+/*
+ * 调整流的读等待超时（毫秒）。
+ * 流未实现 set_timeout 时返回 -1（调用方应视为"超时不可调"）。
+ */
+static inline int stream_set_timeout(stream_t *s, uint32_t timeout_ms)
+{
+    if (s == NULL || s->set_timeout == NULL) {
+        return -1;
+    }
+    return s->set_timeout(s, timeout_ms);
 }
 
 /* 原样输出字符串（不追加换行）；返回写入字节数，<0 失败 */

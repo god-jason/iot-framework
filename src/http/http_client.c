@@ -12,7 +12,7 @@
 #include "http.h"
 #include "ros.h"
 #include "common.h"
-#include "stream_net.h"
+#include "net_stream.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -87,7 +87,7 @@ static int http_request(const char *method, const char *url,
 {
     http_url_t u;
     net_sock_t sock;
-    stream_net_t stream;
+    net_stream_t stream;
     char line[HTTP_LINE_MAX];
     char header[HTTP_HDR_MAX];
     uint32_t hlen = 0U;
@@ -118,7 +118,7 @@ static int http_request(const char *method, const char *url,
     if (rc != NET_OK) {
         return rc;
     }
-    rc = stream_net_attach(&stream, &sock, timeout_ms);
+    rc = net_stream_attach(&stream, &sock, timeout_ms);
     if (rc != 0) {
         (void)net_close(&sock);
         return NET_ERR_IO;
@@ -237,7 +237,7 @@ static int http_request(const char *method, const char *url,
     rc = NET_OK;
 
 close_stream:
-    stream_net_close(&stream);
+    net_stream_close(&stream);
     return rc;
 }
 

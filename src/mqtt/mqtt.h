@@ -16,7 +16,7 @@
  */
 
 #include "net.h"
-#include "stream_net.h"
+#include "net_stream.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -39,7 +39,7 @@ typedef void (*mqtt_message_cb)(const char *topic, const uint8_t *payload,
 
 typedef struct {
     net_sock_t    sock;
-    stream_net_t  stream;
+    net_stream_t  stream;
     bool          connected;
     uint16_t      next_pid;
     mqtt_message_cb cb;

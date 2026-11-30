@@ -1,7 +1,7 @@
 /*
  * mqtt.c - MQTT 3.1.1 最小客户端
  *
- * 收发都基于 stream_net_t（src/stream/stream_net.h）；入站 PUBLISH 通过回调上抛，
+ * 收发都基于 net_stream_t（src/stream/net_stream.h）；入站 PUBLISH 通过回调上抛，
  * QoS1 会自动回 PUBACK；QoS1 发布等待 PUBACK。
  */
 
@@ -44,7 +44,7 @@ static int mqtt_read_full(mqtt_client_t *c, uint8_t *buf, uint32_t len,
 {
     uint32_t got = 0U;
 
-    stream_net_set_timeout(&c->stream, timeout_ms);
+    net_stream_set_timeout(&c->stream, timeout_ms);
     while (got < len) {
         int n = stream_read(&c->stream.base, &buf[got], len - got);
 
@@ -265,7 +265,7 @@ int mqtt_connect(mqtt_client_t *c, const char *host, uint16_t port,
     if (rc != NET_OK) {
         return rc;
     }
-    rc = stream_net_attach(&c->stream, &c->sock, timeout_ms);
+    rc = net_stream_attach(&c->stream, &c->sock, timeout_ms);
     if (rc != 0) {
         (void)net_close(&c->sock);
         return rc;
@@ -284,7 +284,7 @@ int mqtt_connect(mqtt_client_t *c, const char *host, uint16_t port,
 
     if (!mqtt_put_str(body, sizeof(body), &n, "MQTT") ||
         n + 4U > sizeof(body)) {
-        stream_net_close(&c->stream);
+        net_stream_close(&c->stream);
         return NET_ERR_PARAM;
     }
     body[n++] = 4U;                 /* protocol level */
@@ -292,32 +292,32 @@ int mqtt_connect(mqtt_client_t *c, const char *host, uint16_t port,
     body[n++] = (uint8_t)(keepalive >> 8);
     body[n++] = (uint8_t)(keepalive & 0xFFU);
     if (!mqtt_put_str(body, sizeof(body), &n, opt->client_id)) {
-        stream_net_close(&c->stream);
+        net_stream_close(&c->stream);
         return NET_ERR_PARAM;
     }
     if ((flags & 0x80U) != 0U &&
         !mqtt_put_str(body, sizeof(body), &n, opt->username)) {
-        stream_net_close(&c->stream);
+        net_stream_close(&c->stream);
         return NET_ERR_PARAM;
     }
     if ((flags & 0x40U) != 0U &&
         !mqtt_put_str(body, sizeof(body), &n, opt->password)) {
-        stream_net_close(&c->stream);
+        net_stream_close(&c->stream);
         return NET_ERR_PARAM;
     }
 
     rc = mqtt_send(c, MQTT_CONNECT, body, n);
     if (rc < 0) {
-        stream_net_close(&c->stream);
+        net_stream_close(&c->stream);
         return rc;
     }
     rc = mqtt_wait(c, MQTT_CONNACK, ack, sizeof(ack), &ack_len, timeout_ms);
     if (rc != NET_OK) {
-        stream_net_close(&c->stream);
+        net_stream_close(&c->stream);
         return rc;
     }
     if (ack_len < 2U || ack[1] != 0U) {
-        stream_net_close(&c->stream);
+        net_stream_close(&c->stream);
         return NET_ERR_IO;
     }
     c->connected = true;
@@ -463,7 +463,7 @@ int mqtt_disconnect(mqtt_client_t *c)
     if (c->connected) {
         (void)mqtt_send(c, MQTT_DISCONNECT, NULL, 0U);
     }
-    stream_net_close(&c->stream);
+    net_stream_close(&c->stream);
     c->connected = false;
     return NET_OK;
 }

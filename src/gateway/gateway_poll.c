@@ -1,11 +1,11 @@
 /*
- * gw_poll.c - 采集调度（全局单例，遍历主站/设备）
+ * gateway_poll.c - 采集调度（全局单例，遍历主站/设备）
  */
 
-#include "gw_poll.h"
-#include "gw_master.h"
+#include "gateway_poll.h"
+#include "gateway_master.h"
 #include "gateway.h"
-#include "gw_uplink.h"
+#include "gateway_uplink.h"
 
 #include "ros.h"
 #include "strings.h"
@@ -28,12 +28,12 @@ static uint32_t now_sec(void)
 
 /* ============================== 单设备采集 ============================== */
 
-void gw_poll_device(gw_dev_t *dev)
+void gateway_poll_device(gateway_dev_t *dev)
 {
-    const gw_model_t *m;
-    gw_master_t *master;
-    uint16_t regs[GW_MAX_REGS];
-    uint8_t bits[(GW_MAX_REGS + 7U) / 8U];
+    const gateway_model_t *m;
+    gateway_master_t *master;
+    uint16_t regs[GATEWAY_MAX_REGS];
+    uint8_t bits[(GATEWAY_MAX_REGS + 7U) / 8U];
     uint32_t ts = now_sec();
     uint32_t i;
     bool any_ok = false;
@@ -50,7 +50,7 @@ void gw_poll_device(gw_dev_t *dev)
     dev->polls++;
 
     for (i = 0U; i < vec_size(&m->pollers); i++) {
-        const gw_poller_t *p = (const gw_poller_t *)vec_at(&m->pollers, i);
+        const gateway_poller_t *p = (const gateway_poller_t *)vec_at(&m->pollers, i);
         uint32_t k;
         int rc;
 
@@ -59,17 +59,17 @@ void gw_poll_device(gw_dev_t *dev)
         }
         memset(regs, 0, sizeof(regs));
         memset(bits, 0, sizeof(bits));
-        rc = gw_master_read(master, dev->addr, p->reg, p->addr, p->len, regs,
+        rc = gateway_master_read(master, dev->addr, p->reg, p->addr, p->len, regs,
                             bits);
         if (rc != 0) {
             master->errors++;
             dev->errors++;
             for (k = 0U; k < vec_size(&m->props); k++) {
-                const gw_property_t *pr =
-                    (const gw_property_t *)vec_at(&m->props, k);
+                const gateway_property_t *pr =
+                    (const gateway_property_t *)vec_at(&m->props, k);
 
                 if (pr != NULL && pr->poller == i) {
-                    gw_dev_value_set_bad(dev, pr);
+                    gateway_dev_value_set_bad(dev, pr);
                 }
             }
             continue;
@@ -77,39 +77,39 @@ void gw_poll_device(gw_dev_t *dev)
         any_ok = true;
 
         for (k = 0U; k < vec_size(&m->props); k++) {
-            const gw_property_t *pr = (const gw_property_t *)vec_at(&m->props, k);
+            const gateway_property_t *pr = (const gateway_property_t *)vec_at(&m->props, k);
             float v;
 
             if (pr == NULL || pr->poller != i) {
                 continue;
             }
-            if (pr->reg == GW_REG_COIL || pr->reg == GW_REG_DISCRETE) {
+            if (pr->reg == GATEWAY_REG_COIL || pr->reg == GATEWAY_REG_DISCRETE) {
                 uint16_t bit = (uint16_t)(pr->addr - p->addr);
 
                 if ((bit >> 3) >= sizeof(bits)) {
-                    gw_dev_value_set_bad(dev, pr);
+                    gateway_dev_value_set_bad(dev, pr);
                     continue;
                 }
                 v = (float)((bits[bit >> 3] >> (bit & 7U)) & 1U);
-                gw_dev_value_update(dev, pr, v, ts);
+                gateway_dev_value_update(dev, pr, v, ts);
                 continue;
             }
-            if (gw_point_decode(pr, p, regs, p->len, &v) != 0) {
-                gw_dev_value_set_bad(dev, pr);
+            if (gateway_point_decode(pr, p, regs, p->len, &v) != 0) {
+                gateway_dev_value_set_bad(dev, pr);
                 continue;
             }
             if (pr->has_range && (v < pr->min || v > pr->max)) {
-                gw_dev_value_update(dev, pr, v, ts);
-                gw_dev_value_set_bad(dev, pr);
+                gateway_dev_value_update(dev, pr, v, ts);
+                gateway_dev_value_set_bad(dev, pr);
                 continue;
             }
-            gw_dev_value_update(dev, pr, v, ts);
+            gateway_dev_value_update(dev, pr, v, ts);
         }
     }
 
     if (!any_ok) {
         dev->fail++;
-        gw_dev_values_mark_bad(dev);
+        gateway_dev_values_mark_bad(dev);
         dev->online = false;
         period = dev->period_ms << ((dev->fail > 4U) ? 4U : dev->fail);
         if (period > dev->period_ms * 16U) {
@@ -126,25 +126,28 @@ void gw_poll_device(gw_dev_t *dev)
 
 /* ============================== 遍历 ============================== */
 
-int gw_poll_run(const char *dev_id)
+int gateway_poll_run(const char *dev_id)
 {
     uint32_t i;
     int ok = 0;
     bool found = false;
 
-    if (gw_master_count() == 0U) {
-        return GW_ERR_PARAM;
+    if (gateway_master_count() == 0U) {
+        return GATEWAY_ERR_PARAM;
     }
-    for (i = 0U; i < gw_master_count(); i++) {
-        gw_master_t *m = gw_master_at(i);
+    for (i = 0U; i < gateway_master_count(); i++) {
+        gateway_master_t *m = gateway_master_at(i);
         uint32_t k;
 
         if (m == NULL) {
             continue;
         }
+        if (!m->link.opened) {
+            continue;                       /* 链路未打开：跳过本轮 */
+        }
         m->polls++;
         for (k = 0U; k < vec_size(&m->devs); k++) {
-            gw_dev_t *dev = (gw_dev_t *)vec_at(&m->devs, k);
+            gateway_dev_t *dev = (gateway_dev_t *)vec_at(&m->devs, k);
 
             if (dev == NULL) {
                 continue;
@@ -153,28 +156,28 @@ int gw_poll_run(const char *dev_id)
                 continue;
             }
             found = true;
-            gw_poll_device(dev);
+            gateway_poll_device(dev);
             if (dev->online) {
                 ok++;
             }
         }
     }
-    return found ? ok : GW_ERR_NODEV;
+    return found ? ok : GATEWAY_ERR_NODEV;
 }
 
-void gw_poll_mark_dirty(const char *dev_id, bool force)
+void gateway_poll_mark_dirty(const char *dev_id, bool force)
 {
     uint32_t i;
 
-    for (i = 0U; i < gw_master_count(); i++) {
-        gw_master_t *m = gw_master_at(i);
+    for (i = 0U; i < gateway_master_count(); i++) {
+        gateway_master_t *m = gateway_master_at(i);
         uint32_t k;
 
         if (m == NULL) {
             continue;
         }
         for (k = 0U; k < vec_size(&m->devs); k++) {
-            gw_dev_t *dev = (gw_dev_t *)vec_at(&m->devs, k);
+            gateway_dev_t *dev = (gateway_dev_t *)vec_at(&m->devs, k);
             map_iter_t it;
             map_item_t item;
 
@@ -186,12 +189,12 @@ void gw_poll_mark_dirty(const char *dev_id, bool force)
             }
             map_iter_begin(&dev->values, &it);
             while (map_iter_next(&it, &item)) {
-                gw_value_t *val = (gw_value_t *)item.value;
+                gateway_value_t *val = (gateway_value_t *)item.value;
 
                 if (val == NULL) {
                     continue;
                 }
-                if (force || val->qual == GW_Q_GOOD) {
+                if (force || val->qual == GATEWAY_Q_GOOD) {
                     val->dirty = true;
                 }
             }
@@ -201,7 +204,7 @@ void gw_poll_mark_dirty(const char *dev_id, bool force)
 
 /* ============================== 调度任务 ============================== */
 
-static void gw_task_entry(void *arg)
+static void gateway_task_entry(void *arg)
 {
     (void)arg;
 
@@ -209,27 +212,27 @@ static void gw_task_entry(void *arg)
         uint32_t now = ros_tick_get();
         uint32_t i;
 
-        for (i = 0U; i < gw_master_count(); i++) {
-            gw_master_t *m = gw_master_at(i);
+        for (i = 0U; i < gateway_master_count(); i++) {
+            gateway_master_t *m = gateway_master_at(i);
             uint32_t k;
 
             if (m == NULL) {
                 continue;
             }
             for (k = 0U; k < vec_size(&m->devs); k++) {
-                gw_dev_t *dev = (gw_dev_t *)vec_at(&m->devs, k);
+                gateway_dev_t *dev = (gateway_dev_t *)vec_at(&m->devs, k);
 
                 if (dev == NULL || dev->disabled) {
                     continue;
                 }
                 if ((int32_t)(now - dev->next_due) >= 0) {
-                    gw_poll_device(dev);
+                    gateway_poll_device(dev);
                 }
             }
         }
         if ((int32_t)(now - s_report_at) >= 0) {
-            s_report_at = now + gw_report_period_ms();
-            (void)gw_uplink_report(false);
+            s_report_at = now + gateway_report_period_ms();
+            (void)gateway_uplink_report(false);
         }
         ros_sleep_ms(50U);
     }
@@ -237,18 +240,18 @@ static void gw_task_entry(void *arg)
     ros_task_exit();
 }
 
-int gw_poll_task_start(void)
+int gateway_poll_task_start(void)
 {
     if (s_task != NULL) {
-        return GW_OK;
+        return GATEWAY_OK;
     }
     s_stop = false;
-    s_report_at = ros_tick_get() + gw_report_period_ms();
-    s_task = ros_task_create_dynamic("gw_poll", 6U, gw_task_entry, NULL, 3072U);
-    return (s_task != NULL) ? GW_OK : GW_ERR_IO;
+    s_report_at = ros_tick_get() + gateway_report_period_ms();
+    s_task = ros_task_create_dynamic("gateway_poll", 6U, gateway_task_entry, NULL, 3072U);
+    return (s_task != NULL) ? GATEWAY_OK : GATEWAY_ERR_IO;
 }
 
-void gw_poll_task_stop(void)
+void gateway_poll_task_stop(void)
 {
     int i;
 
@@ -260,7 +263,7 @@ void gw_poll_task_stop(void)
 
 /* ============================== 状态输出 ============================== */
 
-int gw_poll_status(char *buf, uint32_t cap)
+int gateway_poll_status(char *buf, uint32_t cap)
 {
     int n;
     uint32_t i;
@@ -268,10 +271,10 @@ int gw_poll_status(char *buf, uint32_t cap)
     uint32_t values = 0U;
 
     if (buf == NULL || cap == 0U) {
-        return GW_ERR_PARAM;
+        return GATEWAY_ERR_PARAM;
     }
-    for (i = 0U; i < gw_master_count(); i++) {
-        gw_master_t *m = gw_master_at(i);
+    for (i = 0U; i < gateway_master_count(); i++) {
+        gateway_master_t *m = gateway_master_at(i);
         uint32_t k;
 
         if (m == NULL) {
@@ -279,7 +282,7 @@ int gw_poll_status(char *buf, uint32_t cap)
         }
         devs += vec_size(&m->devs);
         for (k = 0U; k < vec_size(&m->devs); k++) {
-            const gw_dev_t *d = (const gw_dev_t *)vec_at(&m->devs, k);
+            const gateway_dev_t *d = (const gateway_dev_t *)vec_at(&m->devs, k);
 
             if (d != NULL) {
                 values += d->value_count;
@@ -289,12 +292,12 @@ int gw_poll_status(char *buf, uint32_t cap)
     n = str_printf(buf, cap,
                    "gateway: dir=%s masters=%u models=%u devs=%u values=%u "
                    "online=%u\n",
-                   gw_dir(), (unsigned)gw_master_count(),
-                   (unsigned)gw_model_count(), (unsigned)devs,
-                   (unsigned)values, (unsigned)gw_dev_online_count());
+                   gateway_dir(), (unsigned)gateway_master_count(),
+                   (unsigned)gateway_model_count(), (unsigned)devs,
+                   (unsigned)values, (unsigned)gateway_dev_online_count());
 
-    for (i = 0U; i < gw_master_count(); i++) {
-        gw_master_t *m = gw_master_at(i);
+    for (i = 0U; i < gateway_master_count(); i++) {
+        gateway_master_t *m = gateway_master_at(i);
         uint32_t k;
         int x;
 
@@ -311,16 +314,16 @@ int gw_poll_status(char *buf, uint32_t cap)
         }
         n += x;
         for (k = 0U; k < vec_size(&m->devs) && (uint32_t)n < cap; k++) {
-            const gw_dev_t *d = (const gw_dev_t *)vec_at(&m->devs, k);
+            const gateway_dev_t *d = (const gateway_dev_t *)vec_at(&m->devs, k);
             int y;
 
             if (d == NULL) {
                 continue;
             }
             y = str_printf(buf + n, cap - (uint32_t)n,
-                           "       %-12s model=%-12s addr=%u values=%u "
+                           "       %-12s product=%-12s addr=%u values=%u "
                            "polls=%u err=%u %s\n",
-                           d->id, d->model_id, (unsigned)d->addr,
+                           d->id, d->product_id, (unsigned)d->addr,
                            (unsigned)d->value_count, (unsigned)d->polls,
                            (unsigned)d->errors,
                            d->online ? "online" : "offline");

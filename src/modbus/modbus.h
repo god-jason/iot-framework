@@ -21,6 +21,8 @@
 #include <stddef.h>
 #include <stdbool.h>
 
+#include "stream.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -58,6 +60,11 @@ typedef enum {
 #define MODBUS_TCP_MBAP_LEN            7
 #define MODBUS_TCP_MAX_ADU             260
 
+/* RTU 帧间隔（3.5 字符时间，毫秒）：9600bps 约 4ms */
+#ifndef MODBUS_RTU_GAP_MS
+#define MODBUS_RTU_GAP_MS             4U
+#endif
+
 /* 初始化协议模块（当前无全局资源，仅返回 0）。 */
 int modbus_init(void);
 
@@ -81,6 +88,27 @@ int modbus_build_request(modbus_mode_e mode, uint8_t slave, uint8_t fc,
 int modbus_parse_response(modbus_mode_e mode, const uint8_t *adu, uint32_t len,
                           uint8_t *fc, uint8_t *out_data, uint32_t cap,
                           uint32_t *out_data_len);
+
+/* ================= 流式收发（字节流 <-> ADU） ================= */
+
+/*
+ * 写出一帧 ADU。
+ * 参数：io 字节流；adu/len 待发送的 ADU。
+ * 返回：写入字节数（>0）；MODBUS_ERR_PARAM 参数非法；MODBUS_ERR_TRANSPORT 写失败。
+ */
+int modbus_write_frame(stream_t *io, const uint8_t *adu, uint32_t len);
+
+/*
+ * 从字节流读一帧 Modbus ADU。
+ * 参数：mode 传输模式；io 字节流；rx/cap 接收缓冲及容量；out_len 输出帧长；
+ *       timeout_ms 等待响应（首字节）的超时；gap_ms RTU 帧间隔（3.5T）。
+ * 返回：0 成功；MODBUS_ERR_PARAM 参数非法；MODBUS_ERR_TRANSPORT 超时/读失败；
+ *       MODBUS_ERR_FRAME 帧长不足。
+ * 说明：TCP 按 MBAP 长度域定帧；RTU 读首字节后按字节间隔判定帧尾。
+ *       若流实现了 set_timeout，读后续字节时等待时间会切到 gap_ms。
+ */
+int modbus_read_frame(modbus_mode_e mode, stream_t *io, uint8_t *rx, uint32_t cap,
+                      uint32_t *out_len, uint32_t timeout_ms, uint32_t gap_ms);
 
 /* ================= 内部帧工具（主站/从站实现共用） ================= */
 

@@ -631,14 +631,19 @@ int hal_uart_receive(hal_uart_t *handle, uint8_t *data,
     start = g_avr_millis;
     for (i = 0U; i < length; i++) {
         while ((UCSR0A & (uint8_t)(1U << RXC0)) == 0U) {
-            if (avr_timeout(start, (timeout == 0U) ? 1U : timeout)) {
-                handle->base.error = HAL_TIMEOUT;
-                return HAL_TIMEOUT;
+            if (i > 0U) {
+                return (int)i;          /* 已有数据：不再等后续字节 */
+            }
+            if (timeout == HAL_TIMEOUT_NONE) {
+                return 0;               /* 非阻塞：当前无数据 */
+            }
+            if (avr_timeout(start, timeout)) {
+                return 0;               /* 超时：没等到首字节 */
             }
         }
         data[i] = UDR0;
     }
-    return HAL_OK;
+    return (int)i;
 }
 
 int hal_uart_transmit_it(hal_uart_t *handle, const uint8_t *data,

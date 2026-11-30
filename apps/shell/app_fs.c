@@ -1,566 +1,525 @@
-/*
- * app_fs.c - PC Shell 的 MFS 文件镜像后端（MFS + VFS）
+﻿/*
+ * app_fs.c - PC Shell 的文件系统后端（基于当前目录）
  * ============================================================================
  *
- * 用一个普通文件模拟 SPI NOR：
- *   - 块大小 4096B，镜像 512KB，与 f407ve 的分区参数一致；
- *   - read   ：fseek + fread；
- *   - program：模拟 NOR “只能 1 -> 0”，逐块读旧值后与新数据按位与再写回；
- *   - erase  ：写入 0xFF；
- *   - sync   ：fflush。
+ * 把主机上的一个真实目录挂载成 VFS 根目录 "/"：
+ *   - VFS 路径 "/gw/links.json" -> 磁盘 "<root>/gw/links.json"；
+ *   - 因此网关的连接表/设备表/物模型可以直接用编辑器改，
+ *     也能被其它进程（Python、抓包脚本）同时读取。
  *
- * 本文件把 MFS 适配为 fs_ops_t 并挂载到 VFS 根目录 "/"；
- * MFS 的 lock/unlock 在 mfs_config_t 中配置，适配层不重复加锁。
+ * 与旧实现（app_fs.c.bak）的区别：
+ *   - 旧：MFS + mfs.img 镜像，模拟 NOR 扇区，路径在镜像内部；
+ *   - 新：直接用宿主机的目录/文件，路径就是真实路径。
+ *
+ * 限制：
+ *   - 不支持 format（目录后端没有"格式化"概念）；
+ *   - 拒绝带 ".." 的路径，避免越出挂载根目录；
+ *   - statfs 只给出粗略信息（宿主目录不做块统计）。
  */
 
 #include "app_fs.h"
 
 #include "ros.h"
 #include "fs.h"
-#include "mfs.h"
 #include "vfs.h"
 
+#include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 
-#define IMG_SECTOR_SIZE   4096U
-#define IMG_CHUNK_SIZE    512U   /* 模拟 NOR 读写时的临时块大小 */
+#ifdef _WIN32
+#include <direct.h>
+#endif
 
-static FILE *s_img;
-static ros_mutex_t s_fs_lock;
-static uint8_t s_ready;
+/* 物理路径最大长度 */
+#define APP_FS_PATH_MAX   512U
 
-/* ==========================================================================
- * MFS 适配层：mfs_* -> fs_ops_t
- * ========================================================================== */
+static struct {
+    char     root[APP_FS_PATH_MAX];   /* 物理根目录 */
+    uint8_t  mounted;
+} s_fs;
 
+/* 目录句柄：DIR* + 目录物理路径（用于给条目 stat） */
 typedef struct {
-    mfs_t fs;
-    mfs_blockdev_t dev;
-    mfs_config_t cfg;
-    uint8_t workbuf[MFS_WORKBUF_SIZE];
-    uint8_t mounted;
-    uint8_t auto_format;
-} app_mfs_t;
+    DIR *dir;
+    char path[APP_FS_PATH_MAX];
+} app_dir_t;
 
-static app_mfs_t s_mfs;
+/* ============================== 路径处理 ============================== */
 
-/* MFS 错误码 -> 通用 FS 错误码 */
-static int mfs_map_err(int err)
+/* 路径中是否含有 ".." 组件（越界保护） */
+static int path_unsafe(const char *path)
 {
-    switch (err) {
-    case MFS_OK:               return FS_OK;
-    case MFS_ERR_PARAM:        return FS_ERR_INVAL;
-    case MFS_ERR_IO:           return FS_ERR_IO;
-    case MFS_ERR_CRC:          return FS_ERR_CORRUPT;
-    case MFS_ERR_FORMAT:       return FS_ERR_FORMAT;
-    case MFS_ERR_VERSION:      return FS_ERR_NOTSUP;
-    case MFS_ERR_NOENT:        return FS_ERR_NOENT;
-    case MFS_ERR_EXIST:        return FS_ERR_EXIST;
-    case MFS_ERR_NOTDIR:       return FS_ERR_NOTDIR;
-    case MFS_ERR_ISDIR:        return FS_ERR_ISDIR;
-    case MFS_ERR_NOSPC:        return FS_ERR_NOSPC;
-    case MFS_ERR_NOMEM:        return FS_ERR_NOMEM;
-    case MFS_ERR_BUSY:         return FS_ERR_BUSY;
-    case MFS_ERR_INVAL:        return FS_ERR_INVAL;
-    case MFS_ERR_NOTEMPTY:     return FS_ERR_NOTEMPTY;
-    case MFS_ERR_BADF:         return FS_ERR_BADF;
-    case MFS_ERR_NOTSUP:       return FS_ERR_NOTSUP;
-    case MFS_ERR_STATE:        return FS_ERR_STATE;
-    default:                   return FS_ERR_IO;
+    const char *p = path;
+
+    while (*p != '\0') {
+        if (p[0] == '.' && p[1] == '.' &&
+            (p[2] == '/' || p[2] == '\0') &&
+            (p == path || p[-1] == '/')) {
+            return 1;
+        }
+        p++;
     }
+    return 0;
 }
 
-/* 通用打开标志 -> MFS 打开标志 */
-static uint32_t mfs_map_flags(uint32_t flags)
+/* VFS 路径 -> 物理路径：<root>/<path>；成功返回 0 */
+static int phys_path(const char *path, char *out, uint32_t cap)
 {
-    uint32_t out = flags & 3u;
+    uint32_t n;
+    uint32_t len;
 
-    if ((flags & FS_O_CREAT) != 0u) {
-        out |= MFS_O_CREAT;
+    if (path == NULL || out == NULL || cap == 0U) {
+        return -1;
     }
-    if ((flags & FS_O_EXCL) != 0u) {
-        out |= MFS_O_EXCL;
+    if (path_unsafe(path) != 0) {
+        return -1;
     }
-    if ((flags & FS_O_TRUNC) != 0u) {
-        out |= MFS_O_TRUNC;
+    while (*path == '/') {
+        path++;
     }
-    if ((flags & FS_O_APPEND) != 0u) {
-        out |= MFS_O_APPEND;
+
+    n = (uint32_t)strlen(s_fs.root);
+    if (n + 1U >= cap) {
+        return -1;
     }
-    return out;
+    memcpy(out, s_fs.root, n);
+    out[n] = '/';
+    n++;
+
+    len = (uint32_t)strlen(path);
+    if (n + len >= cap) {
+        return -1;
+    }
+    memcpy(&out[n], path, len + 1U);
+    return 0;
 }
 
-static int32_t mfs_map_io(int32_t n)
+/* 取文件名（不含目录） */
+static const char *path_base(const char *path)
 {
-    return (n < 0) ? mfs_map_err(n) : n;
+    const char *p = strrchr(path, '/');
+
+    return (p != NULL) ? (p + 1) : path;
 }
 
-static int mfs_op_format(void *ctx)
-{
-    app_mfs_t *m = (app_mfs_t *)ctx;
-    int err = mfs_format(&m->fs);
+/* ============================== 文件操作 ============================== */
 
-    if (err == MFS_OK) {
-        m->mounted = 1u;
-    }
-    return mfs_map_err(err);
+static int dir_op_format(void *ctx)
+{
+    (void)ctx;
+    return FS_ERR_NOTSUP;               /* 目录后端无格式化概念 */
 }
 
-static int mfs_op_mount(void *ctx)
+static int dir_op_mount(void *ctx)
 {
-    app_mfs_t *m = (app_mfs_t *)ctx;
-    int err = mfs_mount(&m->fs);
-
-    if (err != MFS_OK && m->auto_format != 0u) {
-        err = mfs_format(&m->fs);
-    }
-    if (err == MFS_OK) {
-        m->mounted = 1u;
-    }
-    return mfs_map_err(err);
-}
-
-static int mfs_op_unmount(void *ctx)
-{
-    app_mfs_t *m = (app_mfs_t *)ctx;
-    int err = mfs_unmount(&m->fs);
-
-    m->mounted = 0u;
-    return mfs_map_err(err);
-}
-
-static int mfs_op_statfs(void *ctx, fs_statfs_t *stat)
-{
-    app_mfs_t *m = (app_mfs_t *)ctx;
-    mfs_statfs_t st;
-    int err;
-
-    if (stat == NULL) {
-        return FS_ERR_INVAL;
-    }
-    err = mfs_statfs(&m->fs, &st);
-    if (err != MFS_OK) {
-        return mfs_map_err(err);
-    }
-    stat->total_bytes = st.total_bytes;
-    stat->used_bytes = st.used_bytes;
-    stat->free_bytes = st.free_bytes;
-    stat->total_blocks = st.total_blocks;
-    stat->used_blocks = (st.total_blocks >= st.free_blocks + st.bad_blocks)
-                            ? st.total_blocks - st.free_blocks - st.bad_blocks
-                            : 0u;
-    stat->block_size = st.block_size;
+    (void)ctx;
     return FS_OK;
 }
 
-static int mfs_op_open(void *ctx, const char *path, uint32_t flags, void **fp)
+static int dir_op_unmount(void *ctx)
 {
-    app_mfs_t *m = (app_mfs_t *)ctx;
-    mfs_file_t *file = NULL;
-    int err;
+    (void)ctx;
+    return FS_OK;
+}
 
+/* 宿主目录不做块统计：给出"未知"的容量信息 */
+static int dir_op_statfs(void *ctx, fs_statfs_t *out)
+{
+    (void)ctx;
+    if (out == NULL) {
+        return FS_ERR_INVAL;
+    }
+    memset(out, 0, sizeof(*out));
+    out->block_size = 512U;
+    return FS_OK;
+}
+
+static int dir_op_open(void *ctx, const char *path, uint32_t flags, void **fp)
+{
+    char phys[APP_FS_PATH_MAX];
+    const char *mode;
+    FILE *f;
+
+    (void)ctx;
     if (path == NULL || fp == NULL) {
         return FS_ERR_INVAL;
     }
-    err = mfs_open(&m->fs, path, mfs_map_flags(flags), &file);
-    if (err != MFS_OK) {
-        return mfs_map_err(err);
-    }
-    *fp = file;
-    return FS_OK;
-}
-
-static int mfs_op_close(void *ctx, void *fp)
-{
-    (void)ctx;
-    return mfs_map_err(mfs_close((mfs_file_t *)fp));
-}
-
-static int32_t mfs_op_read(void *ctx, void *fp, void *buf, uint32_t size)
-{
-    (void)ctx;
-    return mfs_map_io((int32_t)mfs_read((mfs_file_t *)fp, buf, size));
-}
-
-static int32_t mfs_op_write(void *ctx, void *fp, const void *buf,
-                            uint32_t size)
-{
-    (void)ctx;
-    return mfs_map_io((int32_t)mfs_write((mfs_file_t *)fp, buf, size));
-}
-
-static int mfs_op_seek(void *ctx, void *fp, int32_t offset, int whence)
-{
-    (void)ctx;
-    return mfs_map_err(mfs_seek((mfs_file_t *)fp, offset, whence));
-}
-
-static int32_t mfs_op_tell(void *ctx, void *fp)
-{
-    (void)ctx;
-    return (int32_t)mfs_tell((mfs_file_t *)fp);
-}
-
-static uint32_t mfs_op_size(void *ctx, void *fp)
-{
-    (void)ctx;
-    return (uint32_t)mfs_size((mfs_file_t *)fp);
-}
-
-static int mfs_op_stat(void *ctx, const char *path, fs_stat_t *stat)
-{
-    app_mfs_t *m = (app_mfs_t *)ctx;
-    mfs_stat_t st;
-    int err;
-
-    if (path == NULL || stat == NULL) {
+    if (phys_path(path, phys, sizeof(phys)) != 0) {
         return FS_ERR_INVAL;
     }
-    err = mfs_stat(&m->fs, path, &st);
-    if (err != MFS_OK) {
-        return mfs_map_err(err);
+
+    /* O_CREAT|O_EXCL：已存在则失败 */
+    if ((flags & FS_O_CREAT) != 0U && (flags & FS_O_EXCL) != 0U) {
+        struct stat st;
+
+        if (stat(phys, &st) == 0) {
+            return FS_ERR_EXIST;
+        }
     }
-    stat->type = st.type;
-    stat->size = st.size;
-    strncpy(stat->name, st.name, FS_NAME_MAX);
-    stat->name[FS_NAME_MAX] = '\0';
+
+    if ((flags & FS_O_APPEND) != 0U) {
+        mode = "ab+";
+    } else if ((flags & FS_O_CREAT) != 0U) {
+        mode = ((flags & FS_O_TRUNC) != 0U) ? "wb+" : "rb+";
+    } else if ((flags & FS_O_RDWR) == FS_O_RDWR) {
+        mode = "rb+";
+    } else if ((flags & FS_O_WRONLY) != 0U) {
+        mode = "wb";
+    } else {
+        mode = "rb";
+    }
+
+    f = fopen(phys, mode);
+    if (f == NULL && (flags & FS_O_CREAT) != 0U &&
+        strcmp(mode, "rb+") == 0) {
+        f = fopen(phys, "wb+");           /* 文件不存在：按创建处理 */
+    }
+    if (f == NULL) {
+        return (errno == ENOENT) ? FS_ERR_NOENT : FS_ERR_IO;
+    }
+    *fp = f;
     return FS_OK;
 }
 
-static int mfs_op_mkdir(void *ctx, const char *path)
+static int dir_op_close(void *ctx, void *fp)
 {
-    app_mfs_t *m = (app_mfs_t *)ctx;
-
-    return mfs_map_err(mfs_mkdir(&m->fs, path));
+    (void)ctx;
+    if (fp == NULL) {
+        return FS_ERR_BADF;
+    }
+    return (fclose((FILE *)fp) == 0) ? FS_OK : FS_ERR_IO;
 }
 
-static int mfs_op_rmdir(void *ctx, const char *path)
+static int32_t dir_op_read(void *ctx, void *fp, void *buf, uint32_t size)
 {
-    app_mfs_t *m = (app_mfs_t *)ctx;
+    size_t n;
 
-    return mfs_map_err(mfs_rmdir(&m->fs, path));
+    (void)ctx;
+    if (fp == NULL || buf == NULL) {
+        return FS_ERR_BADF;
+    }
+    n = fread(buf, 1U, size, (FILE *)fp);
+    return (int32_t)n;                   /* 0 表示读到文件尾 */
 }
 
-static int mfs_op_unlink(void *ctx, const char *path)
+static int32_t dir_op_write(void *ctx, void *fp, const void *buf, uint32_t size)
 {
-    app_mfs_t *m = (app_mfs_t *)ctx;
+    size_t n;
 
-    return mfs_map_err(mfs_unlink(&m->fs, path));
+    (void)ctx;
+    if (fp == NULL || buf == NULL) {
+        return FS_ERR_BADF;
+    }
+    n = fwrite(buf, 1U, size, (FILE *)fp);
+    fflush((FILE *)fp);
+    return (int32_t)n;
 }
 
-static int mfs_op_rename(void *ctx, const char *oldpath, const char *newpath)
+static int dir_op_seek(void *ctx, void *fp, int32_t offset, int whence)
 {
-    app_mfs_t *m = (app_mfs_t *)ctx;
+    int w;
 
-    return mfs_map_err(mfs_rename(&m->fs, oldpath, newpath));
+    (void)ctx;
+    if (fp == NULL) {
+        return FS_ERR_BADF;
+    }
+    w = (whence == 1) ? SEEK_CUR : ((whence == 2) ? SEEK_END : SEEK_SET);
+    return (fseek((FILE *)fp, (long)offset, w) == 0) ? FS_OK : FS_ERR_IO;
 }
 
-static int mfs_op_opendir(void *ctx, const char *path, void **dp)
+static int32_t dir_op_tell(void *ctx, void *fp)
 {
-    app_mfs_t *m = (app_mfs_t *)ctx;
-    mfs_dir_t *dir = NULL;
-    int err;
+    long pos;
 
+    (void)ctx;
+    if (fp == NULL) {
+        return FS_ERR_BADF;
+    }
+    pos = ftell((FILE *)fp);
+    return (int32_t)pos;
+}
+
+static uint32_t dir_op_size(void *ctx, void *fp)
+{
+    FILE *f;
+    long cur;
+    long end;
+
+    (void)ctx;
+    if (fp == NULL) {
+        return 0U;
+    }
+    f = (FILE *)fp;
+    cur = ftell(f);
+    if (cur < 0L || fseek(f, 0L, SEEK_END) != 0) {
+        return 0U;
+    }
+    end = ftell(f);
+    (void)fseek(f, cur, SEEK_SET);
+    return (end > 0L) ? (uint32_t)end : 0U;
+}
+
+/* ============================== 属性与目录 ============================== */
+
+static int dir_op_stat(void *ctx, const char *path, fs_stat_t *out)
+{
+    char phys[APP_FS_PATH_MAX];
+    struct stat st;
+
+    (void)ctx;
+    if (path == NULL || out == NULL) {
+        return FS_ERR_INVAL;
+    }
+    if (phys_path(path, phys, sizeof(phys)) != 0) {
+        return FS_ERR_INVAL;
+    }
+    if (stat(phys, &st) != 0) {
+        return (errno == ENOENT) ? FS_ERR_NOENT : FS_ERR_IO;
+    }
+    memset(out, 0, sizeof(*out));
+    out->type = ((st.st_mode & S_IFDIR) != 0) ? FS_TYPE_DIR : FS_TYPE_FILE;
+    out->size = (uint32_t)st.st_size;
+    strncpy(out->name, path_base(phys), FS_NAME_MAX);
+    out->name[FS_NAME_MAX] = '\0';
+    return FS_OK;
+}
+
+static int dir_op_mkdir(void *ctx, const char *path)
+{
+    char phys[APP_FS_PATH_MAX];
+    int rc;
+
+    (void)ctx;
+    if (path == NULL) {
+        return FS_ERR_INVAL;
+    }
+    if (phys_path(path, phys, sizeof(phys)) != 0) {
+        return FS_ERR_INVAL;
+    }
+#ifdef _WIN32
+    rc = _mkdir(phys);
+#else
+    rc = mkdir(phys, 0775);
+#endif
+    if (rc != 0) {
+        return (errno == EEXIST) ? FS_ERR_EXIST : FS_ERR_IO;
+    }
+    return FS_OK;
+}
+
+static int dir_op_rmdir(void *ctx, const char *path)
+{
+    char phys[APP_FS_PATH_MAX];
+    int rc;
+
+    (void)ctx;
+    if (path == NULL) {
+        return FS_ERR_INVAL;
+    }
+    if (phys_path(path, phys, sizeof(phys)) != 0) {
+        return FS_ERR_INVAL;
+    }
+#ifdef _WIN32
+    rc = _rmdir(phys);
+#else
+    rc = rmdir(phys);
+#endif
+    if (rc != 0) {
+        return (errno == ENOENT) ? FS_ERR_NOENT : FS_ERR_IO;
+    }
+    return FS_OK;
+}
+
+static int dir_op_unlink(void *ctx, const char *path)
+{
+    char phys[APP_FS_PATH_MAX];
+
+    (void)ctx;
+    if (path == NULL) {
+        return FS_ERR_INVAL;
+    }
+    if (phys_path(path, phys, sizeof(phys)) != 0) {
+        return FS_ERR_INVAL;
+    }
+    if (remove(phys) != 0) {
+        return (errno == ENOENT) ? FS_ERR_NOENT : FS_ERR_IO;
+    }
+    return FS_OK;
+}
+
+static int dir_op_rename(void *ctx, const char *oldpath, const char *newpath)
+{
+    char phys_old[APP_FS_PATH_MAX];
+    char phys_new[APP_FS_PATH_MAX];
+
+    (void)ctx;
+    if (oldpath == NULL || newpath == NULL) {
+        return FS_ERR_INVAL;
+    }
+    if (phys_path(oldpath, phys_old, sizeof(phys_old)) != 0 ||
+        phys_path(newpath, phys_new, sizeof(phys_new)) != 0) {
+        return FS_ERR_INVAL;
+    }
+    if (rename(phys_old, phys_new) != 0) {
+        return (errno == ENOENT) ? FS_ERR_NOENT : FS_ERR_IO;
+    }
+    return FS_OK;
+}
+
+static int dir_op_opendir(void *ctx, const char *path, void **dp)
+{
+    char phys[APP_FS_PATH_MAX];
+    app_dir_t *d;
+
+    (void)ctx;
     if (path == NULL || dp == NULL) {
         return FS_ERR_INVAL;
     }
-    err = mfs_opendir(&m->fs, path, &dir);
-    if (err != MFS_OK) {
-        return mfs_map_err(err);
+    if (phys_path(path, phys, sizeof(phys)) != 0) {
+        return FS_ERR_INVAL;
     }
-    *dp = dir;
+    d = (app_dir_t *)calloc(1U, sizeof(*d));
+    if (d == NULL) {
+        return FS_ERR_NOMEM;
+    }
+    d->dir = opendir(phys);
+    if (d->dir == NULL) {
+        int err = (errno == ENOENT) ? FS_ERR_NOENT : FS_ERR_NOTDIR;
+
+        free(d);
+        return err;
+    }
+    strncpy(d->path, phys, sizeof(d->path) - 1U);
+    d->path[sizeof(d->path) - 1U] = '\0';
+    *dp = d;
     return FS_OK;
 }
 
-static int mfs_op_readdir(void *ctx, void *dp, fs_dirent_t *entry)
+static int dir_op_readdir(void *ctx, void *dp, fs_dirent_t *entry)
 {
-    (void)ctx;
-    mfs_dirent_t ent;
-    int err;
+    app_dir_t *d = (app_dir_t *)dp;
+    struct dirent *e;
 
-    if (entry == NULL) {
+    (void)ctx;
+    if (d == NULL || d->dir == NULL || entry == NULL) {
         return FS_ERR_INVAL;
     }
-    err = mfs_readdir((mfs_dir_t *)dp, &ent);
-    if (err < 0) {
-        return mfs_map_err(err);
+    for (;;) {
+        char full[APP_FS_PATH_MAX];
+        struct stat st;
+
+        e = readdir(d->dir);
+        if (e == NULL) {
+            return 1;                     /* 遍历结束 */
+        }
+        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) {
+            continue;
+        }
+        memset(entry, 0, sizeof(*entry));
+        entry->type = FS_TYPE_FILE;
+        if (snprintf(full, sizeof(full), "%s/%s", d->path, e->d_name) <
+            (int)sizeof(full)) {
+            if (stat(full, &st) == 0) {
+                entry->type = ((st.st_mode & S_IFDIR) != 0) ? FS_TYPE_DIR
+                                                            : FS_TYPE_FILE;
+                entry->size = (uint32_t)st.st_size;
+            }
+        }
+        strncpy(entry->name, e->d_name, FS_NAME_MAX);
+        entry->name[FS_NAME_MAX] = '\0';
+        return 0;
     }
-    if (err > 0) {
-        return 1;                        /* 遍历结束 */
-    }
-    entry->type = ent.type;
-    entry->size = ent.size;
-    strncpy(entry->name, ent.name, FS_NAME_MAX);
-    entry->name[FS_NAME_MAX] = '\0';
-    return 0;
 }
 
-static int mfs_op_closedir(void *ctx, void *dp)
+static int dir_op_closedir(void *ctx, void *dp)
 {
+    app_dir_t *d = (app_dir_t *)dp;
+
     (void)ctx;
-    return mfs_map_err(mfs_closedir((mfs_dir_t *)dp));
+    if (d == NULL) {
+        return FS_ERR_BADF;
+    }
+    if (d->dir != NULL) {
+        (void)closedir(d->dir);
+        d->dir = NULL;
+    }
+    free(d);
+    return FS_OK;
 }
 
-static const fs_ops_t s_mfs_ops = {
-    .format = mfs_op_format,
-    .mount = mfs_op_mount,
-    .unmount = mfs_op_unmount,
-    .statfs = mfs_op_statfs,
-    .open = mfs_op_open,
-    .close = mfs_op_close,
-    .read = mfs_op_read,
-    .write = mfs_op_write,
-    .seek = mfs_op_seek,
-    .tell = mfs_op_tell,
-    .size = mfs_op_size,
-    .stat = mfs_op_stat,
-    .mkdir = mfs_op_mkdir,
-    .rmdir = mfs_op_rmdir,
-    .unlink = mfs_op_unlink,
-    .rename = mfs_op_rename,
-    .opendir = mfs_op_opendir,
-    .readdir = mfs_op_readdir,
-    .closedir = mfs_op_closedir
+static const fs_ops_t s_dir_ops = {
+    .format = dir_op_format,
+    .mount = dir_op_mount,
+    .unmount = dir_op_unmount,
+    .statfs = dir_op_statfs,
+    .open = dir_op_open,
+    .close = dir_op_close,
+    .read = dir_op_read,
+    .write = dir_op_write,
+    .seek = dir_op_seek,
+    .tell = dir_op_tell,
+    .size = dir_op_size,
+    .stat = dir_op_stat,
+    .mkdir = dir_op_mkdir,
+    .rmdir = dir_op_rmdir,
+    .unlink = dir_op_unlink,
+    .rename = dir_op_rename,
+    .opendir = dir_op_opendir,
+    .readdir = dir_op_readdir,
+    .closedir = dir_op_closedir
 };
 
-/* ==========================================================================
- * 文件镜像块设备
- * ========================================================================== */
+/* ============================== 挂载 / 卸载 ============================== */
 
-/* 读取镜像区间 */
-static int img_read(void *ctx, uint32_t addr, void *buffer, uint32_t size)
+int app_fs_init(const char *root)
 {
-    (void)ctx;
-    if (s_img == NULL || buffer == NULL) {
+    uint32_t len;
+
+    if (s_fs.mounted != 0U) {
+        return 0;                         /* 已挂载 */
+    }
+    if (root == NULL || root[0] == '\0') {
+        root = APP_FS_ROOT_CWD;
+    }
+    strncpy(s_fs.root, root, sizeof(s_fs.root) - 1U);
+    s_fs.root[sizeof(s_fs.root) - 1U] = '\0';
+
+    /* 去掉末尾多余的 '/'（根目录 "/" 除外） */
+    len = (uint32_t)strlen(s_fs.root);
+    while (len > 1U && s_fs.root[len - 1U] == '/') {
+        s_fs.root[len - 1U] = '\0';
+        len--;
+    }
+
+    if (vfs_mount("/", &s_dir_ops, &s_fs) != FS_OK) {
+        ros_printf("fs: mount '%s' failed\n", s_fs.root);
         return -1;
     }
-    if (fseek(s_img, (long)addr, SEEK_SET) != 0) {
-        return -1;
-    }
-    if (fread(buffer, 1U, size, s_img) != size) {
-        return -1;
-    }
-    return 0;
-}
-
-/*
- * 模拟 NOR 编程：新数据只能把已有位从 1 清成 0。
- * 逐块读出旧内容，与新数据按位与后写回。
- */
-static int img_program(void *ctx, uint32_t addr,
-                       const void *buffer, uint32_t size)
-{
-    static uint8_t tmp[IMG_CHUNK_SIZE];
-    const uint8_t *src = (const uint8_t *)buffer;
-    uint32_t left = size;
-    uint32_t cur = addr;
-    uint32_t i;
-    uint32_t n;
-
-    (void)ctx;
-    if (s_img == NULL || buffer == NULL) {
-        return -1;
-    }
-
-    while (left > 0U) {
-        n = (left > sizeof(tmp)) ? (uint32_t)sizeof(tmp) : left;
-
-        if (fseek(s_img, (long)cur, SEEK_SET) != 0) {
-            return -1;
-        }
-        if (fread(tmp, 1U, n, s_img) != n) {
-            return -1;
-        }
-        for (i = 0U; i < n; i++) {
-            tmp[i] &= src[i];
-        }
-        /* 更新流在读写之间必须重新定位 */
-        if (fseek(s_img, (long)cur, SEEK_SET) != 0) {
-            return -1;
-        }
-        if (fwrite(tmp, 1U, n, s_img) != n) {
-            return -1;
-        }
-
-        cur += n;
-        src += n;
-        left -= n;
-    }
-    return 0;
-}
-
-/* 擦除：写入 0xFF */
-static int img_erase(void *ctx, uint32_t addr, uint32_t size)
-{
-    static uint8_t ff[IMG_CHUNK_SIZE];
-    uint32_t left = size;
-    uint32_t cur = addr;
-    uint32_t n;
-
-    (void)ctx;
-    if (s_img == NULL) {
-        return -1;
-    }
-
-    memset(ff, 0xFF, sizeof(ff));
-    while (left > 0U) {
-        n = (left > sizeof(ff)) ? (uint32_t)sizeof(ff) : left;
-        if (fseek(s_img, (long)cur, SEEK_SET) != 0) {
-            return -1;
-        }
-        if (fwrite(ff, 1U, n, s_img) != n) {
-            return -1;
-        }
-        cur += n;
-        left -= n;
-    }
-    return 0;
-}
-
-/* 同步文件内容 */
-static int img_sync(void *ctx)
-{
-    (void)ctx;
-    if (s_img == NULL) {
-        return -1;
-    }
-    return (fflush(s_img) == 0) ? 0 : -1;
-}
-
-/* ---------------- 锁 ---------------- */
-
-static void fs_lock(void *ctx)
-{
-    (void)ctx;
-    (void)ros_mutex_lock(&s_fs_lock, ROS_TIMEOUT_FOREVER);
-}
-
-static void fs_unlock(void *ctx)
-{
-    (void)ctx;
-    (void)ros_mutex_unlock(&s_fs_lock);
-}
-
-/*
- * 打开/创建镜像。
- * 文件不足 APP_FS_IMG_SIZE 时扩展到目标大小（末字节写 0xFF）。
- */
-static int img_open(const char *path)
-{
-    long size;
-
-    s_img = fopen(path, "r+b");
-    if (s_img == NULL) {
-        s_img = fopen(path, "w+b");
-    }
-    if (s_img == NULL) {
-        ros_printf("fs: open '%s' failed\n", path);
-        return -1;
-    }
-
-    if (fseek(s_img, 0L, SEEK_END) != 0) {
-        return -1;
-    }
-    size = ftell(s_img);
-    if (size < (long)APP_FS_IMG_SIZE) {
-        if (fseek(s_img, (long)APP_FS_IMG_SIZE - 1L, SEEK_SET) != 0) {
-            return -1;
-        }
-        if (fputc(0xFF, s_img) == EOF) {
-            return -1;
-        }
-        if (fflush(s_img) != 0) {
-            return -1;
-        }
-    }
-    return 0;
-}
-
-int app_fs_init(const char *img_path)
-{
-    fs_statfs_t st;
-    int rc;
-
-    if (s_img != NULL) {
-        return 0;                        /* 已初始化 */
-    }
-    if (img_path == NULL) {
-        img_path = APP_FS_IMG_PATH;
-    }
-
-    (void)ros_mutex_init(&s_fs_lock);
-
-    if (img_open(img_path) != 0) {
-        if (s_img != NULL) {
-            (void)fclose(s_img);
-            s_img = NULL;
-        }
-        return -1;
-    }
-
-    memset(&s_mfs, 0, sizeof(s_mfs));
-    s_mfs.auto_format = 1u;
-
-    s_mfs.dev.read = img_read;
-    s_mfs.dev.program = img_program;
-    s_mfs.dev.erase = img_erase;
-    s_mfs.dev.sync = img_sync;
-    s_mfs.dev.start_addr = 0u;
-    s_mfs.dev.total_size = APP_FS_IMG_SIZE;
-    s_mfs.dev.erase_size = IMG_SECTOR_SIZE;
-    s_mfs.dev.program_size = 1u;
-    s_mfs.dev.read_size = 1u;
-
-    s_mfs.cfg.workbuf = s_mfs.workbuf;
-    s_mfs.cfg.workbuf_size = sizeof(s_mfs.workbuf);
-    s_mfs.cfg.max_open_files = MFS_MAX_OPEN_FILES;
-    s_mfs.cfg.max_open_dirs = MFS_MAX_OPEN_DIRS;
-    s_mfs.cfg.auto_gc = 1u;
-    s_mfs.cfg.lock = fs_lock;
-    s_mfs.cfg.unlock = fs_unlock;
-
-    rc = mfs_map_err(mfs_init(&s_mfs.fs, &s_mfs.dev, &s_mfs.cfg));
-    if (rc != FS_OK) {
-        ros_printf("fs: mfs init failed (%d)\n", rc);
-        (void)app_fs_deinit();
-        return -1;
-    }
-
-    rc = vfs_mount("/", &s_mfs_ops, &s_mfs);
-    if (rc != FS_OK) {
-        ros_printf("fs: mount failed (%d)\n", rc);
-        (void)app_fs_deinit();
-        return -1;
-    }
-
-    if (vfs_statfs("/", &st) == FS_OK) {
-        ros_printf("fs: %s mounted, %u/%u KB free\n", img_path,
-                   (unsigned)(st.free_bytes / 1024U),
-                   (unsigned)(st.total_bytes / 1024U));
-    } else {
-        ros_printf("fs: %s mounted\n", img_path);
-    }
-
-    /* 命令注册统一在 app_cmd.c（app_cmd_register），这里只做挂载 */
-    s_ready = 1u;
+    ros_printf("fs: %s mounted (host dir)\n", s_fs.root);
+    s_fs.mounted = 1U;
     return 0;
 }
 
 void app_fs_deinit(void)
 {
-    if (s_img == NULL) {
+    if (s_fs.mounted == 0U) {
         return;
     }
-    if (s_ready != 0u) {
-        (void)vfs_umount("/");
-        s_ready = 0u;
-    }
-    (void)fclose(s_img);
-    s_img = NULL;
+    (void)vfs_umount("/");
+    s_fs.mounted = 0U;
 }
 
 int app_fs_ready(void)
 {
-    return (s_ready != 0u) ? 0 : -1;
+    return (s_fs.mounted != 0U) ? 0 : -1;
+}
+
+const char *app_fs_root(void)
+{
+    return s_fs.root;
 }

@@ -41,6 +41,7 @@ static int stream_read_char(stream_t *s, bool wait)
     }
 }
 
+/* 输出 1 字节；返回 1 或 -1 */
 int stream_putchar(stream_t *s, int c)
 {
     unsigned char ch = (unsigned char)c;
@@ -48,6 +49,7 @@ int stream_putchar(stream_t *s, int c)
     return stream_write(s, &ch, 1U);
 }
 
+/* 输出字符串并追加 '\n'；返回写入总字节数（含换行），失败 -1 */
 int stream_println(stream_t *s, const char *str)
 {
     int w;
@@ -94,11 +96,16 @@ int stream_printf(stream_t *s, const char *fmt, ...)
     return n;
 }
 
+/* 读 1 字节；无数据时在有任务上下文的情况下让出 CPU 等待，EOF 返回 -1 */
 int stream_getchar(stream_t *s)
 {
     return stream_read_char(s, true);
 }
 
+/*
+ * 读一行：丢弃 '\r'，遇 '\n' 结束；超长部分被截断（buf 始终以 '\0' 结尾）。
+ * 返回行长，输入结束且没有任何字节时返回 -1。
+ */
 int stream_gets(stream_t *s, char *buf, uint32_t cap)
 {
     uint32_t n = 0U;
@@ -129,6 +136,10 @@ int stream_gets(stream_t *s, char *buf, uint32_t cap)
     return (int)n;
 }
 
+/*
+ * 行式 scanf：先读一整行到 STREAM_LINE_MAX，再按格式解析。
+ * 支持 %d %u %x %s %c %%（%s 可带宽度，如 %16s），返回成功赋值的项数。
+ */
 static int stream_vscanf(stream_t *s, const char *fmt, va_list ap)
 {
     char line[STREAM_LINE_MAX];

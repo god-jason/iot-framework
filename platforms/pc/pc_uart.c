@@ -10,6 +10,7 @@
  */
 
 #include "pc.h"
+#include "ros.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -294,6 +295,7 @@ int hal_uart_receive(hal_uart_t *handle, uint8_t *data,
 {
     pc_uart_ctx_t *ctx;
     size_t n;
+    uint32_t start;
 
     if (handle == NULL || (data == NULL && length > 0U)) {
         return HAL_INVALID_PARAM;
@@ -302,24 +304,31 @@ int hal_uart_receive(hal_uart_t *handle, uint8_t *data,
         return HAL_NOT_READY;
     }
     if (length == 0U) {
-        return HAL_OK;
+        return 0;
     }
     ctx = pc_uart_lookup(handle);
     if (ctx == NULL) {
-        return HAL_TIMEOUT;
+        return HAL_NOT_READY;
     }
-    pc_uart_poll_stdio(ctx);
-    if (ctx->rx_len == 0U) {
-        return HAL_TIMEOUT;
+
+    /* 等到首字节（timeout），之后只取已就绪数据即返回 */
+    start = ros_tick_get();
+    for (;;) {
+        pc_uart_poll_stdio(ctx);
+        if (ctx->rx_len > 0U) {
+            break;
+        }
+        if (timeout == HAL_TIMEOUT_NONE) {
+            return 0;
+        }
+        if (timeout != HAL_TIMEOUT_FOREVER &&
+            (uint32_t)(ros_tick_get() - start) >= timeout) {
+            return 0;
+        }
+        ros_sleep_ms(1U);
     }
     n = pc_uart_consume_rx(ctx, data, length);
-    if (n == 0U) {
-        return HAL_TIMEOUT;
-    }
-    if (n < length && timeout == 0U) {
-        return HAL_TIMEOUT;
-    }
-    return HAL_OK;
+    return (int)n;
 }
 
 int hal_uart_transmit_it(hal_uart_t *handle, const uint8_t *data,

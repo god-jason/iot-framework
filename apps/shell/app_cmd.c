@@ -30,9 +30,10 @@
 #include "servo_cmd.h"
 #include "stepper_cmd.h"
 #include "ymodem_cmd.h"
-#include "gw_cmd.h"
+#include "gateway_cmd.h"
 #include "app_master.h"
 #include "app_fs.h"
+#include "app_gateway.h"
 #include "ros.h"
 #include "common.h"
 
@@ -75,7 +76,8 @@ void app_cmd_register(void)
     (void)ymodem_cmd_register();        /* rz / sz */
 
     /* 采集网关 */
-    (void)gw_cmd_register();            /* gw status/load/poll/report */
+    (void)gateway_cmd_register();            /* gw status/load/poll/report */
+    (void)app_gateway_register();            /* gws start/stop/status/sim */
 
     /* 应用模块命令 */
     app_master_register();              /* master */

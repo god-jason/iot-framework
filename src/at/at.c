@@ -469,10 +469,10 @@ int at_process(void)
                              ? s_cfg.rx_buffer_size : n;
             /* 非阻塞读取：本函数每次调用只处理已到达的数据，超时由逻辑 tick 控制 */
             r = hal_uart_receive(s_cfg.uart, s_cfg.rx_buffer, chunk, 0);
-            if (r != HAL_OK) {
-                break;   /* 读取失败：本轮放弃，等待下次轮询 */
+            if (r <= 0) {
+                break;   /* 无数据 / 失败：本轮放弃，等待下次轮询 */
             }
-            at_input(s_cfg.rx_buffer, chunk);
+            at_input(s_cfg.rx_buffer, (uint32_t)r);
             n = (uint32_t)hal_uart_get_rx_count(s_cfg.uart);
         }
 
@@ -485,7 +485,7 @@ int at_process(void)
             uint32_t guard = 0U;
 
             while (guard++ < s_cfg.rx_buffer_size &&
-                   hal_uart_receive(s_cfg.uart, s_cfg.rx_buffer, 1U, 0U) == HAL_OK) {
+                   hal_uart_receive(s_cfg.uart, s_cfg.rx_buffer, 1U, 0U) > 0) {
                 at_input(s_cfg.rx_buffer, 1U);
             }
         }

@@ -48,6 +48,17 @@ int modbus_slave_process(modbus_mode_e mode, uint8_t slave,
                          const uint8_t *adu, uint32_t len,
                          uint8_t *out, uint32_t capacity, uint32_t *out_len);
 
+/*
+ * 流式从站：读一帧请求 -> 处理 -> 写回响应。
+ * 参数：mode 传输模式；io 字节流（uart_stream / net_stream 等）；slave 从站地址；
+ *       iface 数据访问接口；timeout_ms 等待请求的超时；gap_ms RTU 帧间隔（3.5T）。
+ * 返回：0 成功（已回复）；MODBUS_ERR_PARAM 参数非法；
+ *       MODBUS_ERR_TRANSPORT 收发失败；MODBUS_ERR_FRAME 请求帧非法（不回复）。
+ */
+int modbus_slave_serve(modbus_mode_e mode, stream_t *io, uint8_t slave,
+                       const modbus_slave_if_t *iface,
+                       uint32_t timeout_ms, uint32_t gap_ms);
+
 /* ================= 从站（寄存器映射 + 回调） ================= */
 
 /* 寄存器区类型：决定哪些功能码可访问、以及是否允许写 */
