@@ -17,7 +17,7 @@
     X(string, name, "device") \
     X(string, sn, "SN0001", 32)
 
-STRUCT_DEFINE(t_dev, T_DEV_CFG)
+STRUCT_DEF(t_dev, T_DEV_CFG)
 
 #define T_ALL_CFG(X) \
     X(bool, b, false) \
@@ -33,7 +33,7 @@ STRUCT_DEFINE(t_dev, T_DEV_CFG)
     X(float64, f64, 2.5) \
     X(string, s, "x", 8)
 
-STRUCT_DEFINE(t_all, T_ALL_CFG)
+STRUCT_DEF(t_all, T_ALL_CFG)
 
 /* ---------------- 辅助 ---------------- */
 
@@ -65,10 +65,8 @@ void ut_cfg(void)
 
     tf_begin("cfg/默认值填充");
     {
-        var_t none = { VAR_NONE };
-
         memset(&d, 0, sizeof(d));
-        STRUCT_FROM_VAR(t_dev, &d, &none);
+        STRUCT_DEFAULTS(t_dev, &d);
         TF_CHECK_INT(d.id, 0);
         TF_CHECK(d.enabled == true);
         TF_CHECK_NEAR(d.temperature, 25.0f, 1e-6);

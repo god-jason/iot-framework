@@ -4,8 +4,9 @@
  * 数据通路：UART1 轮询收字节 -> 按 3.5 字符静默判帧 -> modbus_slave_process
  *           -> UART1 发送响应。
  *
- * 寄存器映射见 app_modbus.h；读写回调直接访问 app_config 中的
- * master_cfg_t / modbus_cfg_t，写入后立即保存到 KV。
+ * 寄存器映射由 src/config 的注册表决定：按 config_item_t 的
+ * register_address + size 命中配置项，读写其结构体内存的原始字节，
+ * 写入后整体保存到 KV。
  *
  * 说明：
  *   - 本固件 UART1 同时是日志口，日志与 Modbus 响应可能互相干扰；
@@ -17,6 +18,7 @@
 
 #include "app_config.h"
 #include "app_uart.h"
+#include "config.h"
 #include "hal_def.h"
 #include "hal_uart.h"
 #include "log.h"
@@ -26,31 +28,15 @@
 #include <stddef.h>
 #include <string.h>
 
-/* ---------------- 寄存器地址表 ---------------- */
+/* ---------------- 配置寄存器映射 ---------------- */
 
-#define MB_REG_VERSION          0x0000U
-#define MB_REG_SLAVE_ADDR       0x0001U
-#define MB_REG_BAUDRATE         0x0002U
-#define MB_REG_PARITY           0x0003U
-#define MB_REG_STOP_BITS        0x0004U
+/* 单个配置项的缓冲上限（取当前两份配置中较大者） */
+#define MB_CFG_BUF_SIZE \
+    ((sizeof(master_cfg_t) > sizeof(modbus_cfg_t)) ? \
+     (uint16_t)sizeof(master_cfg_t) : (uint16_t)sizeof(modbus_cfg_t))
 
-#define MB_REG_MASTER_PORT      0x0010U
-#define MB_REG_MASTER_KEEPALIVE 0x0011U
-#define MB_REG_MASTER_CLEAN     0x0012U
-
-#define MB_REG_MASTER_HOST      0x0020U
-#define MB_REG_DEVICE_ID        0x0040U
-#define MB_REG_MODEL_ID         0x0060U
-#define MB_REG_MODEL_SECRET     0x0080U
-#define MB_REG_END              0x0090U
-
-#define MB_HOST_REGS            (sizeof(((master_cfg_t *)0)->host) / 2U)
-#define MB_DEVICE_ID_REGS       (sizeof(((master_cfg_t *)0)->device_id) / 2U)
-#define MB_MODEL_ID_REGS        (sizeof(((master_cfg_t *)0)->model_id) / 2U)
-#define MB_SECRET_REGS          (sizeof(((master_cfg_t *)0)->model_secret) / 2U)
-
-/* 协议版本：高字节主版本，低字节次版本 */
-#define MB_PROTO_VERSION        0x0100U
+/* 每项前 4 字节是 magic，禁止通过 Modbus 写入 */
+#define MB_CFG_RESERVED         ((uint16_t)sizeof(uint32_t))
 
 /* RTU 帧间隔：9600bps 下 3.5 字符约 4ms，取 5ms */
 #define MB_FRAME_GAP_MS         5U
@@ -66,224 +52,129 @@ static ros_task_t s_task;
 static uint8_t s_stack[MB_TASK_STACK];
 static uint8_t s_rx[MB_RX_MAX];
 static uint8_t s_tx[MODBUS_TCP_MAX_ADU];
+static uint8_t s_cfg_buf[MB_CFG_BUF_SIZE];
+static const config_item_t *s_cfg_item;     /* s_cfg_buf 当前对应的配置项 */
 
-/* ---------------- 字符串 <-> 寄存器 ---------------- */
+/* ---------------- 配置项命中 ---------------- */
 
-/* 读取第 idx 个寄存器（2 字符，高字节在前），超出容量或遇到 '\0' 补 0 */
-static uint16_t str_reg_get(const char *s, uint16_t cap, uint16_t idx)
+/* 配置项占用的寄存器数（字节数向上取整） */
+static uint16_t mb_item_regs(const config_item_t *item)
 {
-    uint16_t off = (uint16_t)(idx * 2U);
-    uint8_t hi = 0U;
-    uint8_t lo = 0U;
-
-    if (off < cap) {
-        hi = (uint8_t)s[off];
-    }
-    if ((uint16_t)(off + 1U) < cap && hi != 0U) {
-        lo = (uint8_t)s[off + 1U];
-    }
-    return (uint16_t)(((uint16_t)hi << 8) | lo);
+    return (uint16_t)((item->size + 1U) / 2U);
 }
 
-/*
- * 写入第 idx 个寄存器：
- *   - 高位为 0 视为字符串结束，剩余内容清零；
- *   - 低位为 0 同样清零后续；
- *   - 最后强制补 '\0'，保证定长数组始终可当字符串使用。
- */
-static void str_reg_put(char *s, uint16_t cap, uint16_t idx, uint16_t value)
+/* 按寄存器地址查找命中的配置项，offset 返回项内寄存器下标 */
+static const config_item_t *mb_item_find(uint16_t reg, uint16_t *offset)
 {
-    uint16_t off = (uint16_t)(idx * 2U);
-    uint16_t i;
+    uint32_t i;
+    uint32_t n = config_item_count();
 
-    if (off >= cap) {
-        return;
-    }
-    s[off] = (char)(value >> 8);
-    if (s[off] == '\0') {
-        for (i = off; i < cap; i++) {
-            s[i] = '\0';
+    for (i = 0U; i < n; i++) {
+        const config_item_t *item = config_item_at(i);
+        uint16_t off;
+
+        if (item == NULL || item->size > MB_CFG_BUF_SIZE ||
+            reg < item->register_address) {
+            continue;
         }
-        return;
-    }
-    if ((uint16_t)(off + 1U) < cap) {
-        s[off + 1U] = (char)(value & 0xFFU);
-        if (s[off + 1U] == '\0') {
-            for (i = (uint16_t)(off + 1U); i < cap; i++) {
-                s[i] = '\0';
-            }
+        off = (uint16_t)(reg - item->register_address);
+        if (off < mb_item_regs(item)) {
+            *offset = off;
+            return item;
         }
     }
-    s[cap - 1U] = '\0';
+    return NULL;
 }
 
-/* ---------------- 寄存器读 ---------------- */
-
-static uint16_t mb_reg_read(uint16_t reg)
+/* 取配置项内容：首次访问从 KV 加载，之后复用同一缓冲 */
+static uint8_t *mb_item_data(const config_item_t *item)
 {
-    const master_cfg_t *m = app_config_master();
-    const modbus_cfg_t *mb = app_config_modbus();
-
-    if (reg == MB_REG_VERSION) {
-        return MB_PROTO_VERSION;
+    if (s_cfg_item != item) {
+        if (config_load(item->id, s_cfg_buf, item->size) != CONFIG_OK) {
+            s_cfg_item = NULL;
+            return NULL;
+        }
+        s_cfg_item = item;
     }
-    if (reg == MB_REG_SLAVE_ADDR) {
-        return mb->address;
-    }
-    if (reg == MB_REG_BAUDRATE) {
-        return (uint16_t)mb->baudrate;
-    }
-    if (reg == MB_REG_PARITY) {
-        return mb->parity;
-    }
-    if (reg == MB_REG_STOP_BITS) {
-        return mb->stop_bits;
-    }
-    if (reg == MB_REG_MASTER_PORT) {
-        return m->port;
-    }
-    if (reg == MB_REG_MASTER_KEEPALIVE) {
-        return m->keepalive_s;
-    }
-    if (reg == MB_REG_MASTER_CLEAN) {
-        return m->clean_session ? 1U : 0U;
-    }
-    if (reg >= MB_REG_MASTER_HOST && reg < (MB_REG_MASTER_HOST + MB_HOST_REGS)) {
-        return str_reg_get(m->host, (uint16_t)sizeof(m->host),
-                           (uint16_t)(reg - MB_REG_MASTER_HOST));
-    }
-    if (reg >= MB_REG_DEVICE_ID && reg < (MB_REG_DEVICE_ID + MB_DEVICE_ID_REGS)) {
-        return str_reg_get(m->device_id, (uint16_t)sizeof(m->device_id),
-                           (uint16_t)(reg - MB_REG_DEVICE_ID));
-    }
-    if (reg >= MB_REG_MODEL_ID && reg < (MB_REG_MODEL_ID + MB_MODEL_ID_REGS)) {
-        return str_reg_get(m->model_id, (uint16_t)sizeof(m->model_id),
-                           (uint16_t)(reg - MB_REG_MODEL_ID));
-    }
-    if (reg >= MB_REG_MODEL_SECRET &&
-        reg < (MB_REG_MODEL_SECRET + MB_SECRET_REGS)) {
-        return str_reg_get(m->model_secret, (uint16_t)sizeof(m->model_secret),
-                           (uint16_t)(reg - MB_REG_MODEL_SECRET));
-    }
-    return 0U;
+    return s_cfg_buf;
 }
 
-/* FC03：读保持寄存器，越界返回 -1（从站回异常 04） */
+/* FC03：读保持寄存器；未命中配置项的地址返回 0 */
 static int mb_read_regs(uint16_t addr, uint16_t qty, uint16_t *regs, void *user)
 {
     uint16_t i;
 
     (void)user;
-    if ((uint32_t)addr + qty > MB_REG_END) {
+    if ((uint32_t)addr + qty > 0x10000U) {
         return -1;
     }
     for (i = 0U; i < qty; i++) {
-        regs[i] = mb_reg_read((uint16_t)(addr + i));
+        const config_item_t *item;
+        const uint8_t *data;
+        uint16_t off;
+        uint16_t pos;
+
+        item = mb_item_find((uint16_t)(addr + i), &off);
+        data = (item != NULL) ? mb_item_data(item) : NULL;
+        if (data == NULL) {
+            regs[i] = 0U;
+            continue;
+        }
+        /* 寄存器值 = 结构体对应的 16 位单元（ARM 小端，低字节在前） */
+        pos = (uint16_t)(off * 2U);
+        regs[i] = (uint16_t)data[pos];
+        if ((uint16_t)(pos + 1U) < item->size) {
+            regs[i] = (uint16_t)(regs[i] | ((uint16_t)data[pos + 1U] << 8));
+        }
     }
     return 0;
 }
 
-/* 写值合法性检查（先整体校验，避免部分写入后返回异常） */
-static int mb_reg_check(uint16_t reg, uint16_t value)
-{
-    if (reg == MB_REG_SLAVE_ADDR) {
-        return (value >= 1U && value <= 247U) ? 0 : -1;
-    }
-    if (reg == MB_REG_BAUDRATE) {
-        return (value != 0U) ? 0 : -1;
-    }
-    if (reg == MB_REG_PARITY) {
-        return (value <= 2U) ? 0 : -1;
-    }
-    if (reg == MB_REG_STOP_BITS) {
-        return (value <= 1U) ? 0 : -1;
-    }
-    if (reg == MB_REG_MASTER_CLEAN) {
-        return (value <= 1U) ? 0 : -1;
-    }
-    return 0;
-}
-
-/* FC06 / FC10：写寄存器，返回本次是否改了 master / modbus 配置 */
-static void mb_reg_apply(uint16_t reg, uint16_t value, uint8_t *master_dirty,
-                         uint8_t *modbus_dirty)
-{
-    master_cfg_t *m = app_config_master_mut();
-    modbus_cfg_t *mb = app_config_modbus_mut();
-
-    if (reg == MB_REG_SLAVE_ADDR) {
-        mb->address = (uint8_t)value;
-        s_slave_addr = (uint8_t)value;
-        *modbus_dirty = 1U;
-    } else if (reg == MB_REG_BAUDRATE) {
-        mb->baudrate = value;
-        *modbus_dirty = 1U;
-    } else if (reg == MB_REG_PARITY) {
-        mb->parity = (uint8_t)value;
-        *modbus_dirty = 1U;
-    } else if (reg == MB_REG_STOP_BITS) {
-        mb->stop_bits = (uint8_t)value;
-        *modbus_dirty = 1U;
-    } else if (reg == MB_REG_MASTER_PORT) {
-        m->port = value;
-        *master_dirty = 1U;
-    } else if (reg == MB_REG_MASTER_KEEPALIVE) {
-        m->keepalive_s = value;
-        *master_dirty = 1U;
-    } else if (reg == MB_REG_MASTER_CLEAN) {
-        m->clean_session = (value != 0U);
-        *master_dirty = 1U;
-    } else if (reg >= MB_REG_MASTER_HOST &&
-               reg < (MB_REG_MASTER_HOST + MB_HOST_REGS)) {
-        str_reg_put(m->host, (uint16_t)sizeof(m->host),
-                    (uint16_t)(reg - MB_REG_MASTER_HOST), value);
-        *master_dirty = 1U;
-    } else if (reg >= MB_REG_DEVICE_ID &&
-               reg < (MB_REG_DEVICE_ID + MB_DEVICE_ID_REGS)) {
-        str_reg_put(m->device_id, (uint16_t)sizeof(m->device_id),
-                    (uint16_t)(reg - MB_REG_DEVICE_ID), value);
-        *master_dirty = 1U;
-    } else if (reg >= MB_REG_MODEL_ID &&
-               reg < (MB_REG_MODEL_ID + MB_MODEL_ID_REGS)) {
-        str_reg_put(m->model_id, (uint16_t)sizeof(m->model_id),
-                    (uint16_t)(reg - MB_REG_MODEL_ID), value);
-        *master_dirty = 1U;
-    } else if (reg >= MB_REG_MODEL_SECRET &&
-               reg < (MB_REG_MODEL_SECRET + MB_SECRET_REGS)) {
-        str_reg_put(m->model_secret, (uint16_t)sizeof(m->model_secret),
-                    (uint16_t)(reg - MB_REG_MODEL_SECRET), value);
-        *master_dirty = 1U;
-    }
-}
-
+/* FC06 / FC10：写寄存器；命中项后整体写回 KV，失败由协议层回异常 03 */
 static int mb_write_regs(uint16_t addr, const uint16_t *regs, uint16_t qty,
                          void *user)
 {
-    uint8_t master_dirty = 0U;
-    uint8_t modbus_dirty = 0U;
+    const config_item_t *item;
+    uint16_t off;
+    uint8_t *data;
     uint16_t i;
 
     (void)user;
-    if ((uint32_t)addr + qty > MB_REG_END) {
+    if ((uint32_t)addr + qty > 0x10000U) {
         return -1;
     }
 
-    /* 先校验全部值，任何一项非法都不写入 */
-    for (i = 0U; i < qty; i++) {
-        if (mb_reg_check((uint16_t)(addr + i), regs[i]) != 0) {
-            return -1;
-        }
+    item = mb_item_find(addr, &off);
+    if (item == NULL || (uint32_t)off + qty > mb_item_regs(item)) {
+        return -1;                          /* 未命中或跨越配置项 */
     }
-    for (i = 0U; i < qty; i++) {
-        mb_reg_apply((uint16_t)(addr + i), regs[i], &master_dirty,
-                     &modbus_dirty);
+    if ((uint32_t)off * 2U < MB_CFG_RESERVED) {
+        return -1;                          /* magic 区只读 */
+    }
+    data = mb_item_data(item);
+    if (data == NULL) {
+        return -1;
     }
 
-    if (master_dirty != 0U) {
-        (void)app_config_save_master();
+    for (i = 0U; i < qty; i++) {
+        uint16_t pos = (uint16_t)((off + i) * 2U);
+
+        data[pos] = (uint8_t)(regs[i] & 0xFFU);
+        if ((uint16_t)(pos + 1U) < item->size) {
+            data[pos + 1U] = (uint8_t)(regs[i] >> 8);
+        }
     }
-    if (modbus_dirty != 0U) {
-        (void)app_config_save_modbus();
+    if (config_save(item->id, data, item->size) != CONFIG_OK) {
+        return -1;
+    }
+
+    /* 刷新应用内存副本：从站地址立即生效，波特率等重启后生效 */
+    (void)app_config_reload();
+    if (item->id == APP_CFG_KEY_MODBUS) {
+        const modbus_cfg_t *mb = app_config_modbus();
+
+        s_slave_addr = (mb->address >= 1U && mb->address <= 247U) ?
+                       mb->address : 1U;
     }
     return 0;
 }

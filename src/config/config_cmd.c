@@ -67,7 +67,7 @@ static int cfg_list(void)
 
         buf = ros_mem_malloc(item->size);
         if (buf != NULL) {
-            int rc = config_key_load(item->id, buf, item->size);
+            int rc = config_load(item->id, buf, item->size);
 
             if (rc == CONFIG_OK) {
                 state = "saved";
@@ -95,7 +95,7 @@ static int cfg_get(const config_item_t *item)
         ros_puts("cfg: no memory");
         return -1;
     }
-    if (config_key_load(item->id, data, item->size) != CONFIG_OK) {
+    if (config_load(item->id, data, item->size) != CONFIG_OK) {
         memset(data, 0, item->size);
         (void)item->from_json(data, "{}", sbuf, sizeof(sbuf));
     }
@@ -130,7 +130,7 @@ static int cfg_set(const config_item_t *item, const char *text)
         ros_mem_free(data);
         return -1;
     }
-    rc = config_key_save(item->id, data, item->size);
+    rc = config_save(item->id, data, item->size);
     if (rc != CONFIG_OK) {
         ros_printf("cfg: %s: save failed (%d)\n", item->name, rc);
         ros_mem_free(data);
@@ -150,7 +150,7 @@ static int cfg_set(const config_item_t *item, const char *text)
 
 static int cfg_del(const config_item_t *item)
 {
-    int rc = config_key_delete(item->id);
+    int rc = config_delete(item->id);
 
     if (rc != CONFIG_OK) {
         ros_printf("cfg: %s: delete failed (%d)\n", item->name, rc);

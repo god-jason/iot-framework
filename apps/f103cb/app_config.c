@@ -2,11 +2,10 @@
  * app_config.c - STM32F103CBT6 应用配置持久化
  *
  * 加载流程：
- *   boot_kv_init() -> config_init(绑定 master 键) -> 加载 master；
- *   modbus 配置通过 config_key_load/save 复用同一 fkv 实例。
+ *   boot_kv_init() -> config_init(绑定 fkv) -> 加载 master；
+ *   modbus 配置通过 config_load/save 复用同一 fkv 实例。
  *
- * master 配置走 config_load/config_save（单例绑定的键），
- * modbus 配置走 config_key_*，两者互不影响。
+ * master 与 modbus 配置都通过 config_* 按键读写，互不影响。
  */
 
 #include "app_config.h"
@@ -21,21 +20,17 @@ static master_cfg_t s_master;
 static modbus_cfg_t s_modbus;
 static uint8_t s_ready;
 
-/* 空 var -> 所有字段取字段表中的默认值 */
+/* 先清零（含对齐填充），再按字段表填默认值 */
 static void master_defaults(void)
 {
-    var_t none = { VAR_NONE };
-
     memset(&s_master, 0, sizeof(s_master));
-    STRUCT_FROM_VAR(master_cfg_t, &s_master, &none);
+    STRUCT_DEFAULTS(master_cfg_t, &s_master);
 }
 
 static void modbus_defaults(void)
 {
-    var_t none = { VAR_NONE };
-
     memset(&s_modbus, 0, sizeof(s_modbus));
-    STRUCT_FROM_VAR(modbus_cfg_t, &s_modbus, &none);
+    STRUCT_DEFAULTS(modbus_cfg_t, &s_modbus);
 }
 
 static void master_log(void)
@@ -63,12 +58,12 @@ int app_config_init(void)
         return -1;
     }
 
-    /* 绑定 master 键：后续 config_key_* 复用该 fkv 实例 */
-    (void)config_init(boot_kv(), APP_CFG_KEY_MASTER, APP_CFG_VERSION,
+    /* 绑定 fkv 实例：后续 config_* 复用该实例 */
+    (void)config_init(boot_kv(), APP_CFG_VERSION,
                       (uint32_t)sizeof(s_master));
 
     master_defaults();
-    rc = config_load(&s_master, sizeof(s_master));
+    rc = config_load(APP_CFG_KEY_MASTER, &s_master, sizeof(s_master));
     if (rc == CONFIG_OK) {
         if (s_master.magic != MASTER_CFG_MAGIC) {
             LOG_W("cfg", "master magic 0x%lX mismatch, use defaults",
@@ -87,7 +82,7 @@ int app_config_init(void)
     }
 
     modbus_defaults();
-    rc = config_key_load(APP_CFG_KEY_MODBUS, &s_modbus, sizeof(s_modbus));
+    rc = config_load(APP_CFG_KEY_MODBUS, &s_modbus, sizeof(s_modbus));
     if (rc == CONFIG_OK) {
         if (s_modbus.magic != MODBUS_CFG_MAGIC) {
             LOG_W("cfg", "modbus magic mismatch, use defaults");
@@ -110,6 +105,32 @@ int app_config_init(void)
     }
     if (need_modbus != 0U) {
         (void)app_config_save_modbus();
+    }
+
+    /* 注册为配置项：Modbus FC03/06/10 按 register_address + size 命中 */
+    CFG_REGISTER(APP_CFG_KEY_MASTER, master_cfg_t, APP_CFG_REG_MASTER);
+    CFG_REGISTER(APP_CFG_KEY_MODBUS, modbus_cfg_t, APP_CFG_REG_MODBUS);
+    return 0;
+}
+
+int app_config_reload(void)
+{
+    int rc;
+
+    if (s_ready == 0U) {
+        return -1;
+    }
+
+    master_defaults();
+    rc = config_load(APP_CFG_KEY_MASTER, &s_master, sizeof(s_master));
+    if (rc != CONFIG_OK || s_master.magic != MASTER_CFG_MAGIC) {
+        master_defaults();
+    }
+
+    modbus_defaults();
+    rc = config_load(APP_CFG_KEY_MODBUS, &s_modbus, sizeof(s_modbus));
+    if (rc != CONFIG_OK || s_modbus.magic != MODBUS_CFG_MAGIC) {
+        modbus_defaults();
     }
     return 0;
 }
@@ -140,7 +161,8 @@ int app_config_save_master(void)
         return -1;
     }
     s_master.magic = MASTER_CFG_MAGIC;
-    if (config_save(&s_master, sizeof(s_master)) != CONFIG_OK) {
+    if (config_save(APP_CFG_KEY_MASTER, &s_master,
+                        sizeof(s_master)) != CONFIG_OK) {
         LOG_E("cfg", "master save failed");
         return -1;
     }
@@ -153,7 +175,7 @@ int app_config_save_modbus(void)
         return -1;
     }
     s_modbus.magic = MODBUS_CFG_MAGIC;
-    if (config_key_save(APP_CFG_KEY_MODBUS, &s_modbus,
+    if (config_save(APP_CFG_KEY_MODBUS, &s_modbus,
                         sizeof(s_modbus)) != CONFIG_OK) {
         LOG_E("cfg", "modbus save failed");
         return -1;

@@ -31,6 +31,10 @@ extern "C" {
 #define MASTER_CFG_MAGIC        0x4D415331U     /* 'MAS1' */
 #define MODBUS_CFG_MAGIC        0x4D4F4431U     /* 'MOD1' */
 
+/* Modbus 保持寄存器映射起始地址（config_item_t.register_address） */
+#define APP_CFG_REG_MODBUS      0x0000U
+#define APP_CFG_REG_MASTER      0x0100U
+
 /* 平台连接参数：与 f407ve 的 app_config 保持一致，便于后续接入 master */
 #define MASTER_CFG_FIELDS(X) \
     X(uint32, magic,          MASTER_CFG_MAGIC) \
@@ -42,7 +46,7 @@ extern "C" {
     X(uint16, keepalive_s,    60) \
     X(bool,   clean_session,  true)
 
-STRUCT_DEFINE(master_cfg_t, MASTER_CFG_FIELDS)
+STRUCT_DEF(master_cfg_t, MASTER_CFG_FIELDS)
 
 /* Modbus RTU 从站参数：address 1..247；baudrate/parity/stop_bits 重启后生效
  * parity：0=无 1=偶 2=奇；stop_bits：0=1 位 1=2 位（与 HAL 枚举一致） */
@@ -53,7 +57,7 @@ STRUCT_DEFINE(master_cfg_t, MASTER_CFG_FIELDS)
     X(uint8,  parity,   0) \
     X(uint8,  stop_bits, 0)
 
-STRUCT_DEFINE(modbus_cfg_t, MODBUS_CFG_FIELDS)
+STRUCT_DEF(modbus_cfg_t, MODBUS_CFG_FIELDS)
 
 /* 初始化：挂载 KV 并加载两份配置（无记录/校验失败时使用默认值） */
 int app_config_init(void);
@@ -61,6 +65,9 @@ int app_config_init(void);
 /* 只读访问（app_config_init 之后有效） */
 const master_cfg_t *app_config_master(void);
 const modbus_cfg_t *app_config_modbus(void);
+
+/* 从 KV 重新加载两份配置并刷新内存副本（Modbus 写寄存器后调用） */
+int app_config_reload(void);
 
 /* 可写访问：修改字段后调用对应的 save，Modbus 从站回调使用 */
 master_cfg_t *app_config_master_mut(void);

@@ -1,5 +1,5 @@
 /*
- * config_test.c - 基于 fkv 的配置存储测试（单例接口）
+ * config_test.c - 基于 fkv 的配置存储测试（按键接口）
  *
  * 用 RAM 模拟 Flash（编程只能 1→0、擦除按扇区），覆盖：
  *   空设备、保存/读取/长度校验、重新挂载、写满压缩、删除与再写。
@@ -110,7 +110,7 @@ static void kv_open(void)
 
 static int cfg_init(void)
 {
-    return config_init(&s_kv, T_KEY, T_VERSION, T_MAX_VALUE);
+    return config_init(&s_kv, T_VERSION, T_MAX_VALUE);
 }
 
 static int save_value(uint32_t value)
@@ -120,7 +120,7 @@ static int save_value(uint32_t value)
     memset(&s, 0, sizeof(s));
     s.value = value;
     s.tag = (uint16_t)value;
-    return config_save(&s, sizeof(s));
+    return config_save(T_KEY, &s, sizeof(s));
 }
 
 static int load_value(uint32_t *value)
@@ -129,7 +129,7 @@ static int load_value(uint32_t *value)
     int rc;
 
     memset(&s, 0, sizeof(s));
-    rc = config_load(&s, sizeof(s));
+    rc = config_load(T_KEY, &s, sizeof(s));
     if (rc == CONFIG_OK) {
         *value = s.value;
     }
@@ -144,9 +144,9 @@ void ut_config(void)
     tf_begin("config/空设备");
     store_reset();
     kv_open();
-    TF_CHECK_INT(config_init(NULL, T_KEY, T_VERSION, T_MAX_VALUE),
+    TF_CHECK_INT(config_init(NULL, T_VERSION, T_MAX_VALUE),
                  CONFIG_ERR_PARAM);
-    TF_CHECK_INT(cfg_init(), CONFIG_NONE);
+    TF_CHECK_INT(cfg_init(), CONFIG_OK);
     TF_CHECK_INT(load_value(&value), CONFIG_NONE);
     tf_end();
 
@@ -156,37 +156,32 @@ void ut_config(void)
     {
         uint32_t erase_base = s_erase_count;
 
-        TF_CHECK_INT(cfg_init(), CONFIG_NONE);
+        TF_CHECK_INT(cfg_init(), CONFIG_OK);
         TF_CHECK_INT(save_value(11U), CONFIG_OK);
         TF_CHECK_INT(load_value(&value), CONFIG_OK);
         TF_CHECK_INT(value, 11U);
         TF_CHECK_INT(save_value(22U), CONFIG_OK);
         TF_CHECK_INT(load_value(&value), CONFIG_OK);
         TF_CHECK_INT(value, 22U);
-        TF_CHECK_INT(config_check(), CONFIG_OK);
+        TF_CHECK_INT(config_check(T_KEY), CONFIG_OK);
         TF_CHECK_INT(s_erase_count, erase_base);    /* 追加写不擦除 */
     }
 
     /* 长度不一致 / 超过上限 */
-    TF_CHECK_INT(config_load(&value, 4U), CONFIG_ERR_SIZE);
+    TF_CHECK_INT(config_load(T_KEY, &value, 4U), CONFIG_ERR_SIZE);
     {
         uint8_t big[T_MAX_VALUE + 4U];
 
         memset(big, 0, sizeof(big));
-        TF_CHECK_INT(config_save(big, sizeof(big)), CONFIG_ERR_SIZE);
+        TF_CHECK_INT(config_save(T_KEY, big, sizeof(big)), CONFIG_ERR_SIZE);
     }
 
-    /* 原始读取：输出长度与版本 */
+    /* 原始读取：长度必须与保存时一致 */
     {
         sample_t raw;
-        uint32_t len = 0U;
-        uint16_t version = 0U;
 
         memset(&raw, 0, sizeof(raw));
-        TF_CHECK_INT(config_load_raw(&raw, sizeof(raw), &len, &version),
-                     CONFIG_OK);
-        TF_CHECK_INT((int)len, (int)sizeof(sample_t));
-        TF_CHECK_INT(version, T_VERSION);
+        TF_CHECK_INT(config_load(T_KEY, &raw, sizeof(raw)), CONFIG_OK);
         TF_CHECK_INT(raw.value, 22U);
     }
     tf_end();
@@ -194,7 +189,7 @@ void ut_config(void)
     tf_begin("config/重新挂载");
     store_reset();
     kv_open();
-    TF_CHECK_INT(cfg_init(), CONFIG_NONE);
+    TF_CHECK_INT(cfg_init(), CONFIG_OK);
     TF_CHECK_INT(save_value(33U), CONFIG_OK);
 
     /* 模拟复位：卸载后重新挂载（不擦除），再绑定一次 */
@@ -208,7 +203,7 @@ void ut_config(void)
     tf_begin("config/写满压缩");
     store_reset();
     kv_open();
-    TF_CHECK_INT(cfg_init(), CONFIG_NONE);
+    TF_CHECK_INT(cfg_init(), CONFIG_OK);
     for (i = 1U; i <= 80U; i++) {
         TF_CHECK_INT(save_value(i), CONFIG_OK);
     }
@@ -223,11 +218,11 @@ void ut_config(void)
     tf_begin("config/删除与再写");
     store_reset();
     kv_open();
-    TF_CHECK_INT(cfg_init(), CONFIG_NONE);
+    TF_CHECK_INT(cfg_init(), CONFIG_OK);
     TF_CHECK_INT(save_value(66U), CONFIG_OK);
-    TF_CHECK_INT(config_format(), CONFIG_OK);
+    TF_CHECK_INT(config_delete(T_KEY), CONFIG_OK);
     TF_CHECK_INT(load_value(&value), CONFIG_NONE);
-    TF_CHECK_INT(config_check(), CONFIG_NONE);
+    TF_CHECK_INT(config_check(T_KEY), CONFIG_NONE);
     TF_CHECK_INT(save_value(77U), CONFIG_OK);
     TF_CHECK_INT(load_value(&value), CONFIG_OK);
     TF_CHECK_INT(value, 77U);

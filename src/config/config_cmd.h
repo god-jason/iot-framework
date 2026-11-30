@@ -10,7 +10,7 @@
  *   cfg set <name> <json>   按 JSON 解析并保存（缺失字段回落默认值）
  *   cfg del <name>          删除该配置记录
  *
- * 配置项须先用 config.h 的 CFG_REGISTER(id, name) 注册。
+ * 配置项须先用 config.h 的 CFG_REGISTER(id, name, addr) 注册。
  * 命令只读写 KV，运行中的结构体（如 app_config_t）在下次启动时生效。
  */
 

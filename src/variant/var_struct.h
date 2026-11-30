@@ -2,9 +2,10 @@
  * var_struct.h - 配置结构体 <-> var_t 的 X 宏映射
  *
  * 纯 C 无法从变量地址推导结构体类型，因此字段表由一个 X 宏描述，
- * 由 STRUCT_DEFINE 一次生成结构体与四个转换函数：
+ * 由 STRUCT_DEF 一次生成结构体与转换 / 默认值函数：
  *   - STRUCT_TO_VAR(name, &s, &v)：结构体 -> var_t 对象；
  *   - STRUCT_FROM_VAR(name, &s, &v)：var_t 对象 -> 结构体，缺失字段填默认值；
+ *   - STRUCT_DEFAULTSs(&s)：用字段表默认值填充结构体；
  *   - STRUCT_TO_JSON(name, &s)：结构体 -> JSON 文本（var_free_json 释放）；
  *   - STRUCT_FROM_JSON(name, &s, text, buf, cap)：JSON 文本 -> 结构体，
  *     字符串写入 buf，缺失字段填默认值。
@@ -17,12 +18,13 @@
  *       X(float32, temperature, 25.0f) \
  *       X(string, name, "device", 32)
  *
- *   STRUCT_DEFINE(dev, DEV_CFG)
+ *   STRUCT_DEF(dev, DEV_CFG)
  *
  *   dev n = {0};
  *   var_t v;
  *   char buf[128];
  *
+ *   STRUCT_DEFAULTS(dev, &n);                         // 填字段表默认值
  *   STRUCT_FROM_VAR(dev, &n, &v);                    // var -> struct（带默认值）
  *   STRUCT_TO_VAR(dev, &n, &v);                      // struct -> var
  *   char *json = STRUCT_TO_JSON(dev, &n);            // struct -> JSON
@@ -42,6 +44,7 @@
  * 说明：
  *   - 条目格式为 X(类型, 成员, 默认值)；string 可再跟一个容量参数；
  *   - 容量省略时以默认值字面量的长度（含 '\0'）作为数组大小；
+ *   - STRUCT_DEFAULTS 与 STRUCT_FROM_VAR(空 var) 等价，直接按字段表填默认值；
  *   - STRUCT_TO_VAR 会先 var_object_new(v)，v 原值不释放，调用前请确保 v 为空；
  *   - STRUCT_FROM_VAR 使用 var_to_* 转换，字段缺失/越界/类型不符时写入默认值；
  *   - STRUCT_FROM_JSON 解析失败时返回 false，但结构体仍会被填满默认值；
@@ -194,7 +197,7 @@ extern "C" {
 
 /* ---------------- 生成结构体与转换函数 ---------------- */
 
-#define STRUCT_DEFINE(name, LIST) \
+#define STRUCT_DEF(name, LIST) \
     typedef struct name { \
         LIST(STRUCT_FIELD_DECL) \
     } name; \
@@ -208,6 +211,11 @@ extern "C" {
     \
     static inline void name##_from_var(const var_t *v, name *s) { \
         LIST(STRUCT_FIELD_GET) \
+    } \
+    \
+    static inline void name##_defaults(name *s) { \
+        var_t none = { VAR_NONE }; \
+        name##_from_var(&none, s); \
     } \
     \
     static inline char *name##_to_json(const void *p) { \
@@ -237,6 +245,9 @@ extern "C" {
     }
 
 /* ---------------- 调用入口 ---------------- */
+
+#define STRUCT_DEFAULTS(name, s) \
+    name##_defaults((s))
 
 #define STRUCT_TO_VAR(name, s, v) \
     name##_to_var((s), (v))

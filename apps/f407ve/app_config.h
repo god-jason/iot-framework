@@ -37,7 +37,7 @@
     X(uint16,  mqtt_keepalive_s,  60) \
     X(bool,    mqtt_clean_session, true)
 
-STRUCT_DEFINE(app_config_t, APP_CONFIG_CFG)
+STRUCT_DEF(app_config_t, APP_CONFIG_CFG)
 
 /* 加载配置（无有效记录时使用默认值）并记录本次启动；返回 0 成功 */
 int app_config_init(void);

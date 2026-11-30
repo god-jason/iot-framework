@@ -21,14 +21,13 @@
 static app_config_t s_cfg;
 static uint8_t s_ready;
 
-/* 空 var -> 所有字段取 APP_CONFIG_CFG 中的默认值 */
+/* 先清零（含对齐填充），再按字段表填默认值 */
 static void app_cfg_defaults(void *data)
 {
     app_config_t *cfg = (app_config_t *)data;
-    var_t none = { VAR_NONE };
 
     memset(cfg, 0, sizeof(*cfg));
-    STRUCT_FROM_VAR(app_config_t, cfg, &none);
+    app_config_t_defaults(cfg);
 }
 
 /* 打印当前配置（浮点按千分位整数输出，避免依赖 %f） */
@@ -54,11 +53,11 @@ int app_config_init(void)
         LOG_E("cfg", "kv init failed");
         return -1;
     }
-    (void)config_init(boot_kv(), BOOT_KV_KEY_CONFIG,
-                      APP_CONFIG_VERSION, (uint32_t)sizeof(s_cfg));
+    (void)config_init(boot_kv(), APP_CONFIG_VERSION,
+                      (uint32_t)sizeof(s_cfg));
 
     app_cfg_defaults(&s_cfg);
-    rc = config_load(&s_cfg, sizeof(s_cfg));
+    rc = config_load(BOOT_KV_KEY_CONFIG, &s_cfg, sizeof(s_cfg));
     if (rc == CONFIG_OK) {
         if (s_cfg.magic != APP_CONFIG_MAGIC) {
             LOG_W("cfg", "magic mismatch 0x%X, use defaults",
@@ -80,7 +79,7 @@ int app_config_init(void)
     s_ready = 1U;
 
     /* 注册为可 JSON 读写的配置项（cfg 命令在 app_cmd.c 统一注册） */
-    CFG_REGISTER(BOOT_KV_KEY_CONFIG, app_config_t);
+    CFG_REGISTER(BOOT_KV_KEY_CONFIG, app_config_t, 0U);
 
     return app_config_save();
 }
@@ -96,7 +95,8 @@ int app_config_save(void)
         return -1;
     }
     s_cfg.magic = APP_CONFIG_MAGIC;
-    if (config_save(&s_cfg, sizeof(s_cfg)) != CONFIG_OK) {
+    if (config_save(BOOT_KV_KEY_CONFIG, &s_cfg,
+                        sizeof(s_cfg)) != CONFIG_OK) {
         LOG_E("cfg", "save failed");
         return -1;
     }
