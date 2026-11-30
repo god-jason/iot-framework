@@ -46,7 +46,9 @@
 #include "common.h"
 #include "app.h"
 #include "app_cmd.h"
+#include "app_config.h"
 #include "app_fs.h"
+#include "app_modbus.h"
 #include "version.h"
 
 #include <stdio.h>
@@ -123,6 +125,10 @@ void app_main(void *arg)
     }
     app_cmd_register();                 /* 命令统一注册（app_cmd.c） */
     (void)app_fs_init(APP_FS_IMG_PATH);
+
+    /* Modbus TCP 从站：先加载配置，再监听 502（多主站并发接入） */
+    (void)app_config_init();
+    app_modbus_init();
 
     /* 准备两路 PWM 演示通道（PC 平台为模拟实现），并包装成风扇实例 */
     {

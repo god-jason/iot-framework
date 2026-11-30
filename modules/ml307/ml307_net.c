@@ -538,3 +538,30 @@ int net_dns_resolve(const char *host, char *ip, uint32_t size)
     ip[len] = '\0';
     return NET_OK;
 }
+
+/* ---------------- TCP 服务端（模组 MIP 不支持监听） ---------------- */
+
+int net_listen(net_sock_t *sock, uint16_t port, uint32_t backlog)
+{
+    (void)sock;
+    (void)port;
+    (void)backlog;
+    return NET_ERR_NOT_SUPPORTED;
+}
+
+int net_accept(net_sock_t *listen_sock, net_sock_t *client_sock)
+{
+    (void)listen_sock;
+    (void)client_sock;
+    return NET_ERR_NOT_SUPPORTED;
+}
+
+int net_select(net_sock_t *const *socks, uint32_t count, uint32_t timeout_ms,
+               bool *readable)
+{
+    (void)socks;
+    (void)count;
+    (void)timeout_ms;
+    (void)readable;
+    return NET_ERR_NOT_SUPPORTED;
+}

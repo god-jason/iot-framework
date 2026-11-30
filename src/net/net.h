@@ -49,6 +49,7 @@ extern "C" {
 #define NET_STREAM_TX_MAX   256
 #define NET_STREAM_RX_MAX   256
 #define NET_DEFAULT_TIMEOUT 5000U
+#define NET_SELECT_MAX      16U
 
 typedef enum {
     NET_TCP = 0,
@@ -106,6 +107,34 @@ int net_recv(net_sock_t *sock, void *data, uint32_t len, uint32_t timeout_ms);
 int net_close(net_sock_t *sock);
 
 bool net_is_open(const net_sock_t *sock);
+
+/* ---- TCP 服务端 ---- */
+
+/*
+ * 监听端口（绑定 INADDR_ANY），用于实现 TCP 服务端。
+ * sock    : 监听句柄，成功后可直接用于 net_accept / net_select / net_close；
+ * port    : 监听端口；
+ * backlog : 等待队列长度，0 表示默认值 4。
+ * 返回    : NET_OK；NET_ERR_PARAM；NET_ERR_IO（端口占用/绑定失败）。
+ */
+int net_listen(net_sock_t *sock, uint16_t port, uint32_t backlog);
+
+/*
+ * 接受一个客户端连接（监听句柄为非阻塞）。
+ * 返回 : NET_OK；NET_ERR_TIMEOUT 表示当前无新连接；其它 NET_ERR_*。
+ */
+int net_accept(net_sock_t *listen_sock, net_sock_t *client_sock);
+
+/*
+ * 等待一组连接可读（含监听句柄，可同时等待多个客户端）。
+ * socks     : 连接数组，元素可为监听或已连接句柄；
+ * count     : 数量（1..NET_SELECT_MAX）；
+ * timeout_ms: 0 立即返回，>0 为等待毫秒数；
+ * readable  : 输出数组（长度 >= count），就绪位置 true。
+ * 返回      : 就绪数量（>=0）；参数错误或失败返回 NET_ERR_*。
+ */
+int net_select(net_sock_t *const *socks, uint32_t count, uint32_t timeout_ms,
+               bool *readable);
 
 /* ---- 流式接口 ---- */
 

@@ -292,6 +292,127 @@ int net_close(net_sock_t *sock)
 }
 
 
+/* ---------------- TCP 服务端 ---------------- */
+
+int net_listen(net_sock_t *sock, uint16_t port, uint32_t backlog)
+{
+    struct sockaddr_in addr;
+    net_fd_t fd;
+    int one = 1;
+
+    if (sock == NULL || port == 0U) {
+        return NET_ERR_PARAM;
+    }
+    memset(sock, 0, sizeof(*sock));
+    sock->fd = (intptr_t)NET_INVALID_FD;
+    if (net_init() != NET_OK) {
+        return NET_ERR_IO;
+    }
+
+    fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd == NET_INVALID_FD) {
+        return NET_ERR_IO;
+    }
+    (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR,
+                     (const char *)&one, sizeof(one));
+
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
+        listen(fd, (int)((backlog != 0U) ? backlog : 4U)) != 0) {
+        net_close_fd(fd);
+        return NET_ERR_IO;
+    }
+    (void)net_set_nonblock(fd, true);
+
+    sock->fd = (intptr_t)fd;
+    sock->type = NET_TCP;
+    sock->used = true;
+    return NET_OK;
+}
+
+int net_accept(net_sock_t *listen_sock, net_sock_t *client_sock)
+{
+    net_fd_t fd;
+
+    if (listen_sock == NULL || client_sock == NULL ||
+        !net_is_open(listen_sock)) {
+        return NET_ERR_PARAM;
+    }
+    memset(client_sock, 0, sizeof(*client_sock));
+    client_sock->fd = (intptr_t)NET_INVALID_FD;
+
+    fd = accept((net_fd_t)listen_sock->fd, NULL, NULL);
+    if (fd == NET_INVALID_FD) {
+        return (net_last_error() == NET_WOULD_BLOCK) ? NET_ERR_TIMEOUT
+                                                     : NET_ERR_IO;
+    }
+    client_sock->fd = (intptr_t)fd;
+    client_sock->type = NET_TCP;
+    client_sock->used = true;
+    return NET_OK;
+}
+
+int net_select(net_sock_t *const *socks, uint32_t count, uint32_t timeout_ms,
+               bool *readable)
+{
+    fd_set set;
+    struct timeval tv;
+    bool has_open = false;
+    uint32_t i;
+    int rc;
+#if !defined(_WIN32)
+    net_fd_t maxfd = 0;
+#endif
+
+    if (socks == NULL || readable == NULL || count == 0U ||
+        count > NET_SELECT_MAX) {
+        return NET_ERR_PARAM;
+    }
+
+    FD_ZERO(&set);
+    for (i = 0U; i < count; i++) {
+        readable[i] = false;
+        if (!net_is_open(socks[i])) {
+            continue;
+        }
+        FD_SET((net_fd_t)socks[i]->fd, &set);
+#if !defined(_WIN32)
+        if (!has_open || (net_fd_t)socks[i]->fd > maxfd) {
+            maxfd = (net_fd_t)socks[i]->fd;
+        }
+#endif
+        has_open = true;
+    }
+    if (!has_open) {
+        return 0;
+    }
+
+    tv.tv_sec = (long)(timeout_ms / 1000U);
+    tv.tv_usec = (long)((timeout_ms % 1000U) * 1000U);
+#if defined(_WIN32)
+    rc = select(0, &set, NULL, NULL, &tv);
+#else
+    rc = select((int)maxfd + 1, &set, NULL, NULL, &tv);
+#endif
+    if (rc < 0) {
+        return NET_ERR_IO;
+    }
+    if (rc == 0) {
+        return 0;
+    }
+    for (i = 0U; i < count; i++) {
+        if (net_is_open(socks[i]) &&
+            FD_ISSET((net_fd_t)socks[i]->fd, &set)) {
+            readable[i] = true;
+        }
+    }
+    return rc;
+}
+
+
 /* ---------------- DNS ---------------- */
 
 
