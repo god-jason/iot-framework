@@ -4,7 +4,7 @@
 /*
  * app_config.h - STM32F407VET6 应用配置持久化（内部 Flash）
  *
- * 配置结构体由 cfg.h 的 X 宏描述（字段与默认值同表维护），以原始内存
+ * 配置结构体由 var_struct.h 的 X 宏描述（字段与默认值同表维护），以原始内存
  * 形式存放在 KV 区（BOOT_KV_KEY_CONFIG），由 src/config 的
  * config_* 接口读写，并注册为 "app_config_t"：
  *   cfg get app_config_t
@@ -16,7 +16,7 @@
 
 #include <stdint.h>
 
-#include "cfg.h"
+#include "var_struct.h"
 
 #define APP_CONFIG_MAGIC    0x41434647U     /* 'ACFG' */
 #define APP_CONFIG_VERSION  3U              /* 配置结构体版本（v3：扁平化 + cfg 映射） */
@@ -37,7 +37,7 @@
     X(uint16,  mqtt_keepalive_s,  60) \
     X(bool,    mqtt_clean_session, true)
 
-CFG_DEFINE(app_config_t, APP_CONFIG_CFG)
+STRUCT_DEFINE(app_config_t, APP_CONFIG_CFG)
 
 /* 加载配置（无有效记录时使用默认值）并记录本次启动；返回 0 成功 */
 int app_config_init(void);

@@ -23,7 +23,7 @@
  */
 
 #include "fkv.h"
-#include "cfg.h"
+#include "var_struct.h"
 
 #include <stdint.h>
 
@@ -81,9 +81,9 @@ typedef struct {
 } config_item_t;
 
 /*
- * 注册一个由 cfg.h 生成的配置类型（在函数内调用）：
+ * 注册一个由 var_struct.h 生成的配置类型（在函数内调用）：
  *
- *   CFG_DEFINE(my_cfg, MY_CFG)
+ *   STRUCT_DEFINE(my_cfg, MY_CFG)
  *   ...
  *   CFG_REGISTER(KEY_MY_CFG, my_cfg);
  *

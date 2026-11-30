@@ -1,12 +1,12 @@
 /*
- * cfg_test.c - cfg.h（配置结构体 <-> var_t / JSON 映射宏）单元测试
+ * var_struct_test.c - var_struct.h（配置结构体 <-> var_t / JSON 映射宏）单元测试
  *
  * 覆盖：string 数组容量、默认值填充、struct->var、var->struct（缺失字段）、
  * JSON 往返、JSON 解析失败与字符串截断、全部数值类型往返。
  */
 
 #include "test.h"
-#include "cfg.h"
+#include "var_struct.h"
 
 /* ---------------- 测试用配置表 ---------------- */
 
@@ -17,7 +17,7 @@
     X(string, name, "device") \
     X(string, sn, "SN0001", 32)
 
-CFG_DEFINE(t_dev, T_DEV_CFG)
+STRUCT_DEFINE(t_dev, T_DEV_CFG)
 
 #define T_ALL_CFG(X) \
     X(bool, b, false) \
@@ -33,7 +33,7 @@ CFG_DEFINE(t_dev, T_DEV_CFG)
     X(float64, f64, 2.5) \
     X(string, s, "x", 8)
 
-CFG_DEFINE(t_all, T_ALL_CFG)
+STRUCT_DEFINE(t_all, T_ALL_CFG)
 
 /* ---------------- 辅助 ---------------- */
 
@@ -68,7 +68,7 @@ void ut_cfg(void)
         var_t none = { VAR_NONE };
 
         memset(&d, 0, sizeof(d));
-        CFG_FROM_VAR(t_dev, &d, &none);
+        STRUCT_FROM_VAR(t_dev, &d, &none);
         TF_CHECK_INT(d.id, 0);
         TF_CHECK(d.enabled == true);
         TF_CHECK_NEAR(d.temperature, 25.0f, 1e-6);
@@ -85,7 +85,7 @@ void ut_cfg(void)
 
         dev_fill(&d, 7, false, 36.5f, "sensor", "SN123");
         v.type = VAR_NONE;
-        CFG_TO_VAR(t_dev, &d, &v);
+        STRUCT_TO_VAR(t_dev, &d, &v);
         TF_CHECK_INT(v.type, VAR_OBJECT);
         TF_CHECK(var_object_get_int32(&v, "id", &id) && id == 7);
         TF_CHECK(var_object_get_bool(&v, "enabled", &enabled) && !enabled);
@@ -105,7 +105,7 @@ void ut_cfg(void)
         TF_CHECK(var_object_put_str(&v, "name", "abc"));
 
         dev_fill(&d, 0, false, 0.0f, "", "");
-        CFG_FROM_VAR(t_dev, &d, &v);
+        STRUCT_FROM_VAR(t_dev, &d, &v);
         TF_CHECK_INT(d.id, 42);
         TF_CHECK_STR(d.name, "abc");
         /* 未出现的字段回落到默认值 */
@@ -122,13 +122,13 @@ void ut_cfg(void)
         char *json;
 
         dev_fill(&d, 9, false, 12.25f, "arm01", "SN999");
-        json = CFG_TO_JSON(t_dev, &d);
+        json = STRUCT_TO_JSON(t_dev, &d);
         TF_CHECK(json != NULL);
         if (json != NULL) {
             t_dev in;
 
             memset(&in, 0, sizeof(in));
-            TF_CHECK(CFG_FROM_JSON(t_dev, &in, json, buf, sizeof(buf)));
+            TF_CHECK(STRUCT_FROM_JSON(t_dev, &in, json, buf, sizeof(buf)));
             TF_CHECK_INT(in.id, 9);
             TF_CHECK(in.enabled == false);
             TF_CHECK_NEAR(in.temperature, 12.25f, 1e-6);
@@ -144,7 +144,7 @@ void ut_cfg(void)
         char buf[128];
 
         dev_fill(&d, 1, false, 1.0f, "x", "y");
-        TF_CHECK(!CFG_FROM_JSON(t_dev, &d, "{bad json", buf, sizeof(buf)));
+        TF_CHECK(!STRUCT_FROM_JSON(t_dev, &d, "{bad json", buf, sizeof(buf)));
         TF_CHECK_INT(d.id, 0);
         TF_CHECK(d.enabled == true);
         TF_CHECK_NEAR(d.temperature, 25.0f, 1e-6);
@@ -158,7 +158,7 @@ void ut_cfg(void)
         char buf[128];
 
         memset(&d, 0, sizeof(d));
-        TF_CHECK(CFG_FROM_JSON(t_dev, &d,
+        TF_CHECK(STRUCT_FROM_JSON(t_dev, &d,
                                "{\"name\":\"abcdefghijklm\"}",
                                buf, sizeof(buf)));
         TF_CHECK_STR(d.name, "abcdef");       /* char name[7] -> 最多 6 字符 */
@@ -186,11 +186,11 @@ void ut_cfg(void)
         a.f64 = 3.5;
         str_copy(a.s, sizeof(a.s), "ok");
 
-        CFG_TO_VAR(t_all, &a, &av);
+        STRUCT_TO_VAR(t_all, &a, &av);
         TF_CHECK_INT(av.type, VAR_OBJECT);
 
         memset(&b, 0, sizeof(b));
-        CFG_FROM_VAR(t_all, &b, &av);
+        STRUCT_FROM_VAR(t_all, &b, &av);
         TF_CHECK(b.b == a.b);
         TF_CHECK(b.u8 == a.u8);
         TF_CHECK(b.i8 == a.i8);

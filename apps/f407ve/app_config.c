@@ -28,7 +28,7 @@ static void app_cfg_defaults(void *data)
     var_t none = { VAR_NONE };
 
     memset(cfg, 0, sizeof(*cfg));
-    CFG_FROM_VAR(app_config_t, cfg, &none);
+    STRUCT_FROM_VAR(app_config_t, cfg, &none);
 }
 
 /* 打印当前配置（浮点按千分位整数输出，避免依赖 %f） */

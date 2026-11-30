@@ -2,8 +2,8 @@
  * app_uart.c - STM32F103CBT6 应用串口初始化
  *
  * 通过平台 HAL（platforms/stm32f1/hal_uart.c）初始化两路串口：
- *   UART1(PA9/PA10)：日志 + roshell；
- *   UART2(PA2/PA3) ：ML307 4G 模组。
+ *   UART1(PA9/PA10)：9600 8N1，Modbus RTU 从站 + 日志；
+ *   UART2(PA2/PA3) ：115200 8N1，ML307 4G 模组。
  *
  * 板级不再初始化串口；本文件同时提供 board_shell_uart() 与
  * board_trace_start() 两个板级钩子，分别用于 stdout/shell 与 trace。
@@ -16,16 +16,19 @@
 
 #include <string.h>
 
+#define APP_UART1_BAUD   9600U
+#define APP_UART2_BAUD   115200U
+
 static hal_uart_t s_console;
 static hal_uart_t s_ml307;
 
 /* instance：0 = USART1，1 = USART2（平台内部按编号定位实例） */
-static void app_uart_setup(hal_uart_t *handle, uint8_t instance)
+static void app_uart_setup(hal_uart_t *handle, uint8_t instance, uint32_t baud)
 {
     hal_uart_config_t config;
 
     memset(&config, 0, sizeof(config));
-    config.baudrate = 115200U;
+    config.baudrate = baud;
     config.word_length = HAL_UART_WORD_8BIT;
     config.parity = HAL_UART_PARITY_NONE;
     config.stop_bits = HAL_UART_STOP_1;
@@ -39,8 +42,8 @@ static void app_uart_setup(hal_uart_t *handle, uint8_t instance)
 
 void app_uart_init(void)
 {
-    app_uart_setup(&s_console, 0U);
-    app_uart_setup(&s_ml307, 1U);
+    app_uart_setup(&s_console, 0U, APP_UART1_BAUD);
+    app_uart_setup(&s_ml307, 1U, APP_UART2_BAUD);
 
     ros_trace_set_output(&s_console, 0U);
     ros_trace_set_level(ROS_TRACE_LEVEL_CORE);

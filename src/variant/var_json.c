@@ -434,11 +434,13 @@ typedef struct {
     const char *p;
 } json_in_t;
 
+/* 是否为十进制数字字符 */
 static bool is_digit(char c)
 {
     return (c >= '0' && c <= '9');
 }
 
+/* 跳过 JSON 空白字符（空格 / 制表 / 换行 / 回车） */
 static void skip_ws(json_in_t *in)
 {
     while (*in->p == ' ' || *in->p == '\t' ||
@@ -447,6 +449,7 @@ static void skip_ws(json_in_t *in)
     }
 }
 
+/* 尝试匹配字面量（true/false/null），成功时前移解析位置 */
 static bool parse_literal(json_in_t *in, const char *lit)
 {
     size_t n = strlen(lit);

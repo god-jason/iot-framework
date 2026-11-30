@@ -20,7 +20,8 @@ if is_plat("cross") and ROS_FAMILY == "f1" then
     -- 精简固件：不编译 roshell / 文件系统 / 命令注册 / ML307 演示命令
     ros_object("app-f103cb", {
         scope = "none",
-        files = { "app_main.c", "app_uart.c", "app_device.c", "app_sched.c",
+        files = { "app_main.c", "app_uart.c", "app_device.c",
+                  "app_config.c", "app_master.c", "app_modbus.c",
                   path.join(ROS_ROOT, "src/app/version.c") },
         defines = { "STM32F10X_MD", "HSE_VALUE=8000000",
                     "PROJECT=\"" .. project .. "\"",

@@ -310,6 +310,7 @@ map_t *var_get_object(const var_t *v)
  * 类型转换
  * ==========================================================================*/
 
+/* 浮点 -> int64：非有限值或超出 [-2^63, 2^63) 时失败 */
 static bool double_to_i64(double d, int64_t *out)
 {
     if (!isfinite(d) || d < -VAR_I64_MAX_AS_DOUBLE ||
@@ -320,6 +321,7 @@ static bool double_to_i64(double d, int64_t *out)
     return true;
 }
 
+/* 浮点 -> uint64：非有限值、负数或 >= 2^64 时失败 */
 static bool double_to_u64(double d, uint64_t *out)
 {
     if (!isfinite(d) || d < 0.0 || d >= VAR_U64_MAX_AS_DOUBLE) {
