@@ -17,6 +17,7 @@
 
 #include "app.h"
 #include "ros.h"
+#include "version.h"
 #include "app_config.h"
 #include "app_device.h"
 #include "app_fs.h"
@@ -29,6 +30,8 @@
 void app_main(void *arg)
 {
     (void)arg;
+
+    version_print();
 
     /* 内部 Flash 配置：加载（或默认）并记录本次启动 */
     (void)app_config_init();

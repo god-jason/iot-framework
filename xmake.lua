@@ -263,6 +263,10 @@ local function ros_cross_flags()
     end
     add_cflags("-ffunction-sections", "-fdata-sections", "-fno-common", { force = true })
     add_cflags("-g", { force = true })
+    -- GCC 15 起 -Os 默认启用 CRC 循环识别（-foptimize-crc），会把逐位 CRC
+    -- 改写为约 1KB 的查表实现。固件要求保留最原始的位运算，硬件加速统一
+    -- 由平台 hal_crc 实现提供，因此这里强制关闭。
+    add_cflags("-fno-optimize-crc", { force = true })
 end
 
 function ros_host_defines()

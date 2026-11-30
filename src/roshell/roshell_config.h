@@ -12,6 +12,13 @@
  * RS_MATH_ENABLE 控制（默认关闭，关闭时不依赖 libm）。
  */
 
+/* ------------------------------ 版本 ------------------------------ */
+
+/* roshell 版本（semver），由版本信息模块与 ver 命令显示 */
+#ifndef ROSHELL_VERSION
+#define ROSHELL_VERSION   "1.0.0"
+#endif
+
 /* ------------------------------ 缓冲区 ------------------------------ */
 #ifndef RS_LINE_MAX
 #define RS_LINE_MAX      128U    /* 单行最大字节数（含结尾 0） */

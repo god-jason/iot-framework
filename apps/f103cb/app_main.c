@@ -14,12 +14,14 @@
 #include "app_uart.h"
 #include "app_device.h"
 #include "app_sched.h"
+#include "version.h"
 
 void app_main(void *arg)
 {
     (void)arg;
 
     app_uart_init();
+    version_print();
     app_device_init();
     app_sched_start();          /* 不返回 */
 }

@@ -9,6 +9,7 @@
 #include "test.h"
 #include "ros.h"
 #include "app.h"
+#include "version.h"
 
 int tf_checks = 0;
 int tf_failures = 0;
@@ -119,7 +120,6 @@ void ut_cfg(void);
 void ut_fkv(void);
 
 /* ---------------- 内核 ---------------- */
-void ut_version(void);
 void ut_trace(void);
 void ut_ros(void);
 void ut_dynamic(void);
@@ -134,6 +134,7 @@ void app_main(void *arg)
     (void)arg;
 
     setvbuf(stdout, NULL, _IONBF, 0);
+    version_print();
     printf("=== robotos 单元测试 ===\n\n");
 
     printf("--- 基础组件 ---\n");
@@ -220,7 +221,6 @@ void app_main(void *arg)
     ut_fkv();
 
     printf("\n--- 内核 ---\n");
-    ut_version();
     ut_ros();
     ut_trace();
     ut_dynamic();

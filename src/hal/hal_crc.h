@@ -7,6 +7,10 @@
  * 句柄由调用者静态分配，base 必须是首个成员。
  * 所有接口在 handle 为 NULL 时返回 HAL_INVALID_PARAM。
  * 每次 calculate 前会自动按配置装载初值；需要分段累积时用 hal_crc_reset() 后连续调用。
+ *
+ * 平台实现可以是硬件加速：不支持该配置（或硬件长度约束）时返回
+ * HAL_NOT_SUPPORTED，硬件正被其它上下文占用时返回 HAL_BUSY。
+ * 例如 STM32F4 仅支持 CRC-32/IEEE，且长度必须为 4 字节整数倍。
  */
 
 #include "hal_def.h"
@@ -45,7 +49,7 @@ typedef struct hal_crc {
  * 初始化 CRC 单元。
  * handle : 句柄，不可为 NULL。
  * config : 配置，不可为 NULL；多项式需与位宽匹配。
- * 返回   : HAL_OK；HAL_INVALID_PARAM；位宽不支持返回 HAL_NOT_SUPPORTED。
+ * 返回   : HAL_OK；HAL_INVALID_PARAM；平台不支持该配置返回 HAL_NOT_SUPPORTED。
  */
 int hal_crc_init(hal_crc_t *handle, const hal_crc_config_t *config);
 
@@ -60,7 +64,8 @@ int hal_crc_reset(hal_crc_t *handle);
  * data   : 数据缓冲区，length 为 0 时可为 NULL；
  * length : 字节数；
  * result : 输出结果，不可为 NULL。
- * 返回   : HAL_OK；HAL_INVALID_PARAM；未初始化返回 HAL_NOT_READY。
+ * 返回   : HAL_OK；HAL_INVALID_PARAM；未初始化返回 HAL_NOT_READY；
+ *          平台不支持该配置/长度返回 HAL_NOT_SUPPORTED；硬件忙返回 HAL_BUSY。
  */
 int hal_crc_calculate(hal_crc_t *handle, const void *data,
                                  size_t length, uint32_t *result);

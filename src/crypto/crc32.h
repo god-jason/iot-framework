@@ -5,7 +5,7 @@
  * crc32.h - CRC-32/IEEE 802.3 校验
  * （poly 0x04C11DB7，init/xorout 0xFFFFFFFF，输入/输出反射）
  *
- * 无状态纯函数，可重入；len 为 0 时 data 可为 NULL。
+ * 默认软件实现（逐位运算，不占查表空间），可重入；len 为 0 时 data 可为 NULL。
  * 提供一次性与增量两种用法，供固件校验、KV/文件系统记录校验复用。
  */
 

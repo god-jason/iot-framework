@@ -26,8 +26,8 @@
  *   ros_mem.h     内存分配
  *   ros_trace.h   事件跟踪宏    ros_err.h     公共状态码
  *   ros_rtc.h     实时时钟/Unix 时间
- *   ros_version.h 版本/构建时间/编译配置/许可证
- *   ros_config.h  编译期裁剪开关
+ *   ros_config.h  编译期裁剪开关（含 ROS_VERSION 版本宏）
+ *   版本/构建信息注册表见 src/app/version.h（version_register/version_print）
  *
  * 典型使用顺序：
  *   ros_init();                       // 初始化内核
@@ -59,7 +59,6 @@
 #include "ros_isr.h"
 #include "ros_trace.h"
 #include "ros_rtc.h"
-#include "ros_version.h"
 #include "ros_port.h"
 
 /* ============================== 内核内部工具 ============================== */

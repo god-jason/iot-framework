@@ -13,6 +13,7 @@
 #include "ros.h"
 #include "app.h"
 #include "pc.h"
+#include "version.h"
 
 #include <stdio.h>
 
@@ -103,6 +104,7 @@ void app_main(void *arg)
 
     (void)arg;
     setvbuf(stdout, NULL, _IONBF, 0);
+    version_print();
     printf("=== ros_sleep_ms timing (PC real-time) ===\n");
 
     /* 打开实时模式：模拟 tick 跟随墙钟，ros_sleep_ms 真实等待 */

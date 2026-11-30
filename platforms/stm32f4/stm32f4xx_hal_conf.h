@@ -19,6 +19,7 @@ extern "C" {
 #define HAL_ADC_MODULE_ENABLED
 #define HAL_CAN_MODULE_ENABLED
 #define HAL_CORTEX_MODULE_ENABLED
+#define HAL_CRC_MODULE_ENABLED
 #define HAL_DAC_MODULE_ENABLED
 #define HAL_DMA_MODULE_ENABLED
 #define HAL_FLASH_MODULE_ENABLED
@@ -105,6 +106,9 @@ void assert_failed(uint8_t *file, uint32_t line);
 #endif
 #ifdef HAL_CORTEX_MODULE_ENABLED
 #include "stm32f4xx_hal_cortex.h"
+#endif
+#ifdef HAL_CRC_MODULE_ENABLED
+#include "stm32f4xx_hal_crc.h"
 #endif
 #ifdef HAL_ADC_MODULE_ENABLED
 #include "stm32f4xx_hal_adc.h"

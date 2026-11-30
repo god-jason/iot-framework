@@ -8,6 +8,7 @@
 
 #include "ros.h"
 #include "app.h"
+#include "version.h"
 
 /* 应用退出码：任务内写入，板级 main 在调度器返回后读取 */
 static int s_exit_code;
@@ -15,6 +16,8 @@ static int s_exit_code;
 __attribute__((weak)) void app_main(void *arg)
 {
     (void)arg;
+
+    version_print();
 
     for (;;) {
         ros_printf("[app] app_main not linked, please link apps/<name>/app_main.c\n");

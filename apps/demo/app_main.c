@@ -11,6 +11,7 @@
 #include "led.h"
 #include "app.h"
 #include "app_cmd.h"
+#include "version.h"
 
 #include <stdio.h>
 
@@ -31,6 +32,8 @@ static void led_entry(void *arg)
 void app_main(void *arg)
 {
     (void)arg;
+
+    version_print();
 
     led_init(&s_led, 0, 1);
 

@@ -47,6 +47,7 @@
 #include "app.h"
 #include "app_cmd.h"
 #include "app_fs.h"
+#include "version.h"
 
 #include <stdio.h>
 
@@ -112,6 +113,8 @@ static void mem_load_entry(void *arg)
 void app_main(void *arg)
 {
     (void)arg;
+
+    version_print();
 
     if (rs_platform_start("pc-demo") != 0) {
         printf("roshell start failed\n");

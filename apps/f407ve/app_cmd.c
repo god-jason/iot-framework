@@ -35,6 +35,7 @@
 #include "ymodem_cmd.h"
 #include "app_ml307.h"
 #include "app_master.h"
+#include "app_crcbench.h"
 
 void app_cmd_register(void)
 {
@@ -58,4 +59,5 @@ void app_cmd_register(void)
     /* 应用模块命令 */
     app_ml307_register();               /* ml307/sim/ntp/http/net/mqtt */
     app_master_register();              /* master / bigpub */
+    (void)app_crcbench_register();      /* crcbench */
 }

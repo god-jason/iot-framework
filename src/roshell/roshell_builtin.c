@@ -11,6 +11,7 @@
 #include "roshell_repl.h"
 #include "ros.h"
 #include "common.h"
+#include "version.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -147,9 +148,9 @@ int rs_cmd_ver(roshell_t *rs, int argc, char **argv,
     (void)parsed;
     (void)user;
     ver = rs_session_version(rs);
-    ros_printf("roshell v1.0\n");
+    ros_printf("roshell v%s\n", ROSHELL_VERSION);
     ros_printf("Build: %s\n", ver != NULL ? ver : "-");
-    n = ros_version_format(info, sizeof(info));
+    n = version_format(info, sizeof(info));
     if (n > 0) {
         (void)ros_io_write(NULL, info, (uint32_t)n);
     }

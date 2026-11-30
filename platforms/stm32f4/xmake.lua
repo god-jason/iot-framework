@@ -25,7 +25,8 @@ if is_plat("cross") and ROS_FAMILY == "f4" then
             "stm32f4xx_hal_pwr.c", "stm32f4xx_hal_pwr_ex.c",
             "stm32f4xx_hal_flash.c", "stm32f4xx_hal_flash_ex.c",
             "stm32f4xx_hal_tim.c", "stm32f4xx_hal_tim_ex.c",
-            "stm32f4xx_hal_rtc.c", "stm32f4xx_hal_rtc_ex.c"
+            "stm32f4xx_hal_rtc.c", "stm32f4xx_hal_rtc_ex.c",
+            "stm32f4xx_hal_crc.c"
         }
         local hal_files = {}
         for _, name in ipairs(hal_modules) do
