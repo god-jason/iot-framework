@@ -1,4 +1,4 @@
-﻿/*
+/*
  * app_gateway.c - PC Shell 的采集网关服务（本机模拟设备 + 网关采集）
  *
  * 流程：
@@ -42,6 +42,7 @@
 static uint16_t s_sim_regs[APP_GW_SIM_REGS];
 static ros_task_t s_sim_task;
 static uint8_t s_sim_stack[APP_GW_SIM_STACK];
+static app_modbus_server_t *s_sim_srv;
 
 /* 把 float 按 Modbus 小端浮点（低字在前）写入两个寄存器 */
 static void sim_set_float(uint16_t *regs, uint16_t idx, float f)
@@ -188,22 +189,34 @@ void app_gateway_stop(void)
 
 int app_gateway_init(void)
 {
-    if (app_modbus_server_start(APP_GW_SIM_PORT, APP_GW_SIM_MAX_CLIENTS, 0U,
-                                sim_handle_adu, NULL) != 0) {
+    int rc;
+
+    /* 1) 本机模拟设备（Modbus TCP 从站，独立端口） */
+    s_sim_srv = app_modbus_server_open(APP_GW_SIM_PORT, APP_GW_SIM_MAX_CLIENTS,
+                                       0U, sim_handle_adu, NULL);
+    if (s_sim_srv == NULL) {
         LOG_E("gateway", "sim device listen failed (port %u)",
               (unsigned)APP_GW_SIM_PORT);
-        return -1;
+    } else {
+        if (ros_task_create(&s_sim_task, "gw_sim", APP_GW_SIM_PRIO,
+                            sim_task_entry, NULL, s_sim_stack,
+                            sizeof(s_sim_stack)) != ROS_OK) {
+            LOG_E("gateway", "sim task create failed");
+        }
+        LOG_I("gateway", "sim modbus-tcp device on 127.0.0.1:%u",
+              (unsigned)APP_GW_SIM_PORT);
     }
-    if (ros_task_create(&s_sim_task, "gw_sim", APP_GW_SIM_PRIO,
-                        sim_task_entry, NULL, s_sim_stack,
-                        sizeof(s_sim_stack)) != ROS_OK) {
-        LOG_E("gateway", "sim task create failed");
-        return -1;
-    }
-    LOG_I("gateway", "sim modbus-tcp device on 127.0.0.1:%u",
-          (unsigned)APP_GW_SIM_PORT);
 
-    return app_gateway_start(APP_GW_DIR);
+    /* 2) 网关服务（模拟设备没起来也能连外部设备） */
+    rc = app_gateway_start(APP_GW_DIR);
+    return rc;
+}
+
+void app_gateway_deinit(void)
+{
+    app_gateway_stop();
+    app_modbus_server_close(s_sim_srv);
+    s_sim_srv = NULL;
 }
 
 /* ============================== 命令 ============================== */
@@ -211,21 +224,22 @@ int app_gateway_init(void)
 static int cmd_gws(roshell_t *rs, int argc, char **argv,
                    const rs_args_parsed_t *parsed, void *user)
 {
-    const char *sub = (argc > 0) ? argv[0] : NULL;
+    /* 与其它命令一致：argv[0] 是命令名，argv[1] 是子命令，argv[2] 是参数 */
+    const char *sub = (argc > 1) ? argv[1] : NULL;
 
     (void)rs;
     (void)parsed;
     (void)user;
 
-    if (sub == NULL || str_icmp(sub, "status") == 0) {
+    if (sub == NULL || str_icmp(sub, "status")) {
         char buf[256];
 
         (void)gateway_status(buf, sizeof(buf));
         ros_puts(buf);
         return 0;
     }
-    if (str_icmp(sub, "start") == 0) {
-        const char *dir = (argc > 1) ? argv[1] : APP_GW_DIR;
+    if (str_icmp(sub, "start")) {
+        const char *dir = (argc > 2) ? argv[2] : APP_GW_DIR;
 
         if (app_gateway_start(dir) != 0) {
             ros_puts("gws: start failed");
@@ -234,12 +248,12 @@ static int cmd_gws(roshell_t *rs, int argc, char **argv,
         ros_printf("gws: started (dir=%s)\n", dir);
         return 0;
     }
-    if (str_icmp(sub, "stop") == 0) {
+    if (str_icmp(sub, "stop")) {
         app_gateway_stop();
         ros_puts("gws: stopped");
         return 0;
     }
-    if (str_icmp(sub, "sim") == 0) {
+    if (str_icmp(sub, "sim")) {
         uint32_t i;
 
         ros_printf("sim regs (%u):\n", (unsigned)APP_GW_SIM_REGS);

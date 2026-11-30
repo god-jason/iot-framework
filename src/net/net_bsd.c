@@ -11,10 +11,14 @@
 
 #include "net.h"
 #include "net_cmd.h"
+#include "ros.h"
 
 
 #include <stdio.h>
 #include <string.h>
+
+/* 等待分片长度（毫秒）：分片等待并在片间让出 CPU */
+#define NET_WAIT_SLICE_MS   5U
 
 
 #if defined(_WIN32)
@@ -88,20 +92,40 @@ static int net_last_error(void)
 #endif
 }
 
-/* 等待 fd 可读 / 可写，返回 1 就绪，0 超时，-1 错误 */
+/*
+ * 等待 fd 可读 / 可写，返回 1 就绪，0 超时，-1 错误。
+ * 等待按 NET_WAIT_SLICE_MS 分片进行，每片之间让出 CPU：
+ * PC 侧是单线程协作式调度，阻塞在 select() 里会让其它任务（例如同进程内的
+ * Modbus 服务端任务）无法推进，客户端与服务端同进程时就会互相饿死。
+ */
 static int net_wait(net_fd_t fd, bool for_write, uint32_t timeout_ms)
 {
-    fd_set set;
-    struct timeval tv;
+    uint32_t left = timeout_ms;
     int rc;
 
-    FD_ZERO(&set);
-    FD_SET(fd, &set);
-    tv.tv_sec = (long)(timeout_ms / 1000U);
-    tv.tv_usec = (long)((timeout_ms % 1000U) * 1000U);
-    rc = select((int)fd + 1, for_write ? NULL : &set,
-                for_write ? &set : NULL, NULL, &tv);
-    return (rc > 0) ? 1 : ((rc == 0) ? 0 : -1);
+    for (;;) {
+        fd_set set;
+        struct timeval tv;
+        uint32_t slice = (left > NET_WAIT_SLICE_MS) ? NET_WAIT_SLICE_MS : left;
+
+        FD_ZERO(&set);
+        FD_SET(fd, &set);
+        tv.tv_sec = (long)(slice / 1000U);
+        tv.tv_usec = (long)((slice % 1000U) * 1000U);
+        rc = select((int)fd + 1, for_write ? NULL : &set,
+                    for_write ? &set : NULL, NULL, &tv);
+        if (rc > 0) {
+            return 1;
+        }
+        if (rc < 0) {
+            return -1;
+        }
+        if (left <= slice) {
+            return 0;                     /* 总超时 */
+        }
+        left -= slice;
+        ros_sleep_ms(1U);                 /* 让出 CPU 给其它任务 */
+    }
 }
 
 /* ---------------- 生命周期 ---------------- */
@@ -362,6 +386,7 @@ int net_select(net_sock_t *const *socks, uint32_t count, uint32_t timeout_ms,
     struct timeval tv;
     bool has_open = false;
     uint32_t i;
+    uint32_t left = timeout_ms;
     int rc;
 #if !defined(_WIN32)
     net_fd_t maxfd = 0;
@@ -372,44 +397,63 @@ int net_select(net_sock_t *const *socks, uint32_t count, uint32_t timeout_ms,
         return NET_ERR_PARAM;
     }
 
-    FD_ZERO(&set);
     for (i = 0U; i < count; i++) {
         readable[i] = false;
-        if (!net_is_open(socks[i])) {
-            continue;
-        }
-        FD_SET((net_fd_t)socks[i]->fd, &set);
-#if !defined(_WIN32)
-        if (!has_open || (net_fd_t)socks[i]->fd > maxfd) {
-            maxfd = (net_fd_t)socks[i]->fd;
-        }
-#endif
-        has_open = true;
-    }
-    if (!has_open) {
-        return 0;
     }
 
-    tv.tv_sec = (long)(timeout_ms / 1000U);
-    tv.tv_usec = (long)((timeout_ms % 1000U) * 1000U);
-#if defined(_WIN32)
-    rc = select(0, &set, NULL, NULL, &tv);
-#else
-    rc = select((int)maxfd + 1, &set, NULL, NULL, &tv);
+    /*
+     * 分片等待：每片之间让出 CPU，协作式调度下其它任务才能推进
+     * （否则同进程内的服务端任务会被客户端的阻塞读饿死）。
+     */
+    for (;;) {
+        uint32_t slice = (left > NET_WAIT_SLICE_MS) ? NET_WAIT_SLICE_MS : left;
+
+        FD_ZERO(&set);
+        has_open = false;
+#if !defined(_WIN32)
+        maxfd = 0;
 #endif
-    if (rc < 0) {
-        return NET_ERR_IO;
-    }
-    if (rc == 0) {
-        return 0;
-    }
-    for (i = 0U; i < count; i++) {
-        if (net_is_open(socks[i]) &&
-            FD_ISSET((net_fd_t)socks[i]->fd, &set)) {
-            readable[i] = true;
+        for (i = 0U; i < count; i++) {
+            if (!net_is_open(socks[i])) {
+                continue;
+            }
+            FD_SET((net_fd_t)socks[i]->fd, &set);
+#if !defined(_WIN32)
+            if (!has_open || (net_fd_t)socks[i]->fd > maxfd) {
+                maxfd = (net_fd_t)socks[i]->fd;
+            }
+#endif
+            has_open = true;
         }
+        if (!has_open) {
+            return 0;
+        }
+
+        tv.tv_sec = (long)(slice / 1000U);
+        tv.tv_usec = (long)((slice % 1000U) * 1000U);
+#if defined(_WIN32)
+        rc = select(0, &set, NULL, NULL, &tv);
+#else
+        rc = select((int)maxfd + 1, &set, NULL, NULL, &tv);
+#endif
+        if (rc < 0) {
+            return NET_ERR_IO;
+        }
+        if (rc > 0) {
+            for (i = 0U; i < count; i++) {
+                if (net_is_open(socks[i]) &&
+                    FD_ISSET((net_fd_t)socks[i]->fd, &set)) {
+                    readable[i] = true;
+                }
+            }
+            return rc;
+        }
+        if (left <= slice) {
+            return 0;                     /* 总超时 */
+        }
+        left -= slice;
+        ros_sleep_ms(1U);                 /* 让出 CPU 给其它任务 */
     }
-    return rc;
 }
 
 

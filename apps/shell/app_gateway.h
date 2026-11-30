@@ -1,4 +1,4 @@
-﻿#ifndef APP_GATEWAY_H
+#ifndef APP_GATEWAY_H
 #define APP_GATEWAY_H
 
 /*
@@ -37,6 +37,10 @@ extern "C" {
 
 /* 启动模拟设备 + 网关服务 */
 int  app_gateway_init(void);
+
+/* 停止网关服务与模拟设备 */
+void app_gateway_deinit(void);
+
 
 /* 只启动网关服务（dir 为 NULL 时用 APP_GW_DIR） */
 int  app_gateway_start(const char *dir);
