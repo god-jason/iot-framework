@@ -105,6 +105,13 @@ bool str_parse_uint(const char *s, uint32_t *out);
  */
 bool str_parse_float(const char *s, float *out);
 
+/*
+ * 严格解析十进制双精度浮点：语法与 str_parse_float 相同。
+ * 纯整数运算累加（至多 17 位有效数字），溢出返回 false；下溢到 0 视为成功。
+ * 不依赖 libc 的 strtod（避免引入 newlib 重入/stdio FILE 表）。
+ */
+bool str_parse_double(const char *s, double *out);
+
 /* 解析布尔文本：1/0、on/off、true/false、yes/no（大小写不敏感） */
 bool str_parse_bool(const char *s, bool *out);
 

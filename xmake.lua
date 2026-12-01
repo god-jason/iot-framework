@@ -148,6 +148,10 @@ local family  = get_config("stm32_family") or "f4"
 local hal_dir = get_config("cube_hal_dir") or ""
 local chip    = get_config("stm32_chip") or "STM32F407xx"
 
+-- F1 精简固件不链接文件系统（ros-fs/mfs/littlefs/rofs），编译期也不定义
+-- FS_ENABLE，使 FS 相关代码路径与 cmd_ctx_t.cwd 一并裁掉，避免 VFS/stdio 依赖。
+ROS_FS_ENABLED = not (is_plat("cross") and family == "f1")
+
 -- 归一化到 <...>/STM32F4xx_HAL_Driver 目录
 local hal_root = ""
 if hal_dir ~= "" then
@@ -257,7 +261,7 @@ local function ros_cross_defines(extra)
         add_defines("ROS_USE_TRACE=0")
         -- F1 的 tickless 仍为 WFI 占位（未做 LPTIM 补偿），先关闭避免 tick 失真
         add_defines("ROS_USE_TICKLESS=0")
-        add_defines("ROS_MEM_HEAP_SIZE=10752")
+        add_defines("ROS_MEM_HEAP_SIZE=7168")
         add_defines("ML307_NET_MAX_SOCKETS=1", "ML307_NET_RX_MAX=256")
         add_defines("NET_STREAM_TX_MAX=64", "NET_STREAM_RX_MAX=64")
         -- F1 堆紧张：调度器任务表只需 3 个槽位，减半降低堆占用
@@ -416,7 +420,11 @@ local function ros_target_common(opts)
     add_defines("LOG_LEVEL=LOG_LEVEL_" .. string.upper(get_config("log_level") or "info"))
     add_defines("COMPILER=\"" .. ROS_COMPILER .. "\"")
     -- 文件系统命令需要 cmd_ctx_t 携带 cwd；所有共享 cmd_ctx_t 的目标必须一致
-    add_defines("FS_ENABLE=1")
+    if ROS_FS_ENABLED then
+        if ROS_FS_ENABLED then
+            add_defines("FS_ENABLE=1")
+        end
+    end
     add_defines("LICENSE=\"" .. (get_config("license") or "MIT") .. "\"")
     add_defines("COPYRIGHT=\"" ..
                 (get_config("copyright") or "Copyright (c) 2026 zgwit Ltd") .. "\"")
@@ -498,7 +506,9 @@ function ros_host_app(name, opts)
         add_cflags("-Wextra", "-Wshadow", "-Wformat=2", { force = true })
         ros_host_defines()
         add_defines("COMPILER=\"" .. ROS_COMPILER .. "\"")
-        add_defines("FS_ENABLE=1")
+        if ROS_FS_ENABLED then
+            add_defines("FS_ENABLE=1")
+        end
         add_defines("LICENSE=\"" .. (get_config("license") or "MIT") .. "\"")
         add_defines("COPYRIGHT=\"" ..
                     (get_config("copyright") or "Copyright (c) 2026 zgwit Ltd") .. "\"")
@@ -534,7 +544,9 @@ function ros_firmware(name, opts)
         set_strip("none")
         add_cflags("-Wextra", "-Wshadow", "-Wformat=2", { force = true })
         add_includedirs(ROS_INCLUDEDIRS)
-        add_defines("FS_ENABLE=1")
+        if ROS_FS_ENABLED then
+            add_defines("FS_ENABLE=1")
+        end
         if opts.includedirs then
             add_includedirs(opts.includedirs)
         end

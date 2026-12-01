@@ -254,12 +254,10 @@ int params_deserialize(param_store_t *store, const char *text)
                 if (line[0] != '#') {
                     eq = strchr(line, '=');
                     if (eq != NULL) {
-                        char *end = NULL;
                         float v;
 
                         *eq = '\0';
-                        v = strtof(eq + 1, &end);
-                        if (end != eq + 1 &&
+                        if (str_parse_float(eq + 1, &v) &&
                             params_set(store, line, v) == 0) {
                             applied++;
                         }

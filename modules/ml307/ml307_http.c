@@ -17,6 +17,8 @@
  *
  * 限制：不支持 HTTPS；响应走模组缓存（上限 8K，超出的页面报 +MHTTPURC: "err"）；
  *       正文按文本行分块读取，CR/LF 会被规范成 '\n'，单行受 AT 行缓冲（224B）限制。
+ *       下载（http_download）通过 VFS 落盘，仅在启用文件系统（FS_ENABLE）时可用，
+ *       否则返回 NET_ERR_NOT_SUPPORTED。
  */
 
 #include "http.h"
@@ -26,7 +28,10 @@
 #include "hal_def.h"
 #include "ros.h"
 
-#include <stdio.h>
+#ifdef FS_ENABLE
+#include "vfs.h"
+#endif
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -488,18 +493,20 @@ int http_post(const char *url, const http_header_t *headers,
                               timeout_ms);
 }
 
+#ifdef FS_ENABLE
+
 typedef struct {
-    FILE *fp;
+    vfs_file_t fp;
 } ml307_http_file_t;
 
 static int ml307_http_file_write(const uint8_t *data, uint32_t len, void *user)
 {
     ml307_http_file_t *f = (ml307_http_file_t *)user;
 
-    if (f == NULL || f->fp == NULL) {
+    if (f == NULL) {
         return -1;
     }
-    return (fwrite(data, 1U, len, f->fp) == len) ? 0 : -1;
+    return (vfs_write(&f->fp, data, len) == (int32_t)len) ? 0 : -1;
 }
 
 int http_download(const char *url, const http_header_t *headers,
@@ -513,16 +520,34 @@ int http_download(const char *url, const http_header_t *headers,
     if (path == NULL) {
         return NET_ERR_PARAM;
     }
-    f.fp = fopen(path, "wb");
-    if (f.fp == NULL) {
+    memset(&f, 0, sizeof(f));
+    rc = vfs_open(path, FS_O_WRONLY | FS_O_CREAT | FS_O_TRUNC, &f.fp);
+    if (rc != FS_OK) {
         return NET_ERR_IO;
     }
     rc = http_get(url, headers, header_count, &rsp, ml307_http_file_write,
                   &f, timeout_ms);
-    (void)fclose(f.fp);
+    (void)vfs_close(&f.fp);
     if (rc != NET_OK || rsp.status < 200 || rsp.status >= 300) {
-        (void)remove(path);
+        (void)vfs_unlink(path);
         return (rc != NET_OK) ? rc : NET_ERR_IO;
     }
     return NET_OK;
 }
+
+#else /* !FS_ENABLE */
+
+/* 未启用文件系统时不支持下载（避免依赖 stdio / newlib FILE 表） */
+int http_download(const char *url, const http_header_t *headers,
+                  uint32_t header_count, const char *path,
+                  uint32_t timeout_ms)
+{
+    (void)url;
+    (void)headers;
+    (void)header_count;
+    (void)path;
+    (void)timeout_ms;
+    return NET_ERR_NOT_SUPPORTED;
+}
+
+#endif /* FS_ENABLE */

@@ -25,6 +25,9 @@
 #define GW_LNK_KIND_TCP   1U
 #define GW_LNK_KIND_RTU   2U
 
+/* 设备表二进制容器上限（核心层设备表是动态 vec，这里只限制单次配置条数） */
+#define GATEWAY_MAX_DEVICES 16U
+
 typedef struct {
     uint8_t  kind;
     char     id[16];
@@ -60,38 +63,17 @@ typedef struct {
 
 static void v_put_str(var_t *obj, const char *key, const char *s)
 {
-    var_t v;
-    (void)var_init(&v);
-    (void)var_set_string(&v, s);
-    (void)var_object_put(obj, key, &v);
-    var_free(&v);
+    (void)var_object_put_str(obj, key, s);
 }
 
 static void v_put_u32(var_t *obj, const char *key, uint32_t val)
 {
-    var_t v;
-    (void)var_init(&v);
-    (void)var_set_uint32(&v, val);
-    (void)var_object_put(obj, key, &v);
-    var_free(&v);
+    (void)var_object_put_uint32(obj, key, val);
 }
 
 static void v_put_u16(var_t *obj, const char *key, uint16_t val)
 {
-    var_t v;
-    (void)var_init(&v);
-    (void)var_set_uint16(&v, val);
-    (void)var_object_put(obj, key, &v);
-    var_free(&v);
-}
-
-static void v_put_bool(var_t *obj, const char *key, bool val)
-{
-    var_t v;
-    (void)var_init(&v);
-    (void)var_set_bool(&v, val);
-    (void)var_object_put(obj, key, &v);
-    var_free(&v);
+    (void)var_object_put_uint16(obj, key, val);
 }
 
 /* ============================== links loader ============================== */
@@ -124,7 +106,7 @@ static int gw_links_loader(void *user)
         var_t obj;
 
         (void)var_init(&obj);
-        (void)var_set_object(&obj);
+        (void)var_object_new(&obj);
         v_put_str(&obj, "id", lb->id);
         if (lb->kind == GW_LNK_KIND_RTU) {
             v_put_str(&obj, "type", "serial");
@@ -167,7 +149,6 @@ static int gw_devices_loader(void *user)
         const gw_device_bin_t *db = &bin.items[i];
         gateway_master_t *m = NULL;
         var_t obj;
-        const char *s;
 
         if (db->link_id[0] != '\0') {
             m = gateway_master_find(db->link_id);
@@ -180,7 +161,7 @@ static int gw_devices_loader(void *user)
         }
 
         (void)var_init(&obj);
-        (void)var_set_object(&obj);
+        (void)var_object_new(&obj);
         v_put_str(&obj, "id", db->id);
         v_put_str(&obj, "product_id", db->product_id);
         v_put_str(&obj, "link_id", db->link_id);
@@ -215,7 +196,6 @@ static int gw_devices_loader(void *user)
  */
 static gateway_model_t *gw_model_loader(const char *product_id, void *user)
 {
-    char key_buf[16];
     char json[GATEWAY_JSON_MAX];
     uint32_t key;
     int rc;
@@ -227,7 +207,7 @@ static gateway_model_t *gw_model_loader(const char *product_id, void *user)
     }
 
     /* product_id -> KV key 映射：m1->CFG6, m2->CFG7, m3->CFG8, ... */
-    if (!str_parse_uint(product_id, (uint32_t *)&key) || key > 3U) {
+    if (!str_parse_uint(product_id, &key) || key > 3U) {
         return NULL;
     }
     key = APP_CFG_KEY_GW_MODEL + key - 1U;
@@ -259,42 +239,25 @@ static uint8_t s_inited;
 
 int app_gateway_init(void)
 {
+    gateway_config_t cfg;
+
     if (s_inited) {
         return 0;
     }
-    s_inited = 1U;
 
-    LOG_I("gw", "loader ready (config binary)");
-    return 0;
-}
-
-int app_gateway_load(void)
-{
-    gateway_config_t cfg;
-
+    /* 只注册三类 loader，不触发 gateway_load/start；
+     * 真正采集由应用层在需要时调用 gateway_load/start。 */
     memset(&cfg, 0, sizeof(cfg));
     cfg.dir            = "/cfg";
     cfg.links_loader   = gw_links_loader;
     cfg.devices_loader = gw_devices_loader;
     cfg.model_loader   = gw_model_loader;
-
     if (gateway_init(&cfg) != GATEWAY_OK) {
+        LOG_E("gw", "init failed");
         return -1;
     }
-    if (gateway_load() != GATEWAY_OK) {
-        return -1;
-    }
+
+    s_inited = 1U;
+    LOG_I("gw", "loader ready (config binary)");
     return 0;
-}
-
-int app_gateway_start(void)
-{
-    int rc = gateway_start();
-
-    return (rc == GATEWAY_OK) ? 0 : -1;
-}
-
-void app_gateway_stop(void)
-{
-    gateway_stop();
 }

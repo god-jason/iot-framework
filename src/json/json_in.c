@@ -6,8 +6,8 @@
  */
 
 #include "json_in.h"
+#include "strings.h"
 
-#include <stdlib.h>
 #include <string.h>
 /* ============================== 输入 ============================== */
 
@@ -126,12 +126,10 @@ static bool in_string_feed(json_in_t *s, uint8_t c);
 
 static bool in_num_finish(json_in_t *s)
 {
-    char *endp = NULL;
     double v;
 
     s->num[s->numlen] = '\0';
-    v = strtod(s->num, &endp);
-    if (endp == NULL || *endp != '\0' || endp == s->num) {
+    if (!str_parse_double(s->num, &v)) {
         return false;
     }
     if (s->cb != NULL && s->cb->on_number != NULL) {

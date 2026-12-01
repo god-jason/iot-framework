@@ -6,8 +6,8 @@
  *
  * 约定：应用内所有 shell 命令都在 app_cmd.c 里集中注册：
  *   组件命令  gpio（gpio_cmd_register）
- *   模块命令  ml307 / sim / ntp / http / net / mqtt（app_ml307_register）
- * app_main 只调用 app_cmd_register()；各模块的初始化流程不再自己注册命令。
+ *   执行器    fan / encoder / motor / servo / stepper
+ * 4G 模组只做初始化（app_ml307_init），不再注册演示命令。
  */
 
 #ifdef __cplusplus

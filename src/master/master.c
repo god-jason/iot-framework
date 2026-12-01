@@ -19,8 +19,8 @@
 #include "mqtt.h"
 #include "ros.h"
 #include "common.h"
+#include "strings.h"
 
-#include <stdio.h>
 #include <string.h>
 
 /* 下行主题后缀（不含前缀） */
@@ -83,11 +83,11 @@ static void make_id(char *out, uint32_t cap)
     uint32_t t = ros_tick_get();
     uint32_t s = ++s_m.next_seq;
 
-    (void)snprintf(out, cap, "%08lx-%04lx-4%03lx-8%03lx-%08lx%04lx",
-                   (unsigned long)t, (unsigned long)(s & 0xFFFFU),
-                   (unsigned long)((t >> 8) & 0x0FFFU),
-                   (unsigned long)((s >> 4) & 0x0FFFU),
-                   (unsigned long)(t ^ s), (unsigned long)(s & 0xFFFFU));
+    (void)str_printf(out, cap, "%08lx-%04lx-4%03lx-8%03lx-%08lx%04lx",
+                     (unsigned long)t, (unsigned long)(s & 0xFFFFU),
+                     (unsigned long)((t >> 8) & 0x0FFFU),
+                     (unsigned long)((s >> 4) & 0x0FFFU),
+                     (unsigned long)(t ^ s), (unsigned long)(s & 0xFFFFU));
 }
 
 /* 当前 Unix 毫秒；RTC 未校时也按默认时间上报 */
@@ -139,8 +139,8 @@ static int publish_suffix_var(const char *suffix, const var_t *root)
     if (suffix == NULL) {
         return -1;
     }
-    if ((size_t)snprintf(topic, sizeof(topic), "%s/%s",
-                         s_m.prefix, suffix) >= sizeof(topic)) {
+    if ((size_t)str_printf(topic, sizeof(topic), "%s/%s",
+                           s_m.prefix, suffix) >= sizeof(topic)) {
         return -1;
     }
     return publish_full_topic_var(topic, root);
@@ -154,8 +154,8 @@ static int publish_payload(const char *suffix, const char *payload,
     if (suffix == NULL || payload == NULL) {
         return -1;
     }
-    if ((size_t)snprintf(topic, sizeof(topic), "%s/%s",
-                         s_m.prefix, suffix) >= sizeof(topic)) {
+    if ((size_t)str_printf(topic, sizeof(topic), "%s/%s",
+                           s_m.prefix, suffix) >= sizeof(topic)) {
         return -1;
     }
     return publish_full_topic(topic, payload, len);
@@ -314,8 +314,8 @@ int master_init(const master_config_t *cfg, const master_callbacks_t *cbs)
                              s_m.password) != 0) {
         return -1;
     }
-    if ((size_t)snprintf(s_m.prefix, sizeof(s_m.prefix), "$thing/%s",
-                         s_m.device_id) >= sizeof(s_m.prefix)) {
+    if ((size_t)str_printf(s_m.prefix, sizeof(s_m.prefix), "$thing/%s",
+                           s_m.device_id) >= sizeof(s_m.prefix)) {
         return -1;
     }
 
@@ -357,8 +357,8 @@ int master_start(void)
                                 sizeof(k_down_suffix[0])); i++) {
         char topic[96];
 
-        if ((size_t)snprintf(topic, sizeof(topic), "%s/%s",
-                             s_m.prefix, k_down_suffix[i]) >= sizeof(topic)) {
+        if ((size_t)str_printf(topic, sizeof(topic), "%s/%s",
+                               s_m.prefix, k_down_suffix[i]) >= sizeof(topic)) {
             failures++;
             continue;
         }
@@ -462,8 +462,8 @@ int master_reply(const master_msg_t *req, int ret, const char *message,
     if (req == NULL || req->topic == NULL) {
         return -1;
     }
-    if ((size_t)snprintf(topic, sizeof(topic), "%s/response",
-                         req->topic) >= sizeof(topic)) {
+    if ((size_t)str_printf(topic, sizeof(topic), "%s/response",
+                           req->topic) >= sizeof(topic)) {
         return -1;
     }
 

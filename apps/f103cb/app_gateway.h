@@ -53,18 +53,9 @@ extern "C" {
 #define APP_CFG_KEY_GW_MODEL2     0x43464737U     /* 'CFG7' */
 #define APP_CFG_KEY_GW_MODEL3     0x43464738U     /* 'CFG8' */
 
-/* 初始化：注册 loader callback。不调用 gateway_load/start
- * （f103cb 资源有限，网关运行由应用层决定） */
+/* 初始化：把 links/devices/model loader 注册到 gateway 核心层。
+ * 不调用 gateway_load/start（f103cb 资源有限，运行由应用层决定）。 */
 int app_gateway_init(void);
-
-/* 触发完整 gateway_load（依次调 links/devices/model loader） */
-int app_gateway_load(void);
-
-/* 启动网关采集 */
-int app_gateway_start(void);
-
-/* 停止网关 */
-void app_gateway_stop(void);
 
 #ifdef __cplusplus
 }

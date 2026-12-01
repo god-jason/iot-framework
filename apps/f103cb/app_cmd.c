@@ -12,8 +12,8 @@
  *   ping                      网络连通性（net_cmd_register）
  *   fan/encoder/motor/servo/stepper
  *                             执行器命令，实例由各自 *_cmd_add() 登记
- *   ml307/sim/ntp/http/net/mqtt
- *                             4G 模组演示命令（app_ml307_register）
+ *
+ * 4G 模组只做初始化（app_ml307_init），不再提供演示命令。
  */
 
 #include "app_cmd.h"
@@ -29,7 +29,6 @@
 #include "servo_cmd.h"
 #include "stepper_cmd.h"
 #include "ymodem_cmd.h"
-#include "app_ml307.h"
 
 void app_cmd_register(void)
 {
@@ -49,7 +48,4 @@ void app_cmd_register(void)
 
     /* 传输命令 */
     (void)ymodem_cmd_register();        /* rz / sz */
-
-    /* 应用模块命令 */
-    app_ml307_register();               /* ml307/sim/ntp/http/net/mqtt */
 }

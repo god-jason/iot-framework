@@ -772,10 +772,8 @@ static int sp_store_number(var_e type, char *dst, const char *raw)
         break;
     }
     case VAR_FLOAT64: {
-        char *ep = NULL;
-        double v = strtod(raw, &ep);
-
-        if (ep == raw || *ep != '\0') return ST_ERR_TYPE;
+        double v;
+        if (!str_parse_double(raw, &v)) return ST_ERR_TYPE;
         *(double *)dst = v;
         break;
     }

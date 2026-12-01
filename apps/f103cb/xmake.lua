@@ -17,13 +17,13 @@ if is_plat("cross") and ROS_FAMILY == "f1" then
     if dfp_inc ~= "" then table.insert(incs, dfp_inc) end
     if cmsis_inc ~= "" then table.insert(incs, cmsis_inc) end
 
-    -- 精简固件：不编译 roshell / 文件系统 / 命令注册 / ML307 演示命令
+    -- 精简固件：不编译 roshell / 文件系统 / shell 命令（app_cmd.c 不参与）
+    -- app_ml307.c / app_gateway.c 只保留初始化
     ros_object("app-f103cb", {
         scope = "none",
         files = { "app_main.c", "app_uart.c", "app_device.c",
                   "app_config.c", "app_master.c", "app_modbus.c",
-                  "app_term.c",
-                  -- app_gateway.c 暂不编译：与当前 var/gateway API 不匹配，且 app_main 未调用
+                  "app_term.c", "app_ml307.c", "app_gateway.c",
                   path.join(ROS_ROOT, "src/app/version.c") },
         defines = { "STM32F10X_MD", "HSE_VALUE=8000000",
                     "PROJECT=\"" .. project .. "\"",
@@ -34,12 +34,14 @@ if is_plat("cross") and ROS_FAMILY == "f1" then
     })
 
     -- 可烧录固件：框架对象（内核+组件+驱动+第三方+平台）+ 板级对象 + 应用对象
-    -- 精简目标：不编译 roshell / 文件系统 / 网络协议栈 / ML307 演示
+    -- ML307 初始化需要 AT / net / mod-ml307；文件系统（fs/mfs/littlefs/rofs）、
+    -- shell、MQTT/HTTP 均不链接
     local skip_deps = {
         ["ros-roshell"] = true,
         ["ros-fs"] = true, ["ros-mfs"] = true, ["vendor-littlefs"] = true,
-        ["ros-at"] = true, ["ros-net"] = true, ["ros-mqtt"] = true,
-        ["ros-http"] = true, ["mod-ml307"] = true,
+        ["ros-rofs"] = true,
+        ["ros-mqtt"] = true,
+        ["ros-http"] = true,
     }
     local fw_deps = { "plat-board-f103cb", "app-f103cb" }
     for _, dep in ipairs(ROS_OBJ_CROSS) do
