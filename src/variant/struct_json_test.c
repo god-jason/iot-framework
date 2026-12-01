@@ -1,14 +1,20 @@
 /*
- * struct_json_test.c - struct_json 直接互转单元测试
+ * struct_json_test.c - struct_json 描述表 API 单元测试
  *
- * 覆盖：标量、字符串、嵌套结构体、标量数组、字符串数组、结构体数组、
- * 未知字段跳过、缺失字段保留、错误码、缓冲区/流输出、转义与 Unicode。
+ * 覆盖：全部标量、字符串、嵌套结构体、定长数组、字符串数组、结构体数组、
+ *       变长数组（vec）、变长结构体数组（vec_obj）、
+ *       未知字段跳过、缺失字段保留、null 不修改、错误码、截断选项、
+ *       转义与 Unicode、缓冲区/文本/流输出。
+ *
+ * 仅由 app-test 编译运行。
  */
 
 #include "test.h"
 #include "struct.h"
 
 #include <string.h>
+
+/* ============================== 测试结构体 ============================== */
 
 typedef struct {
     int32_t x;
@@ -37,6 +43,8 @@ typedef struct {
     uint16_t freqs[4];
     char     tags[3][8];
     st_item_t items[2];
+    vec_t    samples;       /* 变长标量数组 */
+    vec_t    children;      /* 变长结构体数组 */
 } st_cfg_t;
 
 static const st_field_t s_point_fields[] = {
@@ -68,8 +76,17 @@ static const st_field_t s_cfg_fields[] = {
     STF_ARR(st_cfg_t, freqs, VAR_UINT16),
     STF_ARR(st_cfg_t, tags, VAR_STRING),
     STF_ARR_OBJ(st_cfg_t, items, &s_item_desc),
+    STF_VEC(st_cfg_t, samples, VAR_INT32),
+    STF_VEC_OBJ(st_cfg_t, children, &s_point_desc),
 };
 static const st_desc_t s_cfg_desc = ST_DESC(st_cfg_t, s_cfg_fields);
+
+/* 释放 cfg 的动态字段（point 无动态字段，直接 deinit 即可） */
+static void cfg_free(st_cfg_t *c)
+{
+    vec_deinit(&c->samples);
+    vec_deinit(&c->children);
+}
 
 /* ============================== 用例 ============================== */
 
@@ -93,6 +110,8 @@ static void test_roundtrip(void)
         "\"freqs\":[1,2,3,4],"
         "\"tags\":[\"aa\",\"bb\",\"cc\"],"
         "\"items\":[{\"name\":\"i1\",\"id\":1},{\"name\":\"i2\",\"id\":2}],"
+        "\"samples\":[7,8],"
+        "\"children\":[{\"x\":1,\"y\":2}],"
         "\"unknown\":{\"a\":[1,2]}"
         "}";
     static const char expect[] =
@@ -112,10 +131,13 @@ static void test_roundtrip(void)
         "\"pos\":{\"x\":10,\"y\":-20},"
         "\"freqs\":[1,2,3,4],"
         "\"tags\":[\"aa\",\"bb\",\"cc\"],"
-        "\"items\":[{\"name\":\"i1\",\"id\":1},{\"name\":\"i2\",\"id\":2}]"
+        "\"items\":[{\"name\":\"i1\",\"id\":1},{\"name\":\"i2\",\"id\":2}],"
+        "\"samples\":[7,8],"
+        "\"children\":[{\"x\":1,\"y\":2}]"
         "}";
     st_cfg_t c;
-    char out[512];
+    char out[1024];
+    char *text;
     int n;
 
     tf_begin("struct/json 往返");
@@ -142,10 +164,22 @@ static void test_roundtrip(void)
     TF_CHECK_STR(c.tags[2], "cc");
     TF_CHECK_STR(c.items[0].name, "i1");
     TF_CHECK_INT(c.items[1].id, 2);
+    TF_CHECK_INT((int)vec_size(&c.samples), 2);
+    TF_CHECK_INT(*(const int32_t *)vec_at(&c.samples, 1), 8);
+    TF_CHECK_INT((int)vec_size(&c.children), 1);
+    TF_CHECK_INT(((const st_point_t *)vec_at(&c.children, 0))->y, 2);
 
     n = struct_json_to_buf(&s_cfg_desc, &c, out, sizeof(out));
     TF_CHECK_INT(n, (int)strlen(expect));
     TF_CHECK_STR(out, expect);
+
+    text = struct_json_to_text(&s_cfg_desc, &c);
+    TF_CHECK(text != NULL);
+    if (text != NULL) {
+        TF_CHECK_STR(text, expect);
+        var_free_json(text);
+    }
+    cfg_free(&c);
     tf_end();
 }
 
@@ -153,7 +187,7 @@ static void test_defaults(void)
 {
     st_cfg_t c;
 
-    tf_begin("struct/json 缺失字段保留原值");
+    tf_begin("struct/json 缺失字段保留原值 / null 不修改");
     memset(&c, 0x5A, sizeof(c));
     TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c, "{\"i32\":7}", 0U),
                  ST_OK);
@@ -161,7 +195,6 @@ static void test_defaults(void)
     TF_CHECK_INT(c.u8, 0x5A);
     TF_CHECK_INT(c.name[0], 'Z');       /* 0x5A */
 
-    /* null 不修改字段 */
     TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c,
                                        "{\"i32\":null}", 0U), ST_OK);
     TF_CHECK_INT(c.i32, 7);
@@ -173,10 +206,47 @@ static void test_defaults(void)
     tf_end();
 }
 
+static void test_arrays(void)
+{
+    st_cfg_t c;
+
+    tf_begin("struct/json 定长数组部分写入");
+    memset(&c, 0, sizeof(c));
+    c.freqs[0] = 9;
+    c.freqs[1] = 8;
+    c.freqs[2] = 7;
+    c.freqs[3] = 6;
+
+    /* 元素少于容量：未出现的保持原值 */
+    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c,
+                                       "{\"freqs\":[1]}", 0U), ST_OK);
+    TF_CHECK_INT(c.freqs[0], 1);
+    TF_CHECK_INT(c.freqs[1], 8);
+    TF_CHECK_INT(c.freqs[3], 6);
+
+    /* null 元素：不修改该元素 */
+    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c,
+                                       "{\"freqs\":[null,2]}", 0U), ST_OK);
+    TF_CHECK_INT(c.freqs[0], 1);
+    TF_CHECK_INT(c.freqs[1], 2);
+
+    /* 元素多于容量：RANGE */
+    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c,
+                                       "{\"freqs\":[1,2,3,4,5]}", 0U),
+                 ST_ERR_RANGE);
+    cfg_free(&c);
+    tf_end();
+}
+
 static void test_errors(void)
 {
     st_cfg_t c;
     char small[8];
+    const char *prefixed = "{\"i16\":7}trailing";
+    char deep[160];
+    int i;
+    size_t k;
+    size_t pos;
 
     tf_begin("struct/json 错误码");
     memset(&c, 0, sizeof(c));
@@ -190,17 +260,91 @@ static void test_errors(void)
     TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c,
                                        "{\"name\":\"0123456789abcdefgh\"}", 0U),
                  ST_ERR_RANGE);
-    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c,
-                                       "{\"freqs\":[1,2,3,4,5]}", 0U),
-                 ST_ERR_RANGE);
     TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c, "{\"pos\":[]}", 0U),
                  ST_ERR_TYPE);
     TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c, "{\"ok\":1}", 0U),
                  ST_ERR_TYPE);
 
-    memset(&c, 0, sizeof(c));
+    /* 顶层必须是 object */
+    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c, "[]", 0U),
+                 ST_ERR_TYPE);
+    /* 空输入：顶层不是 object */
+    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c, "", 0U),
+                 ST_ERR_TYPE);
+    /* 末尾有多余内容 */
+    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c, "{}x", 0U),
+                 ST_ERR_PARSE);
+    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c, "{}", 0U), ST_OK);
+
+    /* 显式长度：只解析前缀 */
+    k = strlen("{\"i16\":7}");
+    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c, prefixed, (uint32_t)k),
+                 ST_OK);
+    TF_CHECK_INT(c.i16, 7);
+
+    /* 未知字段深度超限 */
+    pos = 0U;
+    memcpy(deep + pos, "{\"junk\":", 8U);
+    pos += 8U;
+    for (i = 0; i < 20; i++) {
+        deep[pos++] = '[';
+    }
+    for (i = 0; i < 20; i++) {
+        deep[pos++] = ']';
+    }
+    deep[pos++] = '}';
+    deep[pos] = '\0';
+    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c, deep, 0U),
+                 ST_ERR_DEPTH);
+
+    /* 参数非法 */
+    TF_CHECK_INT(struct_json_from_text(NULL, &c, "{}", 0U), ST_ERR_PARAM);
+    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, NULL, "{}", 0U),
+                 ST_ERR_PARAM);
+    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c, NULL, 0U),
+                 ST_ERR_PARAM);
+    TF_CHECK_INT(struct_json_to_buf(&s_cfg_desc, &c, NULL, sizeof(small)),
+                 ST_ERR_PARAM);
+    TF_CHECK_INT(struct_json_to_buf(&s_cfg_desc, &c, small, 0U),
+                 ST_ERR_PARAM);
+    TF_CHECK_INT(struct_json_to_buf(NULL, &c, small, sizeof(small)),
+                 ST_ERR_PARAM);
+
+    /* 输出缓冲不足 */
     TF_CHECK_INT(struct_json_to_buf(&s_cfg_desc, &c, small, sizeof(small)),
                  ST_ERR_RANGE);
+    TF_CHECK_INT(struct_json_to_stream(&s_cfg_desc, &c, NULL), ST_ERR_PARAM);
+    cfg_free(&c);
+    tf_end();
+}
+
+static void test_truncate(void)
+{
+    st_cfg_t c;
+
+    tf_begin("struct/json 字符串截断选项");
+    memset(&c, 0, sizeof(c));
+
+    /* 默认超长报错（16 字符 > char name[16] 可容纳的 15 字符） */
+    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c,
+                                       "{\"name\":\"0123456789abcdef\"}", 0U),
+                 ST_ERR_RANGE);
+    /* 启用截断：char name[16] -> 最多 15 字符 */
+    TF_CHECK_INT(struct_json_from_text_ex(&s_cfg_desc, &c,
+                                          "{\"name\":\"0123456789abcdef\"}",
+                                          0U, ST_F_TRUNCATE_STR), ST_OK);
+    TF_CHECK_STR(c.name, "0123456789abcde");
+
+    /* 字符串数组元素同样按容量截断：char tags[3][8] -> 最多 7 字符 */
+    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c,
+                                       "{\"tags\":[\"123456789\"]}", 0U),
+                 ST_ERR_RANGE);
+    TF_CHECK_INT(struct_json_from_text_ex(&s_cfg_desc, &c,
+                                          "{\"tags\":[\"123456789\"]}",
+                                          0U, ST_F_TRUNCATE_STR), ST_OK);
+    TF_CHECK_STR(c.tags[0], "1234567");
+    TF_CHECK_STR(c.tags[1], "");
+    cfg_free(&c);
     tf_end();
 }
 
@@ -214,20 +358,47 @@ static void test_unicode(void)
                                        "{\"name\":\"\\u4e2d\\u6587\\n\"}", 0U),
                  ST_OK);
     TF_CHECK_STR(c.name, "\xE4\xB8\xAD\xE6\x96\x87\n");
+    cfg_free(&c);
+    tf_end();
+}
+
+static void test_write(void)
+{
+    st_cfg_t c;
+    char out[512];
+
+    tf_begin("struct/json 数值输出");
+    memset(&c, 0, sizeof(c));
+
+    /* 非有限 / 超大浮点输出 null */
+    c.f64 = 1e20;
+    TF_CHECK(struct_json_to_buf(&s_cfg_desc, &c, out, sizeof(out)) > 0);
+    TF_CHECK(strstr(out, "\"f64\":null") != NULL);
+
+    /* 零值浮点输出 0 */
+    c.f64 = 0.0;
+    TF_CHECK(struct_json_to_buf(&s_cfg_desc, &c, out, sizeof(out)) > 0);
+    TF_CHECK(strstr(out, "\"f64\":0") != NULL);
+
+    /* 空 vec 输出 [] */
+    TF_CHECK(strstr(out, "\"samples\":[]") != NULL);
+    TF_CHECK(strstr(out, "\"children\":[]") != NULL);
+    cfg_free(&c);
     tf_end();
 }
 
 /* 简单内存输出流 */
 typedef struct {
-    char     buf[512];
+    char     buf[1024];
     uint32_t len;
+    uint32_t cap;
 } st_mem_out_t;
 
 static int st_mem_write(stream_t *io, const void *buf, uint32_t len)
 {
     st_mem_out_t *m = (st_mem_out_t *)io->user;
 
-    if (m->len + len >= sizeof(m->buf)) {
+    if (m->len + len >= m->cap) {
         return -1;
     }
     memcpy(&m->buf[m->len], buf, len);
@@ -241,7 +412,7 @@ static void test_stream(void)
     st_cfg_t c;
     st_mem_out_t m;
     stream_t io;
-    char out[256];
+    char out[512];
     int n;
 
     tf_begin("struct/json 流输出");
@@ -252,6 +423,7 @@ static void test_stream(void)
     c.pos.y = 2;
 
     memset(&m, 0, sizeof(m));
+    m.cap = sizeof(m.buf);
     memset(&io, 0, sizeof(io));
     io.write = st_mem_write;
     io.user = &m;
@@ -260,6 +432,16 @@ static void test_stream(void)
     n = struct_json_to_buf(&s_cfg_desc, &c, out, sizeof(out));
     TF_CHECK_INT((int)m.len, n);
     TF_CHECK_STR(m.buf, out);
+
+    /* 写失败 -> ST_ERR_IO */
+    memset(&m, 0, sizeof(m));
+    m.cap = 4U;
+    memset(&io, 0, sizeof(io));
+    io.write = st_mem_write;
+    io.user = &m;
+    TF_CHECK_INT(struct_json_to_stream(&s_cfg_desc, &c, &io), ST_ERR_IO);
+
+    cfg_free(&c);
     tf_end();
 }
 
@@ -267,7 +449,10 @@ void ut_struct(void)
 {
     test_roundtrip();
     test_defaults();
+    test_arrays();
     test_errors();
+    test_truncate();
     test_unicode();
+    test_write();
     test_stream();
 }

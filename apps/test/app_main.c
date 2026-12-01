@@ -64,6 +64,7 @@ void ut_base64(void);
 
 void ut_datetime(void);
 void ut_struct(void);
+void ut_flatten(void);
 void ut_tlv(void);
 void ut_statistics(void);
 void ut_filter(void);
@@ -170,6 +171,7 @@ void app_main(void *arg)
     ut_base64();
     ut_datetime();
     ut_struct();
+    ut_flatten();
     ut_tlv();
     ut_statistics();
     ut_filter();

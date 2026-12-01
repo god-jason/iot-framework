@@ -53,16 +53,32 @@
  *   STRUCT_FROM_JSON(cfg_t, &c, json, NULL, 0U);  // buf/cap 已不使用
  *   var_free_json(json);
  *
+ * 复杂字段（嵌套结构体 / 数组）。子类型需先用 STRUCT_DEFINE 定义：
+ * ------------------------------------------------------------
+ *   #define GEO_FIELDS(X) \
+ *       X(int32, x, 0) \
+ *       X(int32, y, 0)
+ *   STRUCT_DEFINE(geo_t, GEO_FIELDS)
+ *
+ *   #define ROBOT_CFG(X) \
+ *       X(int32,   id, 0) \
+ *       X(obj,     pos, geo_t) \
+ *       X(arr,     freqs, uint16, 4) \
+ *       X(arr_str,  tags, 2, 8) \
+ *       X(arr_obj, pts, geo_t, 2)
+ *   STRUCT_DEFINE(robot_cfg_t, ROBOT_CFG)
+ *
  * 直连转换特点：
  *   - 单遍解析、不构造中间树、解析过程不分配堆；
  *   - 支持标量、定长字符串、嵌套结构体、标量数组、字符串数组、结构体数组；
+ *   - STRUCT_DEFINE 的复杂字段默认值：数组清零 / 空串，嵌套结构体递归取子类型默认值；
  *   - 未知 JSON 字段递归跳过；缺失字段保留调用方原值 / 默认值；
  *   - null 表示不修改字段；
  *   - 字符串超长默认报错；STRUCT_DEFINE 生成的 from_json 按容量截断。
  */
 
-#ifndef ST_H
-#define ST_H
+#ifndef STRUCT_H
+#define STRUCT_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -103,10 +119,16 @@ typedef struct st_field {
     var_e                type;      /* 字段类型 */
     var_e                elem_type; /* VAR_ARRAY 元素类型；其它为 VAR_NONE */
     uint16_t             offset;    /* offsetof(parent, member) */
-    uint16_t             count;     /* VAR_ARRAY 元素个数 */
+    uint16_t             count;     /* VAR_ARRAY 元素个数（定长） */
     uint16_t             elem_size; /* VAR_STRING 容量 / 数组元素步长 */
-    const struct st_desc *child;    /* VAR_OBJECT / 结构体数组 */
+    uint16_t             flags;     /* ST_FIELD_VEC 等字段标志 */
+    const struct st_desc *child;    /* 子描述表（手工 STF_OBJ/STF_ARR_OBJ 用） */
+    /* STRUCT_DEFINE 生成类型的子描述表访问函数（静态初始化不能调用函数，故存指针） */
+    const struct st_desc *(*child_fn)(void);
 } st_field_t;
+
+/* 字段标志：VAR_ARRAY 存储在 vec_t 中（变长数组，解析时按需分配） */
+#define ST_FIELD_VEC   0x0001U
 
 typedef struct st_desc {
     const st_field_t *fields;
@@ -146,43 +168,80 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
 
 /* ============================== 描述表字段宏 ============================== */
 
-#define STF_FIELD(key, ty, ety, T, m, cnt, esz, ch) \
+#define STF_FIELD(key, ty, ety, T, m, cnt, esz, fl, ch, cfn) \
     { (key), (var_e)(ty), (var_e)(ety), (uint16_t)offsetof(T, m), \
-      (uint16_t)(cnt), (uint16_t)(esz), (ch) }
+      (uint16_t)(cnt), (uint16_t)(esz), (uint16_t)(fl), (ch), (cfn) }
 
-#define STF_BOOL(T, m)  STF_FIELD(#m, VAR_BOOL, VAR_NONE, T, m, 0, 0, NULL)
-#define STF_I8(T, m)    STF_FIELD(#m, VAR_INT8, VAR_NONE, T, m, 0, 0, NULL)
-#define STF_U8(T, m)    STF_FIELD(#m, VAR_UINT8, VAR_NONE, T, m, 0, 0, NULL)
-#define STF_I16(T, m)   STF_FIELD(#m, VAR_INT16, VAR_NONE, T, m, 0, 0, NULL)
-#define STF_U16(T, m)   STF_FIELD(#m, VAR_UINT16, VAR_NONE, T, m, 0, 0, NULL)
-#define STF_I32(T, m)   STF_FIELD(#m, VAR_INT32, VAR_NONE, T, m, 0, 0, NULL)
-#define STF_U32(T, m)   STF_FIELD(#m, VAR_UINT32, VAR_NONE, T, m, 0, 0, NULL)
-#define STF_I64(T, m)   STF_FIELD(#m, VAR_INT64, VAR_NONE, T, m, 0, 0, NULL)
-#define STF_U64(T, m)   STF_FIELD(#m, VAR_UINT64, VAR_NONE, T, m, 0, 0, NULL)
-#define STF_F32(T, m)   STF_FIELD(#m, VAR_FLOAT32, VAR_NONE, T, m, 0, 0, NULL)
-#define STF_F64(T, m)   STF_FIELD(#m, VAR_FLOAT64, VAR_NONE, T, m, 0, 0, NULL)
+#define STF_BOOL(T, m)  STF_FIELD(#m, VAR_BOOL, VAR_NONE, T, m, 0, 0, 0, NULL, NULL)
+#define STF_I8(T, m)    STF_FIELD(#m, VAR_INT8, VAR_NONE, T, m, 0, 0, 0, NULL, NULL)
+#define STF_U8(T, m)    STF_FIELD(#m, VAR_UINT8, VAR_NONE, T, m, 0, 0, 0, NULL, NULL)
+#define STF_I16(T, m)   STF_FIELD(#m, VAR_INT16, VAR_NONE, T, m, 0, 0, 0, NULL, NULL)
+#define STF_U16(T, m)   STF_FIELD(#m, VAR_UINT16, VAR_NONE, T, m, 0, 0, 0, NULL, NULL)
+#define STF_I32(T, m)   STF_FIELD(#m, VAR_INT32, VAR_NONE, T, m, 0, 0, 0, NULL, NULL)
+#define STF_U32(T, m)   STF_FIELD(#m, VAR_UINT32, VAR_NONE, T, m, 0, 0, 0, NULL, NULL)
+#define STF_I64(T, m)   STF_FIELD(#m, VAR_INT64, VAR_NONE, T, m, 0, 0, 0, NULL, NULL)
+#define STF_U64(T, m)   STF_FIELD(#m, VAR_UINT64, VAR_NONE, T, m, 0, 0, 0, NULL, NULL)
+#define STF_F32(T, m)   STF_FIELD(#m, VAR_FLOAT32, VAR_NONE, T, m, 0, 0, 0, NULL, NULL)
+#define STF_F64(T, m)   STF_FIELD(#m, VAR_FLOAT64, VAR_NONE, T, m, 0, 0, 0, NULL, NULL)
 
 #define STF_STR(T, m) \
-    STF_FIELD(#m, VAR_STRING, VAR_NONE, T, m, 0, sizeof(((T *)0)->m), NULL)
+    STF_FIELD(#m, VAR_STRING, VAR_NONE, T, m, 0, sizeof(((T *)0)->m), 0, NULL, NULL)
 
 #define STF_OBJ(T, m, d) \
-    STF_FIELD(#m, VAR_OBJECT, VAR_NONE, T, m, 0, 0, (d))
+    STF_FIELD(#m, VAR_OBJECT, VAR_NONE, T, m, 0, 0, 0, (d), NULL)
+
+/* 子描述表由函数惰性返回（供 STRUCT_DEFINE 生成的类型使用） */
+#define STF_OBJ_FN(T, m, fn) \
+    STF_FIELD(#m, VAR_OBJECT, VAR_NONE, T, m, 0, 0, 0, NULL, (fn))
 
 /* 标量 / 字符串数组；字符串数组的元素容量取 m[0] 的 sizeof */
 #define STF_ARR(T, m, et) \
     STF_FIELD(#m, VAR_ARRAY, (et), T, m, \
               (sizeof(((T *)0)->m) / sizeof(((T *)0)->m[0])), \
-              (((et) == VAR_STRING) ? sizeof(((T *)0)->m[0]) : 0), NULL)
+              (((et) == VAR_STRING) ? sizeof(((T *)0)->m[0]) : 0), \
+              0, NULL, NULL)
 
 /* 结构体数组 */
 #define STF_ARR_OBJ(T, m, d) \
     STF_FIELD(#m, VAR_ARRAY, VAR_OBJECT, T, m, \
-              (sizeof(((T *)0)->m) / sizeof(((T *)0)->m[0])), 0, (d))
+              (sizeof(((T *)0)->m) / sizeof(((T *)0)->m[0])), 0, 0, (d), NULL)
+
+#define STF_ARR_OBJ_FN(T, m, fn) \
+    STF_FIELD(#m, VAR_ARRAY, VAR_OBJECT, T, m, \
+              (sizeof(((T *)0)->m) / sizeof(((T *)0)->m[0])), 0, 0, NULL, (fn))
+
+/* 变长数组：成员为 vec_t，元素类型为标量 */
+#define STF_VEC(T, m, et) \
+    STF_FIELD(#m, VAR_ARRAY, (et), T, m, 0, 0, ST_FIELD_VEC, NULL, NULL)
+
+/* 变长结构体数组：成员为 vec_t，元素为子结构体 */
+#define STF_VEC_OBJ(T, m, d) \
+    STF_FIELD(#m, VAR_ARRAY, VAR_OBJECT, T, m, 0, 0, ST_FIELD_VEC, (d), NULL)
+
+#define STF_VEC_OBJ_FN(T, m, fn) \
+    STF_FIELD(#m, VAR_ARRAY, VAR_OBJECT, T, m, 0, 0, ST_FIELD_VEC, NULL, (fn))
 
 #define ST_DESC(T, f) \
     { (f), (uint16_t)(sizeof(f) / sizeof((f)[0])), (uint16_t)sizeof(T) }
 
 /* ============================== STRUCT_DEFINE X 宏 ============================== */
+
+/*
+ * X(type, member, ...) 支持的 type：
+ *   bool / int8 / uint8 / int16 / uint16 / int32 / uint32 / int64 / uint64 /
+ *   float32 / float64                     标量
+ *   string(member, "默认值"[, 容量])       定长字符串
+ *   obj(member, 子类型)                    嵌套结构体（子类型须先 STRUCT_DEFINE）
+ *   arr(member, 元素类型, 个数)            定长标量数组
+ *   arr_str(member, 个数, 每项容量)         定长字符串数组
+ *   arr_obj(member, 子类型, 个数)          定长结构体数组
+ *   vec(member, 元素类型)                  变长标量数组（vec_t，解析时分配）
+ *   vec_obj(member, 子类型)                变长结构体数组（vec_t，解析时分配）
+ *
+ * 复杂字段默认值：arr 清零；arr_str 置空串；vec / vec_obj 为空；
+ * obj / arr_obj 递归取子类型默认值。
+ * 含 vec / vec_obj 字段的结构体用完后调用 STRUCT_FREE 释放（递归释放嵌套/数组中的动态字段）。
+ */
 
 /* ---------------- 字段声明 ---------------- */
 
@@ -201,6 +260,14 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
 #define ST_DECL_float64(m, d)   double m;
 #define ST_DECL_string(m, ...)  char m[ST_STR_CAP(__VA_ARGS__)];
 
+/* 复杂字段声明 */
+#define ST_DECL_obj(m, T)          T m;
+#define ST_DECL_arr(m, T, n)       ST_CTYPE_##T m[n];
+#define ST_DECL_arr_str(m, n, cap)  char m[n][cap];
+#define ST_DECL_arr_obj(m, T, n)   T m[n];
+#define ST_DECL_vec(m, T)          vec_t m;
+#define ST_DECL_vec_obj(m, T)      vec_t m;
+
 /* string 数组大小：给了容量用容量，否则用默认字面量的 sizeof */
 #define ST_STR_CAP(...) \
     ST_STR_CAP_PICK(__VA_ARGS__, ST_STR_CAP_2, ST_STR_CAP_1)(__VA_ARGS__)
@@ -208,34 +275,147 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
 #define ST_STR_CAP_1(d)      sizeof(d)
 #define ST_STR_CAP_2(d, cap) (cap)
 
+/* 数组元素类型标记 -> C 类型 / var_e */
+#define ST_CTYPE_bool      bool
+#define ST_CTYPE_int8      int8_t
+#define ST_CTYPE_uint8     uint8_t
+#define ST_CTYPE_int16     int16_t
+#define ST_CTYPE_uint16    uint16_t
+#define ST_CTYPE_int32     int32_t
+#define ST_CTYPE_uint32    uint32_t
+#define ST_CTYPE_int64     int64_t
+#define ST_CTYPE_uint64    uint64_t
+#define ST_CTYPE_float32   float
+#define ST_CTYPE_float64   double
+
+#define ST_VARTYPE_bool    VAR_BOOL
+#define ST_VARTYPE_int8    VAR_INT8
+#define ST_VARTYPE_uint8   VAR_UINT8
+#define ST_VARTYPE_int16   VAR_INT16
+#define ST_VARTYPE_uint16  VAR_UINT16
+#define ST_VARTYPE_int32   VAR_INT32
+#define ST_VARTYPE_uint32  VAR_UINT32
+#define ST_VARTYPE_int64   VAR_INT64
+#define ST_VARTYPE_uint64  VAR_UINT64
+#define ST_VARTYPE_float32 VAR_FLOAT32
+#define ST_VARTYPE_float64 VAR_FLOAT64
+
 /* ---------------- struct -> var ---------------- */
 
-#define ST_FIELD_SET(type, member, ...) ST_SET_##type(v, s, member);
+#define ST_FIELD_SET(type, member, ...) \
+    ST_SET_##type(v, s, member, __VA_ARGS__);
 
-#define ST_SET_bool(v, s, m) \
+#define ST_SET_bool(v, s, m, ...) \
     (void)var_object_put_bool((v), #m, (s)->m)
-#define ST_SET_int8(v, s, m) \
+#define ST_SET_int8(v, s, m, ...) \
     (void)var_object_put_int8((v), #m, (s)->m)
-#define ST_SET_uint8(v, s, m) \
+#define ST_SET_uint8(v, s, m, ...) \
     (void)var_object_put_uint8((v), #m, (s)->m)
-#define ST_SET_int16(v, s, m) \
+#define ST_SET_int16(v, s, m, ...) \
     (void)var_object_put_int16((v), #m, (s)->m)
-#define ST_SET_uint16(v, s, m) \
+#define ST_SET_uint16(v, s, m, ...) \
     (void)var_object_put_uint16((v), #m, (s)->m)
-#define ST_SET_int32(v, s, m) \
+#define ST_SET_int32(v, s, m, ...) \
     (void)var_object_put_int32((v), #m, (s)->m)
-#define ST_SET_uint32(v, s, m) \
+#define ST_SET_uint32(v, s, m, ...) \
     (void)var_object_put_uint32((v), #m, (s)->m)
-#define ST_SET_int64(v, s, m) \
+#define ST_SET_int64(v, s, m, ...) \
     (void)var_object_put_int64((v), #m, (s)->m)
-#define ST_SET_uint64(v, s, m) \
+#define ST_SET_uint64(v, s, m, ...) \
     (void)var_object_put_uint64((v), #m, (s)->m)
-#define ST_SET_float32(v, s, m) \
+#define ST_SET_float32(v, s, m, ...) \
     (void)var_object_put_float32((v), #m, (s)->m)
-#define ST_SET_float64(v, s, m) \
+#define ST_SET_float64(v, s, m, ...) \
     (void)var_object_put_float64((v), #m, (s)->m)
-#define ST_SET_string(v, s, m) \
+#define ST_SET_string(v, s, m, ...) \
     (void)var_object_put_str((v), #m, (s)->m)
+
+/* 复杂字段：借用子类型 _to_var 构造临时值，深拷贝进父对象后释放 */
+#define ST_SET_obj(v, s, m, T) do { \
+    var_t _c = { VAR_NONE }; \
+    T##_to_var(&(s)->m, &_c); \
+    (void)var_object_put_var((v), #m, &_c); \
+    var_free(&_c); \
+} while (0)
+
+#define ST_SET_arr(v, s, m, T, n) do { \
+    var_t _a = { VAR_NONE }; \
+    if (var_array_new(&_a) != NULL) { \
+        uint32_t _i; \
+        for (_i = 0U; _i < (uint32_t)(n); _i++) { \
+            (void)var_array_push_##T(&_a, (s)->m[_i]); \
+        } \
+        (void)var_object_put_var((v), #m, &_a); \
+        var_free(&_a); \
+    } \
+} while (0)
+
+#define ST_SET_arr_str(v, s, m, n, cap) do { \
+    var_t _a = { VAR_NONE }; \
+    if (var_array_new(&_a) != NULL) { \
+        uint32_t _i; \
+        for (_i = 0U; _i < (uint32_t)(n); _i++) { \
+            (void)var_array_push_str(&_a, (s)->m[_i]); \
+        } \
+        (void)var_object_put_var((v), #m, &_a); \
+        var_free(&_a); \
+    } \
+} while (0)
+
+#define ST_SET_arr_obj(v, s, m, T, n) do { \
+    var_t _a = { VAR_NONE }; \
+    if (var_array_new(&_a) != NULL) { \
+        uint32_t _i; \
+        for (_i = 0U; _i < (uint32_t)(n); _i++) { \
+            var_t _c = { VAR_NONE }; \
+            T##_to_var(&(s)->m[_i], &_c); \
+            (void)var_array_push_var(&_a, &_c); \
+            var_free(&_c); \
+        } \
+        (void)var_object_put_var((v), #m, &_a); \
+        var_free(&_a); \
+    } \
+} while (0)
+
+/* 变长数组：vec_t -> var 数组 */
+#define ST_SET_vec(v, s, m, T) do { \
+    const vec_t *_vec = &(s)->m; \
+    var_t _a = { VAR_NONE }; \
+    if (_vec->elem_size == (uint32_t)sizeof(ST_CTYPE_##T) && \
+        var_array_new(&_a) != NULL) { \
+        uint32_t _i; \
+        for (_i = 0U; _i < vec_size(_vec); _i++) { \
+            const ST_CTYPE_##T *_e = \
+                (const ST_CTYPE_##T *)vec_at(_vec, _i); \
+            if (_e != NULL) { \
+                (void)var_array_push_##T(&_a, *_e); \
+            } \
+        } \
+        (void)var_object_put_var((v), #m, &_a); \
+        var_free(&_a); \
+    } \
+} while (0)
+
+/* 变长结构体数组：vec_t -> var 对象数组 */
+#define ST_SET_vec_obj(v, s, m, T) do { \
+    const vec_t *_vec = &(s)->m; \
+    var_t _a = { VAR_NONE }; \
+    if (_vec->elem_size == (uint32_t)sizeof(T) && \
+        var_array_new(&_a) != NULL) { \
+        uint32_t _i; \
+        for (_i = 0U; _i < vec_size(_vec); _i++) { \
+            const T *_e = (const T *)vec_at(_vec, _i); \
+            if (_e != NULL) { \
+                var_t _c = { VAR_NONE }; \
+                T##_to_var(_e, &_c); \
+                (void)var_array_push_var(&_a, &_c); \
+                var_free(&_c); \
+            } \
+        } \
+        (void)var_object_put_var((v), #m, &_a); \
+        var_free(&_a); \
+    } \
+} while (0)
 
 /* ---------------- var -> struct（带默认值） ---------------- */
 
@@ -313,6 +493,89 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
                    (_st_s != NULL) ? _st_s : (d)); \
 } while (0)
 
+/* 复杂字段：缺失/类型不符时回落到默认值 */
+#define ST_GET_obj(v, s, m, T) do { \
+    const var_t *_c = var_object_get((v), #m); \
+    if (_c != NULL && _c->type == VAR_OBJECT) { \
+        T##_from_var(_c, &(s)->m); \
+    } else { \
+        T##_defaults(&(s)->m); \
+    } \
+} while (0)
+
+#define ST_GET_arr(v, s, m, T, n) do { \
+    const var_t *_a = var_object_get((v), #m); \
+    uint32_t _i; \
+    for (_i = 0U; _i < (uint32_t)(n); _i++) { \
+        if (!var_array_get_##T(_a, _i, &(s)->m[_i])) { \
+            (s)->m[_i] = (ST_CTYPE_##T)0; \
+        } \
+    } \
+} while (0)
+
+#define ST_GET_arr_str(v, s, m, n, cap) do { \
+    const var_t *_a = var_object_get((v), #m); \
+    uint32_t _i; \
+    for (_i = 0U; _i < (uint32_t)(n); _i++) { \
+        const char *_e = var_array_get_str(_a, _i); \
+        (void)str_copy((s)->m[_i], (uint32_t)sizeof((s)->m[_i]), \
+                       (_e != NULL) ? _e : ""); \
+    } \
+} while (0)
+
+#define ST_GET_arr_obj(v, s, m, T, n) do { \
+    const var_t *_a = var_object_get((v), #m); \
+    uint32_t _i; \
+    for (_i = 0U; _i < (uint32_t)(n); _i++) { \
+        const var_t *_e = var_array_get(_a, _i); \
+        if (_e != NULL && _e->type == VAR_OBJECT) { \
+            T##_from_var(_e, &(s)->m[_i]); \
+        } else { \
+            T##_defaults(&(s)->m[_i]); \
+        } \
+    } \
+} while (0)
+
+/* 变长数组：var 数组 -> vec_t（先清空再按元素个数重建） */
+#define ST_GET_vec(v, s, m, T) do { \
+    const var_t *_a = var_object_get((v), #m); \
+    vec_t *_vec = &(s)->m; \
+    uint32_t _i; \
+    vec_deinit(_vec); \
+    (void)vec_init(_vec, (uint32_t)sizeof(ST_CTYPE_##T), 0U); \
+    if (_a != NULL) { \
+        for (_i = 0U; _i < var_array_size(_a); _i++) { \
+            ST_CTYPE_##T _e = (ST_CTYPE_##T)0; \
+            if (var_array_get_##T(_a, _i, &_e)) { \
+                (void)vec_push(_vec, &_e); \
+            } \
+        } \
+    } \
+} while (0)
+
+/* 变长结构体数组：var 对象数组 -> vec_t */
+#define ST_GET_vec_obj(v, s, m, T) do { \
+    const var_t *_a = var_object_get((v), #m); \
+    vec_t *_vec = &(s)->m; \
+    uint32_t _i; \
+    vec_deinit(_vec); \
+    (void)vec_init(_vec, (uint32_t)sizeof(T), 0U); \
+    if (_a != NULL) { \
+        for (_i = 0U; _i < var_array_size(_a); _i++) { \
+            const var_t *_e = var_array_get(_a, _i); \
+            if (_e != NULL && _e->type == VAR_OBJECT) { \
+                uint32_t _n = vec_size(_vec); \
+                if (vec_resize(_vec, _n + 1U) == 0) { \
+                    T *_dst = (T *)vec_at(_vec, _n); \
+                    if (_dst != NULL) { \
+                        T##_from_var(_e, _dst); \
+                    } \
+                } \
+            } \
+        } \
+    } \
+} while (0)
+
 /* ---------------- 默认值（不经过 var） ---------------- */
 
 #define ST_FIELD_DEFAULT(type, member, ...) ST_DEFAULT_##type(s, member, __VA_ARGS__)
@@ -330,6 +593,40 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
 #define ST_DEFAULT_float64(s, m, d) (s)->m = (d);
 #define ST_DEFAULT_string(s, m, d, ...) \
     (void)str_copy((s)->m, (uint32_t)sizeof((s)->m), (d));
+
+/* 复杂字段默认值 */
+#define ST_DEFAULT_obj(s, m, T) \
+    T##_defaults(&(s)->m);
+
+#define ST_DEFAULT_arr(s, m, T, n) do { \
+    uint32_t _i; \
+    for (_i = 0U; _i < (uint32_t)(n); _i++) { \
+        (s)->m[_i] = (ST_CTYPE_##T)0; \
+    } \
+} while (0);
+
+#define ST_DEFAULT_arr_str(s, m, n, cap) do { \
+    uint32_t _i; \
+    for (_i = 0U; _i < (uint32_t)(n); _i++) { \
+        (s)->m[_i][0] = '\0'; \
+    } \
+} while (0);
+
+#define ST_DEFAULT_arr_obj(s, m, T, n) do { \
+    uint32_t _i; \
+    for (_i = 0U; _i < (uint32_t)(n); _i++) { \
+        T##_defaults(&(s)->m[_i]); \
+    } \
+} while (0);
+
+/* 变长数组默认值：空表（要求结构体已清零或已释放，避免覆盖旧指针） */
+#define ST_DEFAULT_vec(s, m, T) do { \
+    (void)vec_init(&(s)->m, (uint32_t)sizeof(ST_CTYPE_##T), 0U); \
+} while (0);
+
+#define ST_DEFAULT_vec_obj(s, m, T) do { \
+    (void)vec_init(&(s)->m, (uint32_t)sizeof(T), 0U); \
+} while (0);
 
 /* ---------------- X 字段表 -> 直连描述表 ----------------
  *
@@ -353,6 +650,55 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
 #define ST_DESC_float64(m, d) STF_F64(st_self_t, m)
 #define ST_DESC_string(m, d, ...) STF_STR(st_self_t, m)
 
+/* 复杂字段：子类型通过 *_desc() 函数惰性获取，可安全用于静态初始化 */
+#define ST_DESC_obj(m, T)         STF_OBJ_FN(st_self_t, m, T##_desc)
+#define ST_DESC_arr(m, T, n)      STF_ARR(st_self_t, m, ST_VARTYPE_##T)
+#define ST_DESC_arr_str(m, n, cap) STF_ARR(st_self_t, m, VAR_STRING)
+#define ST_DESC_arr_obj(m, T, n)  STF_ARR_OBJ_FN(st_self_t, m, T##_desc)
+#define ST_DESC_vec(m, T)         STF_VEC(st_self_t, m, ST_VARTYPE_##T)
+#define ST_DESC_vec_obj(m, T)     STF_VEC_OBJ_FN(st_self_t, m, T##_desc)
+
+/* ---------------- 释放变长字段 ---------------- */
+
+#define ST_FIELD_FREE(type, member, ...) ST_FREE_##type(s, member, __VA_ARGS__)
+
+#define ST_FREE_bool(s, m, ...)    do { } while (0);
+#define ST_FREE_int8(s, m, ...)    do { } while (0);
+#define ST_FREE_uint8(s, m, ...)   do { } while (0);
+#define ST_FREE_int16(s, m, ...)   do { } while (0);
+#define ST_FREE_uint16(s, m, ...)  do { } while (0);
+#define ST_FREE_int32(s, m, ...)   do { } while (0);
+#define ST_FREE_uint32(s, m, ...)  do { } while (0);
+#define ST_FREE_int64(s, m, ...)   do { } while (0);
+#define ST_FREE_uint64(s, m, ...)  do { } while (0);
+#define ST_FREE_float32(s, m, ...) do { } while (0);
+#define ST_FREE_float64(s, m, ...) do { } while (0);
+#define ST_FREE_string(s, m, ...)  do { } while (0);
+#define ST_FREE_arr(s, m, ...)     do { } while (0);
+#define ST_FREE_arr_str(s, m, ...)  do { } while (0);
+
+#define ST_FREE_vec(s, m, T)       vec_deinit(&(s)->m);
+#define ST_FREE_obj(s, m, T)       T##_free(&(s)->m);
+
+#define ST_FREE_vec_obj(s, m, T) do { \
+    vec_t *_vec = &(s)->m; \
+    uint32_t _i; \
+    for (_i = 0U; _i < vec_size(_vec); _i++) { \
+        T *_e = (T *)vec_at(_vec, _i); \
+        if (_e != NULL) { \
+            T##_free(_e); \
+        } \
+    } \
+    vec_deinit(_vec); \
+} while (0);
+
+#define ST_FREE_arr_obj(s, m, T, n) do { \
+    uint32_t _i; \
+    for (_i = 0U; _i < (uint32_t)(n); _i++) { \
+        T##_free(&(s)->m[_i]); \
+    } \
+} while (0);
+
 /* ---------------- 生成结构体与转换函数 ---------------- */
 
 #define STRUCT_DEFINE(name, LIST) \
@@ -373,6 +719,11 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
     \
     static inline void name##_defaults(name *s) { \
         LIST(ST_FIELD_DEFAULT) \
+    } \
+    \
+    static inline void name##_free(name *s) { \
+        (void)s; \
+        LIST(ST_FIELD_FREE) \
     } \
     \
     static inline const st_desc_t *name##_desc(void) { \
@@ -405,6 +756,10 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
 #define STRUCT_DEFAULTS(name, s) \
     name##_defaults((s))
 
+/* 释放 vec 等动态字段（可重复调用；不释放嵌套结构体自身的内存） */
+#define STRUCT_FREE(name, s) \
+    name##_free((s))
+
 #define STRUCT_TO_VAR(name, s, v) \
     name##_to_var((s), (v))
 
@@ -422,4 +777,4 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
 }
 #endif
 
-#endif /* ST_H */
+#endif /* STRUCT_H */

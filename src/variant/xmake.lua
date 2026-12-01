@@ -5,5 +5,6 @@
 --   var_json_stream.h/.c     var_t <-> JSON 流式互转（stream_t）
 --   var_json_internal.h      两者共享的打印原语（内部）
 --   struct.h                 X 宏：结构体 <-> var_t / JSON 映射
+--   struct_flatten.h/.c      含 vec 的结构体扁平化 / 还原
 --   *_test.c                 主机单元测试（由 app-test 汇总执行）
 ros_object("ros-variant", { scope = "both", files = { "*.c" } })

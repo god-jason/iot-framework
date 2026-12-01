@@ -1,9 +1,10 @@
 /*
- * struct.c - 结构体 <-> JSON 直接互转
+ * struct_json.c - 结构体 <-> JSON 直接互转
  *
  * 解析：单遍递归下降，按键名匹配字段表，直接写结构体；
  * 序列化：按字段表顺序直接写紧凑 JSON。
- * 不构造 var_t / cJSON 树，解析过程不分配堆内存。
+ * 不构造 var_t / cJSON 树；普通字段解析不分配堆内存，
+ * 变长数组（vec_t）字段按需扩容。
  */
 
 #include "struct.h"
@@ -436,11 +437,22 @@ static int st_parse_scalar(var_e type, void *dst, uint16_t cap,
     return ST_OK;
 }
 
+/* 取字段的子描述表：优先静态表，其次惰性函数（STRUCT_DEFINE 生成类型） */
+static const st_desc_t *st_child(const st_field_t *f)
+{
+    if (f->child != NULL) {
+        return f->child;
+    }
+    return (f->child_fn != NULL) ? f->child_fn() : NULL;
+}
+
 /* 数组元素步长 */
 static uint16_t st_elem_stride(const st_field_t *f)
 {
     if (f->elem_type == VAR_OBJECT) {
-        return (f->child != NULL) ? f->child->size : 0U;
+        const st_desc_t *c = st_child(f);
+
+        return (c != NULL) ? c->size : 0U;
     }
     if (f->elem_type == VAR_STRING) {
         return f->elem_size;
@@ -454,6 +466,7 @@ static int st_parse_array(const st_field_t *f, void *base, st_reader_t *r)
 {
     char *arr = (char *)base + f->offset;
     uint16_t stride = st_elem_stride(f);
+    const st_desc_t *child = st_child(f);
     uint16_t i;
 
     if (f->count == 0U || stride == 0U) {
@@ -484,7 +497,10 @@ static int st_parse_array(const st_field_t *f, void *base, st_reader_t *r)
             st_match_lit(r, "null", 4U)) {
             rc = ST_OK;                 /* null 元素：保持原值 */
         } else if (f->elem_type == VAR_OBJECT) {
-            rc = st_parse_object(f->child, elem, r);
+            if (child == NULL) {
+                return ST_ERR_PARAM;
+            }
+            rc = st_parse_object(child, elem, r);
         } else {
             rc = st_parse_scalar(f->elem_type, elem, f->elem_size, r);
         }
@@ -536,6 +552,144 @@ static int st_parse_array(const st_field_t *f, void *base, st_reader_t *r)
             r->p++;
             r->depth--;
             return ST_ERR_RANGE;
+        }
+        return ST_ERR_PARSE;
+    }
+}
+
+/* 变长数组（vec_t）：元素仅支持标量，解析时按需扩容 */
+static int st_parse_vec(const st_field_t *f, void *base, st_reader_t *r)
+{
+    vec_t *v = (vec_t *)((char *)base + f->offset);
+    uint16_t stride = st_type_size(f->elem_type);
+    union {
+        uint64_t u;
+        int64_t  i;
+        double   d;
+        uint8_t  b[8];
+    } elem;
+
+    if (stride == 0U) {
+        return ST_ERR_PARAM;
+    }
+    st_skip_ws(r);
+    if (r->p >= r->end || *r->p != '[') {
+        return ST_ERR_TYPE;
+    }
+    r->p++;
+    if (r->depth >= ST_MAX_DEPTH) {
+        return ST_ERR_DEPTH;
+    }
+    r->depth++;
+
+    vec_deinit(v);
+    if (vec_init(v, stride, 0U) != 0) {
+        r->depth--;
+        return ST_ERR_PARAM;
+    }
+
+    st_skip_ws(r);
+    if (r->p < r->end && *r->p == ']') {
+        r->p++;
+        r->depth--;
+        return ST_OK;
+    }
+
+    for (;;) {
+        int rc;
+
+        if (r->p < r->end && *r->p == 'n' &&
+            st_match_lit(r, "null", 4U)) {
+            memset(&elem, 0, sizeof(elem));     /* null 元素：零值 */
+        } else {
+            rc = st_parse_scalar(f->elem_type, &elem, stride, r);
+            if (rc != ST_OK) {
+                return rc;
+            }
+        }
+        if (vec_push(v, &elem) != 0) {
+            return ST_ERR_PARAM;
+        }
+        st_skip_ws(r);
+        if (r->p >= r->end) {
+            return ST_ERR_PARSE;
+        }
+        if (*r->p == ',') {
+            r->p++;
+            st_skip_ws(r);
+            continue;
+        }
+        if (*r->p == ']') {
+            r->p++;
+            r->depth--;
+            return ST_OK;
+        }
+        return ST_ERR_PARSE;
+    }
+}
+
+/* 变长结构体数组（vec_t）：元素为子结构体，按需扩容 */
+static int st_parse_vec_obj(const st_field_t *f, void *base, st_reader_t *r)
+{
+    vec_t *v = (vec_t *)((char *)base + f->offset);
+    const st_desc_t *child = st_child(f);
+
+    if (child == NULL || child->size == 0U) {
+        return ST_ERR_PARAM;
+    }
+    st_skip_ws(r);
+    if (r->p >= r->end || *r->p != '[') {
+        return ST_ERR_TYPE;
+    }
+    r->p++;
+    if (r->depth >= ST_MAX_DEPTH) {
+        return ST_ERR_DEPTH;
+    }
+    r->depth++;
+
+    vec_deinit(v);
+    if (vec_init(v, child->size, 0U) != 0) {
+        r->depth--;
+        return ST_ERR_PARAM;
+    }
+
+    st_skip_ws(r);
+    if (r->p < r->end && *r->p == ']') {
+        r->p++;
+        r->depth--;
+        return ST_OK;
+    }
+
+    for (;;) {
+        uint32_t idx = vec_size(v);
+        int rc;
+
+        /* 新增区域由 vec_resize 清零，元素缺失字段即零值 */
+        if (vec_resize(v, idx + 1U) != 0) {
+            return ST_ERR_PARAM;
+        }
+        if (r->p < r->end && *r->p == 'n' &&
+            st_match_lit(r, "null", 4U)) {
+            rc = ST_OK;                     /* null：保留零值元素 */
+        } else {
+            rc = st_parse_object(child, vec_at(v, idx), r);
+            if (rc != ST_OK) {
+                return rc;
+            }
+        }
+        st_skip_ws(r);
+        if (r->p >= r->end) {
+            return ST_ERR_PARSE;
+        }
+        if (*r->p == ',') {
+            r->p++;
+            st_skip_ws(r);
+            continue;
+        }
+        if (*r->p == ']') {
+            r->p++;
+            r->depth--;
+            return ST_OK;
         }
         return ST_ERR_PARSE;
     }
@@ -599,12 +753,20 @@ static int st_parse_object(const st_desc_t *desc, void *obj, st_reader_t *r)
                    st_match_lit(r, "null", 4U)) {
             rc = ST_OK;                 /* null：不修改字段 */
         } else if (f->type == VAR_OBJECT) {
-            if (f->child == NULL) {
+            const st_desc_t *child = st_child(f);
+
+            if (child == NULL) {
                 return ST_ERR_PARAM;
             }
-            rc = st_parse_object(f->child, (char *)obj + f->offset, r);
+            rc = st_parse_object(child, (char *)obj + f->offset, r);
         } else if (f->type == VAR_ARRAY) {
-            rc = st_parse_array(f, obj, r);
+            if ((f->flags & ST_FIELD_VEC) != 0U) {
+                rc = (f->elem_type == VAR_OBJECT)
+                         ? st_parse_vec_obj(f, obj, r)
+                         : st_parse_vec(f, obj, r);
+            } else {
+                rc = st_parse_array(f, obj, r);
+            }
         } else {
             rc = st_parse_scalar(f->type, (char *)obj + f->offset,
                                  f->elem_size, r);
@@ -842,13 +1004,59 @@ static int st_write_field(st_writer_t *w, const st_field_t *f,
     case VAR_STRING:
         st_w_string(w, (const char *)base, f->elem_size);
         break;
-    case VAR_OBJECT:
-        if (f->child == NULL) return ST_ERR_PARAM;
-        return st_write_object(w, f->child, base);
+    case VAR_OBJECT: {
+        const st_desc_t *child = st_child(f);
+
+        if (child == NULL) return ST_ERR_PARAM;
+        return st_write_object(w, child, base);
+    }
     case VAR_ARRAY: {
         uint16_t stride = st_elem_stride(f);
+        const st_desc_t *child = st_child(f);
         uint16_t i;
         int rc;
+
+        /* 变长数组 / 变长结构体数组：元素直接在 vec_t 中，按实际长度输出 */
+        if ((f->flags & ST_FIELD_VEC) != 0U) {
+            const vec_t *v = (const vec_t *)base;
+            uint32_t n = vec_size(v);
+            uint32_t k;
+
+            if (f->elem_type == VAR_OBJECT) {
+                if (child == NULL || (n > 0U && v->elem_size != child->size)) {
+                    return ST_ERR_PARAM;
+                }
+            } else {
+                uint16_t esz = st_type_size(f->elem_type);
+
+                if (esz == 0U || (n > 0U && v->elem_size != esz)) {
+                    return ST_ERR_PARAM;
+                }
+            }
+            st_w_putc(w, '[');
+            for (k = 0U; k < n; k++) {
+                const char *elem = (const char *)vec_at(v, k);
+
+                if (k > 0U) {
+                    st_w_putc(w, ',');
+                }
+                if (f->elem_type == VAR_OBJECT) {
+                    rc = st_write_object(w, child, elem);
+                } else {
+                    st_field_t tmp = *f;
+
+                    tmp.type = f->elem_type;
+                    tmp.offset = 0U;
+                    tmp.flags = 0U;
+                    rc = st_write_field(w, &tmp, elem);
+                }
+                if (rc != ST_OK) {
+                    return rc;
+                }
+            }
+            st_w_putc(w, ']');
+            break;
+        }
 
         if (f->count == 0U || stride == 0U) {
             return ST_ERR_PARAM;
@@ -861,7 +1069,8 @@ static int st_write_field(st_writer_t *w, const st_field_t *f,
                 st_w_putc(w, ',');
             }
             if (f->elem_type == VAR_OBJECT) {
-                rc = st_write_object(w, f->child, elem);
+                if (child == NULL) return ST_ERR_PARAM;
+                rc = st_write_object(w, child, elem);
                 if (rc != ST_OK) return rc;
             } else if (f->elem_type == VAR_STRING) {
                 st_w_string(w, elem, f->elem_size);
