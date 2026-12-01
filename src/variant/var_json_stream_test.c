@@ -7,7 +7,6 @@
 
 #include "test.h"
 #include "var_json.h"
-#include "var_json_stream.h"
 
 #include <string.h>
 

@@ -1,111 +1,79 @@
 /*
- * var_json.c - var_t 与 JSON 文本互转（自带精简解析器/打印器，不依赖 cJSON）
+ * var_json.c - var_t 与 JSON 文本互转（基于 src/json 的 json_in / json_out）
  *
- * 序列化：递归把 var 写成 JSON 文本；ARRAY/OBJECT 递归深度上限
- *         VAR_JSON_MAX_DEPTH，超过则失败，避免环形结构导致无限递归。
- * 反序列化：递归下降解析标量 JSON（null/bool/number/string），
- *           要求整个输入只有一个值（可带首尾空白）；数组/对象不支持。
+ * 序列化：递归调用 json_out_* 流式写出，ARRAY/OBJECT 深度受限；
+ * 反序列化：json_in 回调构建 var_t，字符串写入调用方缓冲。
  *
- * 内存：输出文本由 ros_mem_malloc 分配，调用者用 var_free_json() 释放；
- *       输入字符串解析到调用者提供的 strbuf，不额外分配。
- *
- * 结构：
- *   序列化   json_out_t + json_out_* 系列（按需扩容写入）
- *            + var_write / array_write / object_write
- *   反序列化 json_in_t + parse_* 系列（自左向右单遍扫描）
- *
- * 约定：
- *   - ARRAY 的 vec 元素必须是 var_t；OBJECT 的 map value 必须是 var_t*；
- *   - 字符串为借用语义：序列化不拷贝，反序列化写入 strbuf；
- *   - 不支持数组/对象的反序列化（on-device 只解析标量即可）；
- *   - 数字格式化/解析使用 strings.c 的 str_printf / str_parse_float，
- *     float 输出按 7 位有效数字自行拼装，不引入 libc 的浮点 printf/strtod。
+ * 内存：
+ *   - var_to_json 返回 ros_mem 分配文本，需 var_free_json 释放；
+ *   - var_from_json_ex 的容器由 ros_mem 分配，归属 *out，用 var_free 释放；
+ *     字符串顺序写入 strbuf（scalar 模式写到起始位置并截断）。
  */
 
 #include "var_json.h"
-#include "var_json_internal.h"
+#include "json_in.h"
+#include "json_out.h"
 
-#include "ros_io.h"
 #include "ros_mem.h"
+#include "string_stream.h"
 #include "strings.h"
 
-#include <math.h>
+#include <string.h>
+
+#ifndef VAR_JSON_MAX_DEPTH
+#define VAR_JSON_MAX_DEPTH JSON_OUT_MAX_DEPTH
+#endif
+
+static bool array_write(const vec_t *arr, json_out_t *o, uint32_t depth);
+static bool var_json_write(const var_t *v, json_out_t *o, uint32_t depth);
 
 /* ============================== var -> JSON ============================== */
 
-static bool var_write(const var_t *v, json_out_t *o, uint32_t depth);
-
-/*
- * 序列化数组：[elem0,elem1,...]。
- * vec 元素必须是 var_t（elem_size 不符直接失败），逐个 var_write 递归。
- */
 static bool array_write(const vec_t *arr, json_out_t *o, uint32_t depth)
 {
     uint32_t i;
 
     if (arr->elem_size != sizeof(var_t)) {
-        return false;                       /* 元素不是 var_t，无法序列化 */
+        return false;
     }
-    if (!json_out_putc(o, '[')) {
+    if (json_out_array_begin(o) != JSON_OUT_OK) {
         return false;
     }
     for (i = 0U; i < arr->len; i++) {
         const var_t *elem = (const var_t *)vec_at(arr, i);
 
-        if (i > 0U && !json_out_putc(o, ',')) {
-            return false;
-        }
-        if (!var_write(elem, o, depth + 1U)) {
+        if (!var_json_write(elem, o, depth + 1U)) {
             return false;
         }
     }
-    return json_out_putc(o, ']');
+    return json_out_array_end(o) == JSON_OUT_OK;
 }
 
-/*
- * 序列化对象：{"key":value,...}。
- * map 的 value 必须是 var_t*，NULL 值输出 null；
- * map 迭代按键升序，保证同一份数据每次输出文本稳定（便于比对/缓存）。
- */
 static bool object_write(const map_t *obj, json_out_t *o, uint32_t depth)
 {
     map_iter_t it;
     map_item_t item;
-    bool first = true;
 
-    if (!json_out_putc(o, '{')) {
+    if (json_out_object_begin(o) != JSON_OUT_OK) {
         return false;
     }
     map_iter_begin(obj, &it);
     while (map_iter_next(&it, &item)) {
-        if (!first && !json_out_putc(o, ',')) {
-            return false;
-        }
-        first = false;
-        if (!json_out_put_string(o, item.key)) {
-            return false;
-        }
-        if (!json_out_putc(o, ':')) {
+        if (json_out_put_key(o, item.key) != JSON_OUT_OK) {
             return false;
         }
         if (item.value != NULL) {
-            if (!var_write((const var_t *)item.value, o, depth + 1U)) {
+            if (!var_json_write((const var_t *)item.value, o, depth + 1U)) {
                 return false;
             }
-        } else if (!json_out_put(o, "null", 4U)) {
+        } else if (json_out_put_null(o) != JSON_OUT_OK) {
             return false;
         }
     }
-    return json_out_putc(o, '}');
+    return json_out_object_end(o) == JSON_OUT_OK;
 }
 
-/*
- * 序列化单个 var：
- *   NONE->null  BOOL->true/false  INT/FLOAT->数字  STRING->带引号转义串
- *   ARRAY/OBJECT 为 NULL 时输出 null，否则递归；
- *   深度超过 VAR_JSON_MAX_DEPTH 视为失败（防止环形引用无限递归）。
- */
-static bool var_write(const var_t *v, json_out_t *o, uint32_t depth)
+static bool var_json_write(const var_t *v, json_out_t *o, uint32_t depth)
 {
     if (v == NULL || depth > VAR_JSON_MAX_DEPTH) {
         return false;
@@ -113,59 +81,83 @@ static bool var_write(const var_t *v, json_out_t *o, uint32_t depth)
 
     switch (v->type) {
     case VAR_NONE:
-        return json_out_put(o, "null", 4U);
+        return json_out_put_null(o) == JSON_OUT_OK;
     case VAR_BOOL:
-        return json_out_puts(o, v->value.b ? "true" : "false");
+        return json_out_put_boolean(o, v->value.b) == JSON_OUT_OK;
     case VAR_INT8:
-        return json_out_put_i64(o, v->value.i8);
+        return json_out_put_int(o, v->value.i8) == JSON_OUT_OK;
     case VAR_UINT8:
-        return json_out_put_u64(o, v->value.u8);
+        return json_out_put_uint(o, v->value.u8) == JSON_OUT_OK;
     case VAR_INT16:
-        return json_out_put_i64(o, v->value.i16);
+        return json_out_put_int(o, v->value.i16) == JSON_OUT_OK;
     case VAR_UINT16:
-        return json_out_put_u64(o, v->value.u16);
+        return json_out_put_uint(o, v->value.u16) == JSON_OUT_OK;
     case VAR_INT32:
-        return json_out_put_i64(o, v->value.i32);
+        return json_out_put_int(o, v->value.i32) == JSON_OUT_OK;
     case VAR_UINT32:
-        return json_out_put_u64(o, v->value.u32);
+        return json_out_put_uint(o, v->value.u32) == JSON_OUT_OK;
     case VAR_INT64:
-        return json_out_put_i64(o, v->value.i64);
+        return json_out_put_int(o, v->value.i64) == JSON_OUT_OK;
     case VAR_UINT64:
-        return json_out_put_u64(o, v->value.u64);
+        return json_out_put_uint(o, v->value.u64) == JSON_OUT_OK;
     case VAR_FLOAT32:
-        return json_out_put_double(o, (double)v->value.f32, 7U);
+        return json_out_put_number(o, (double)v->value.f32) == JSON_OUT_OK;
     case VAR_FLOAT64:
-        return json_out_put_double(o, v->value.f64, 15U);
+        return json_out_put_number(o, v->value.f64) == JSON_OUT_OK;
     case VAR_STRING:
-        return json_out_put_string(o, (v->value.s != NULL) ? v->value.s : "");
+        return json_out_put_string(o, (v->value.s != NULL) ? v->value.s : "") == JSON_OUT_OK;
     case VAR_ARRAY:
-        return (v->value.arr != NULL) ? array_write(v->value.arr, o, depth + 1U)
-                                      : json_out_put(o, "null", 4U);
+        return (v->value.arr != NULL)
+                   ? array_write(v->value.arr, o, depth + 1U)
+                   : json_out_put_null(o) == JSON_OUT_OK;
     case VAR_OBJECT:
-        return (v->value.obj != NULL) ? object_write(v->value.obj, o, depth + 1U)
-                                      : json_out_put(o, "null", 4U);
+        return (v->value.obj != NULL)
+                   ? object_write(v->value.obj, o, depth + 1U)
+                   : json_out_put_null(o) == JSON_OUT_OK;
     default:
         return false;
     }
 }
 
-/*
- * var -> JSON 文本。
- * 成功返回堆上的 '\0' 结尾字符串（ros_mem 分配，需 var_free_json 释放）；
- * v 为 NULL、深度超限或内存不足返回 NULL。
- */
 char *var_to_json(const var_t *v)
 {
-    json_out_t o = { NULL, 0U, 0U };
+    stream_t io;
+    json_out_t o;
+    string_stream_t ss;
+    uint32_t need = 0U;
+    char *text;
 
-    if (!var_write(v, &o, 0U)) {
-        ros_mem_free(o.buf);
+    if (v == NULL) {
         return NULL;
     }
-    return o.buf;
+    /* 第一遍：只统计字节数 */
+    io.read = NULL;
+    io.write = json_count_write;
+    io.close = NULL;
+    io.user = &need;
+    if (json_out_init(&o, &io, NULL, 0U) != JSON_OUT_OK) {
+        return NULL;
+    }
+    if (!var_json_write(v, &o, 0U) ||
+        json_out_deinit(&o) != JSON_OUT_OK) {
+        return NULL;
+    }
+
+    /* 第二遍：按精确容量写入 */
+    text = (char *)ros_mem_malloc(need + 1U);
+    if (text == NULL) {
+        return NULL;
+    }
+    if (string_stream_open_write(&ss, text, need + 1U) != 0 ||
+        json_out_init(&o, (stream_t *)&ss, NULL, 0U) != JSON_OUT_OK ||
+        !var_json_write(v, &o, 0U) ||
+        json_out_deinit(&o) != JSON_OUT_OK) {
+        ros_mem_free(text);
+        return NULL;
+    }
+    return text;
 }
 
-/* 释放 var_to_json 返回的文本（本质就是 ros_mem_free） */
 void var_free_json(char *text)
 {
     ros_mem_free(text);
@@ -173,763 +165,448 @@ void var_free_json(char *text)
 
 /* ============================== 反序列化 ============================== */
 
-/*
- * 解析游标：指向下一个待消费字符，所有 parse_* 都原地前移。
- * 输入必须以 '\0' 结尾，因此不需要额外的结束指针。
- * 用法：函数形参为 json_in_t *（即 const char **），取值写作 (*in)。
- */
-typedef const char *json_in_t;
-
-/* 是否为十进制数字字符 */
-static bool is_digit(char c)
-{
-    return (c >= '0' && c <= '9');
-}
-
-/* 跳过 JSON 空白字符（空格 / 制表 / 换行 / 回车） */
-static void skip_ws(json_in_t *in)
-{
-    while (**in == ' ' || **in == '\t' ||
-           **in == '\n' || **in == '\r') {
-        (*in)++;
-    }
-}
-
-/* 尝试匹配字面量（true/false/null），成功时前移解析位置 */
-static bool parse_literal(json_in_t *in, const char *lit)
-{
-    size_t n = strlen(lit);
-
-    if (!str_starts_with((*in), lit)) {
-        return false;
-    }
-    (*in) += n;
-    return true;
-}
-
-/*
- * 写入一个字节：cap 含结尾 '\0' 的位置，因此仅在 stored+1 < cap 时写入，
- * 超出部分只丢弃（与 strncpy 截断语义一致），stored 始终不超过 cap-1。
- */
-static void emit_byte(char *buf, uint32_t cap, uint32_t *stored, char c)
-{
-    if (*stored + 1U < cap) {
-        buf[*stored] = c;
-        (*stored)++;
-    }
-}
-
-/* UTF-8 编码并写入 */
-static void emit_utf8(char *buf, uint32_t cap, uint32_t *stored, uint32_t cp)
-{
-    if (cp < 0x80U) {
-        emit_byte(buf, cap, stored, (char)cp);
-    } else if (cp < 0x800U) {
-        emit_byte(buf, cap, stored, (char)(0xC0U | (cp >> 6)));
-        emit_byte(buf, cap, stored, (char)(0x80U | (cp & 0x3FU)));
-    } else if (cp < 0x10000U) {
-        emit_byte(buf, cap, stored, (char)(0xE0U | (cp >> 12)));
-        emit_byte(buf, cap, stored, (char)(0x80U | ((cp >> 6) & 0x3FU)));
-        emit_byte(buf, cap, stored, (char)(0x80U | (cp & 0x3FU)));
-    } else {
-        emit_byte(buf, cap, stored, (char)(0xF0U | (cp >> 18)));
-        emit_byte(buf, cap, stored, (char)(0x80U | ((cp >> 12) & 0x3FU)));
-        emit_byte(buf, cap, stored, (char)(0x80U | ((cp >> 6) & 0x3FU)));
-        emit_byte(buf, cap, stored, (char)(0x80U | (cp & 0x3FU)));
-    }
-}
-
-static int hex_value(char c)
-{
-    if (c >= '0' && c <= '9') {
-        return c - '0';
-    }
-    if (c >= 'a' && c <= 'f') {
-        return c - 'a' + 10;
-    }
-    if (c >= 'A' && c <= 'F') {
-        return c - 'A' + 10;
-    }
-    return -1;
-}
-
-static bool read_hex4(json_in_t *in, uint32_t *out)
-{
-    uint32_t v = 0U;
-    uint32_t i;
-
-    for (i = 0U; i < 4U; i++) {
-        int h = hex_value((*in)[i]);
-
-        if (h < 0) {
-            return false;
-        }
-        v = (v << 4) | (uint32_t)h;
-    }
-    (*in) += 4;
-    *out = v;
-    return true;
-}
-
-/*
- * 解析反斜杠后的转义序列（调用时 (*in) 指向反斜杠后一个字符）。
- * 支持 \" \\ \/ \b \f \n \r \t；\uXXXX 解码为 UTF-8，
- * 遇高位代理（D800-DBFF）会尝试拼接紧随的低位代理（DC00-DFFF）。
- */
-static bool parse_escape(json_in_t *in, char *buf, uint32_t cap, uint32_t *stored)
-{
-    char c = **in;
-
-    switch (c) {
-    case '"':  emit_byte(buf, cap, stored, '"');  break;
-    case '\\': emit_byte(buf, cap, stored, '\\'); break;
-    case '/':  emit_byte(buf, cap, stored, '/');  break;
-    case 'b':  emit_byte(buf, cap, stored, '\b'); break;
-    case 'f':  emit_byte(buf, cap, stored, '\f'); break;
-    case 'n':  emit_byte(buf, cap, stored, '\n'); break;
-    case 'r':  emit_byte(buf, cap, stored, '\r'); break;
-    case 't':  emit_byte(buf, cap, stored, '\t'); break;
-    case 'u': {
-        uint32_t cp;
-
-        (*in)++;
-        if (!read_hex4(in, &cp)) {
-            return false;
-        }
-        /* 代理对：高位 + 紧跟的 \u 低位 */
-        if (cp >= 0xD800U && cp <= 0xDBFFU &&
-            (*in)[0] == '\\' && (*in)[1] == 'u') {
-            const char *save = (*in);
-            uint32_t low;
-
-            (*in) += 2;
-            if (read_hex4(in, &low) && low >= 0xDC00U && low <= 0xDFFFU) {
-                cp = 0x10000U + ((cp - 0xD800U) << 10) + (low - 0xDC00U);
-            } else {
-                (*in) = save;               /* 非法低位：按单个码点处理 */
-            }
-        }
-        emit_utf8(buf, cap, stored, cp);
-        return true;
-    }
-    default:
-        return false;
-    }
-    (*in)++;
-    return true;
-}
-
-/*
- * 解析带引号的字符串到 buf（截断到 cap-1，结尾补 '\0'）。
- * 处理转义与 UTF-8 解码；遇未转义控制字符或未闭合返回 false。
- * out_len 非 NULL 时返回实际写入的字节数。
- */
-static bool parse_string(json_in_t *in, char *buf, uint32_t cap, uint32_t *out_len)
-{
-    uint32_t stored = 0U;
-
-    if (**in != '"') {
-        return false;
-    }
-    (*in)++;
-    while (**in != '\0') {
-        unsigned char c = (unsigned char)**in;
-
-        if (c == '"') {
-            (*in)++;
-            buf[stored] = '\0';
-            if (out_len != NULL) {
-                *out_len = stored;
-            }
-            return true;
-        }
-        if (c == '\\') {
-            (*in)++;
-            if (!parse_escape(in, buf, cap, &stored)) {
-                return false;
-            }
-            continue;
-        }
-        if (c < 0x20U) {
-            return false;                   /* 未转义的控制字符 */
-        }
-        emit_byte(buf, cap, &stored, (char)c);
-        (*in)++;
-    }
-    return false;                           /* 未闭合 */
-}
-
-/*
- * 解析 JSON 数字：
- *   - 纯整数且落在 int32 范围内 -> VAR_INT32（含 -2147483648 边界）；
- *   - 带小数/指数，或超出 int32 范围 -> VAR_FLOAT32（借 str_parse_float 定值）；
- * 调用前 (*in) 必须位于 '-' 或数字上；语法不完整返回 false。
- * 注意：strtod 会引入浮点库，嵌入式目标需确认体积可接受。
- */
-static bool parse_number(json_in_t *in, var_t *out)
-{
-    const char *start = (*in);
-    uint64_t mag = 0U;
-    bool neg = false;
-    bool is_float = false;
-    bool overflow = false;
-
-    if (**in == '-') {
-        neg = true;
-        (*in)++;
-    }
-    if (!is_digit(**in)) {
-        return false;
-    }
-    while (is_digit(**in)) {
-        uint32_t d = (uint32_t)(**in - '0');
-
-        if (mag > (UINT64_MAX - d) / 10U) {
-            overflow = true;
-        } else {
-            mag = mag * 10U + d;
-        }
-        (*in)++;
-    }
-    if (**in == '.') {
-        is_float = true;
-        (*in)++;
-        if (!is_digit(**in)) {
-            return false;
-        }
-        while (is_digit(**in)) {
-            (*in)++;
-        }
-    }
-    if (**in == 'e' || **in == 'E') {
-        is_float = true;
-        (*in)++;
-        if (**in == '+' || **in == '-') {
-            (*in)++;
-        }
-        if (!is_digit(**in)) {
-            return false;
-        }
-        while (is_digit(**in)) {
-            (*in)++;
-        }
-    }
-
-    if (!is_float && !overflow) {
-        if (neg) {
-            if (mag <= 2147483648ULL) {
-                var_set_int32(out, (mag == 2147483648ULL) ? INT32_MIN
-                                                          : -(int32_t)mag);
-                return true;
-            }
-        } else if (mag <= 2147483647ULL) {
-            var_set_int32(out, (int32_t)mag);
-            return true;
-        }
-    }
-
-    /* 超出 int32 或带小数/指数：按浮点解析（自带 str_parse_float，无 libc） */
-    {
-        char num[48];
-        uint32_t len = (uint32_t)((*in) - start);
-        float f;
-
-        if (len >= (uint32_t)sizeof(num)) {
-            return false;                   /* 数字过长，超出本地缓冲 */
-        }
-        memcpy(num, start, len);
-        num[len] = '\0';
-        if (!str_parse_float(num, &f)) {
-            return false;
-        }
-        var_set_float32(out, f);
-        return true;
-    }
-}
-
-/*
- * 解析单个标量值并写入 out（跳过前导空白）。
- * 字符串写入调用者提供的 strbuf；数组/对象（'[' / '{'）不支持，返回 false。
- */
-static bool parse_scalar(json_in_t *in, var_t *out, char *strbuf, uint32_t strcap)
-{
-    skip_ws(in);
-
-    switch (**in) {
-    case 'n':
-        if (!parse_literal(in, "null")) {
-            return false;
-        }
-        var_init(out);
-        return true;
-    case 't':
-        if (!parse_literal(in, "true")) {
-            return false;
-        }
-        var_set_bool(out, true);
-        return true;
-    case 'f':
-        if (!parse_literal(in, "false")) {
-            return false;
-        }
-        var_set_bool(out, false);
-        return true;
-    case '"':
-        if (strbuf == NULL || strcap == 0U) {
-            return false;
-        }
-        if (!parse_string(in, strbuf, strcap, NULL)) {
-            return false;
-        }
-        var_set_string(out, strbuf);
-        return true;
-    default:
-        if (**in == '-' || is_digit(**in)) {
-            return parse_number(in, out);
-        }
-        return false;                       /* 数组/对象不支持 */
-    }
-}
-
-/*
- * JSON 文本 -> var（仅标量）。
- * 允许首尾空白，但整个输入必须恰好是一个值，否则失败。
- * 字符串结果指向 strbuf（截断到 strcap-1），调用者需保证其生命周期；
- * 解析失败时不修改 *out。
- */
-bool var_from_json(const char *text, var_t *out, char *strbuf, uint32_t strcap)
-{
-    json_in_t in = text;
-    var_t tmp;
-
-    if (text == NULL || out == NULL) {
-        return false;
-    }
-    if (!parse_scalar(&in, &tmp, strbuf, strcap)) {
-        return false;
-    }
-    skip_ws(&in);
-    if (*in != '\0') {
-        return false;                       /* 只允许一个 JSON 值 */
-    }
-    *out = tmp;
-    return true;
-}
-
-/* ============================== 完整 JSON 解析 ============================== */
-
-/*
- * 扩展解析：支持对象/数组，整数按 int32 -> int64 -> float 依次降级。
- * 字符串（含对象键）顺序写入调用者提供的 strbuf 区域，容器通过
- * ros_mem 分配；容器由 var_free 释放，字符串随 strbuf 生命周期。
- */
+#define VJ_STR_MAX   256U   /* json_in 字符串解码缓冲 */
+#define VJ_KEY_MAX   64U    /* 对象键缓冲 */
 
 typedef struct {
-    char    *buf;
-    uint32_t cap;
-    uint32_t used;
-} json_arena_t;
+    var_t   *out;
+    char    *strbuf;
+    uint32_t strcap;
+    uint32_t used;          /* ex 模式：strbuf 已用字节 */
+    bool     ex;            /* 完整解析语义（容器 + 整数降级） */
+    bool     containers;    /* 是否允许 {} / [] */
+    var_t    stack[VAR_JSON_MAX_DEPTH];
+    uint32_t depth;
+    char     keys[VAR_JSON_MAX_DEPTH][VJ_KEY_MAX];
+    bool     has_key[VAR_JSON_MAX_DEPTH];
+    bool     root_set;
+    bool     err;
+} vj_ctx_t;
 
-static bool arena_putc(json_arena_t *a, uint32_t *stored, char c)
+static bool vj_attach(vj_ctx_t *c, var_t *val)
 {
-    if (*stored + 1U >= a->cap) {
-        return false;                       /* 预留结尾 '\0' */
-    }
-    a->buf[*stored] = c;
-    (*stored)++;
-    return true;
-}
+    var_t *parent;
 
-static bool arena_utf8(json_arena_t *a, uint32_t *stored, uint32_t cp)
-{
-    if (cp < 0x80U) {
-        return arena_putc(a, stored, (char)cp);
-    }
-    if (cp < 0x800U) {
-        return arena_putc(a, stored, (char)(0xC0U | (cp >> 6))) &&
-               arena_putc(a, stored, (char)(0x80U | (cp & 0x3FU)));
-    }
-    if (cp < 0x10000U) {
-        return arena_putc(a, stored, (char)(0xE0U | (cp >> 12))) &&
-               arena_putc(a, stored, (char)(0x80U | ((cp >> 6) & 0x3FU))) &&
-               arena_putc(a, stored, (char)(0x80U | (cp & 0x3FU)));
-    }
-    return arena_putc(a, stored, (char)(0xF0U | (cp >> 18))) &&
-           arena_putc(a, stored, (char)(0x80U | ((cp >> 12) & 0x3FU))) &&
-           arena_putc(a, stored, (char)(0x80U | ((cp >> 6) & 0x3FU))) &&
-           arena_putc(a, stored, (char)(0x80U | (cp & 0x3FU)));
-}
-
-static bool arena_escape(json_in_t *in, json_arena_t *a, uint32_t *stored)
-{
-    char c = **in;
-
-    switch (c) {
-    case '"':  if (!arena_putc(a, stored, '"'))  return false; break;
-    case '\\': if (!arena_putc(a, stored, '\\')) return false; break;
-    case '/':  if (!arena_putc(a, stored, '/'))  return false; break;
-    case 'b':  if (!arena_putc(a, stored, '\b')) return false; break;
-    case 'f':  if (!arena_putc(a, stored, '\f')) return false; break;
-    case 'n':  if (!arena_putc(a, stored, '\n')) return false; break;
-    case 'r':  if (!arena_putc(a, stored, '\r')) return false; break;
-    case 't':  if (!arena_putc(a, stored, '\t')) return false; break;
-    case 'u': {
-        uint32_t cp;
-
-        (*in)++;
-        if (!read_hex4(in, &cp)) {
+    if (c->depth == 0U) {
+        if (c->root_set) {
             return false;
         }
-        if (cp >= 0xD800U && cp <= 0xDBFFU &&
-            (*in)[0] == '\\' && (*in)[1] == 'u') {
-            const char *save = (*in);
-            uint32_t low;
-
-            (*in) += 2;
-            if (read_hex4(in, &low) && low >= 0xDC00U && low <= 0xDFFFU) {
-                cp = 0x10000U + ((cp - 0xD800U) << 10) + (low - 0xDC00U);
-            } else {
-                (*in) = save;
-            }
-        }
-        return arena_utf8(a, stored, cp);
+        *c->out = *val;
+        c->root_set = true;
+        return true;
     }
-    default:
-        return false;
-    }
-    (*in)++;
-    return true;
-}
+    parent = &c->stack[c->depth - 1U];
+    if (parent->type == VAR_OBJECT) {
+        uint32_t pi = c->depth - 1U;
 
-/* 解析字符串并写入 arena；out 指向 arena 内 NUL 结尾串 */
-static bool arena_string(json_in_t *in, json_arena_t *a, const char **out)
-{
-    uint32_t start = a->used;
-    uint32_t stored = a->used;
-
-    if (**in != '"') {
-        return false;
-    }
-    (*in)++;
-    while (**in != '\0') {
-        unsigned char c = (unsigned char)**in;
-
-        if (c == '"') {
-            (*in)++;
-            if (stored >= a->cap) {
-                a->used = start;
-                return false;
-            }
-            a->buf[stored] = '\0';
-            a->used = stored + 1U;
-            *out = &a->buf[start];
-            return true;
-        }
-        if (c == '\\') {
-            (*in)++;
-            if (!arena_escape(in, a, &stored)) {
-                a->used = start;
-                return false;
-            }
-            continue;
-        }
-        if (c < 0x20U) {
-            a->used = start;
+        if (!c->has_key[pi]) {
             return false;
         }
-        if (!arena_putc(a, &stored, (char)c)) {
-            a->used = start;
+        if (!var_object_put_var(parent, c->keys[pi], val)) {
             return false;
         }
-        (*in)++;
+        c->has_key[pi] = false;
+        return true;
     }
-    a->used = start;
+    if (parent->type == VAR_ARRAY) {
+        return var_array_push_var(parent, val);
+    }
     return false;
 }
 
-/* 完整数字解析：int32 -> int64 -> float */
-static bool parse_number_ex(json_in_t *in, var_t *out)
+static void vj_on_object(void *p)
 {
-    const char *start = (*in);
+    vj_ctx_t *c = (vj_ctx_t *)p;
+
+    if (!c->containers || c->depth >= VAR_JSON_MAX_DEPTH) {
+        c->err = true;
+        return;
+    }
+    if (var_object_new(&c->stack[c->depth]) == NULL) {
+        c->err = true;
+        return;
+    }
+    c->has_key[c->depth] = false;
+    c->depth++;
+}
+
+static void vj_on_array(void *p)
+{
+    vj_ctx_t *c = (vj_ctx_t *)p;
+
+    if (!c->containers || c->depth >= VAR_JSON_MAX_DEPTH) {
+        c->err = true;
+        return;
+    }
+    if (var_array_new(&c->stack[c->depth]) == NULL) {
+        c->err = true;
+        return;
+    }
+    c->has_key[c->depth] = false;
+    c->depth++;
+}
+
+static void vj_on_member(void *p, const char *key)
+{
+    vj_ctx_t *c = (vj_ctx_t *)p;
+
+    if (c->depth == 0U || c->depth > VAR_JSON_MAX_DEPTH) {
+        return;
+    }
+    str_copy(c->keys[c->depth - 1U], VJ_KEY_MAX, key);
+    c->has_key[c->depth - 1U] = true;
+}
+
+static void vj_close(vj_ctx_t *c)
+{
+    var_t val;
+
+    if (c->depth == 0U) {
+        c->err = true;
+        return;
+    }
+    c->depth--;
+    val = c->stack[c->depth];
+    memset(&c->stack[c->depth], 0, sizeof(var_t));
+    c->has_key[c->depth] = false;
+
+    if (!vj_attach(c, &val)) {
+        c->err = true;
+        var_free(&val);
+        return;
+    }
+    if (c->depth > 0U) {
+        var_free(&val);                 /* 已深拷贝进父容器 */
+    }
+}
+
+static void vj_on_object_end(void *p)
+{
+    vj_close((vj_ctx_t *)p);
+}
+
+static void vj_on_array_end(void *p)
+{
+    vj_close((vj_ctx_t *)p);
+}
+
+static void vj_on_string(void *p, const char *str)
+{
+    vj_ctx_t *c = (vj_ctx_t *)p;
+    var_t v;
+    const char *ptr;
+    size_t n = strlen(str);
+
+    if (c->ex) {
+        if (c->strbuf == NULL ||
+            c->used + (uint32_t)n + 1U > c->strcap) {
+            c->err = true;
+            return;
+        }
+        memcpy(&c->strbuf[c->used], str, n + 1U);
+        ptr = &c->strbuf[c->used];
+        c->used += (uint32_t)n + 1U;
+    } else {
+        if (c->strbuf == NULL || c->strcap == 0U) {
+            c->err = true;
+            return;
+        }
+        str_copy(c->strbuf, c->strcap, str);   /* 截断 */
+        ptr = c->strbuf;
+    }
+    var_set_string(&v, ptr);
+    if (!vj_attach(c, &v)) {
+        c->err = true;
+    }
+}
+
+/* 数字文本 -> var：scalar 模式 int32 -> float32；ex 模式 int32 -> int64 -> uint64 -> float32 */
+static bool vj_set_number(vj_ctx_t *c, const char *raw, var_t *v)
+{
+    const char *p = raw;
     uint64_t mag = 0U;
     bool neg = false;
     bool is_float = false;
     bool overflow = false;
 
-    if (**in == '-') {
+    if (*p == '-') {
         neg = true;
-        (*in)++;
+        p++;
     }
-    if (!is_digit(**in)) {
+    if (*p < '0' || *p > '9') {
         return false;
     }
-    while (is_digit(**in)) {
-        uint32_t d = (uint32_t)(**in - '0');
+    while (*p >= '0' && *p <= '9') {
+        uint32_t d = (uint32_t)(*p - '0');
 
         if (mag > (UINT64_MAX - d) / 10U) {
             overflow = true;
         } else {
             mag = mag * 10U + d;
         }
-        (*in)++;
+        p++;
     }
-    if (**in == '.') {
+    if (*p == '.') {
         is_float = true;
-        (*in)++;
-        if (!is_digit(**in)) {
+        p++;
+        if (*p < '0' || *p > '9') {
             return false;
         }
-        while (is_digit(**in)) {
-            (*in)++;
+        while (*p >= '0' && *p <= '9') {
+            p++;
         }
     }
-    if (**in == 'e' || **in == 'E') {
+    if (*p == 'e' || *p == 'E') {
         is_float = true;
-        (*in)++;
-        if (**in == '+' || **in == '-') {
-            (*in)++;
+        p++;
+        if (*p == '+' || *p == '-') {
+            p++;
         }
-        if (!is_digit(**in)) {
+        if (*p < '0' || *p > '9') {
             return false;
         }
-        while (is_digit(**in)) {
-            (*in)++;
+        while (*p >= '0' && *p <= '9') {
+            p++;
         }
+    }
+    if (*p != '\0') {
+        return false;
     }
 
     if (!is_float && !overflow) {
         if (neg) {
             if (mag <= 2147483648ULL) {
-                var_set_int32(out, (mag == 2147483648ULL) ? INT32_MIN
-                                                          : -(int32_t)mag);
+                var_set_int32(v, (mag == 2147483648ULL)
+                                     ? INT32_MIN
+                                     : -(int32_t)mag);
                 return true;
             }
-            if (mag <= 9223372036854775808ULL) {
-                var_set_int64(out, (mag == 9223372036854775808ULL)
-                                       ? INT64_MIN
-                                       : (int64_t)(0U - mag));
+            if (c->ex && mag <= 9223372036854775808ULL) {
+                var_set_int64(v, (mag == 9223372036854775808ULL)
+                                     ? INT64_MIN
+                                     : (int64_t)(0U - mag));
                 return true;
             }
         } else {
             if (mag <= 2147483647ULL) {
-                var_set_int32(out, (int32_t)mag);
+                var_set_int32(v, (int32_t)mag);
                 return true;
             }
-            if (mag <= 9223372036854775807ULL) {
-                var_set_int64(out, (int64_t)mag);
+            if (c->ex) {
+                if (mag <= 9223372036854775807ULL) {
+                    var_set_int64(v, (int64_t)mag);
+                    return true;
+                }
+                var_set_uint64(v, mag);
                 return true;
             }
-            var_set_uint64(out, mag);
-            return true;
         }
     }
 
     {
-        char num[48];
-        uint32_t len = (uint32_t)((*in) - start);
         float f;
 
-        if (len >= (uint32_t)sizeof(num)) {
+        if (!str_parse_float(raw, &f)) {
             return false;
         }
-        memcpy(num, start, len);
-        num[len] = '\0';
-        if (!str_parse_float(num, &f)) {
-            return false;
-        }
-        var_set_float32(out, f);
+        var_set_float32(v, f);
         return true;
     }
 }
 
-static bool parse_value_ex(json_in_t *in, var_t *out, json_arena_t *a,
-                           uint32_t depth);
-
-static bool parse_array_ex(json_in_t *in, var_t *out, json_arena_t *a,
-                           uint32_t depth)
+static void vj_on_number(void *p, const char *raw, double value)
 {
-    vec_t *arr;
+    vj_ctx_t *c = (vj_ctx_t *)p;
+    var_t v;
 
-    if (depth > VAR_JSON_MAX_DEPTH) {
-        return false;
+    (void)value;
+    if (!vj_set_number(c, raw, &v)) {
+        c->err = true;
+        return;
     }
-    arr = (vec_t *)ros_mem_calloc(1U, sizeof(*arr));
-    if (arr == NULL) {
-        return false;
-    }
-    if (vec_init(arr, (uint32_t)sizeof(var_t), 0U) != 0) {
-        ros_mem_free(arr);
-        return false;
-    }
-    var_set_array(out, arr);
-
-    (*in)++;
-    skip_ws(in);
-    if (**in == ']') {
-        (*in)++;
-        return true;
-    }
-    for (;;) {
-        var_t elem;
-
-        if (!parse_value_ex(in, &elem, a, depth + 1U)) {
-            var_free(out);
-            return false;
-        }
-        if (vec_push(arr, &elem) != 0) {
-            var_free(&elem);
-            var_free(out);
-            return false;
-        }
-        skip_ws(in);
-        if (**in == ',') {
-            (*in)++;
-            skip_ws(in);
-            continue;
-        }
-        if (**in == ']') {
-            (*in)++;
-            return true;
-        }
-        var_free(out);
-        return false;
+    if (!vj_attach(c, &v)) {
+        c->err = true;
     }
 }
 
-static bool parse_object_ex(json_in_t *in, var_t *out, json_arena_t *a,
-                            uint32_t depth)
+static void vj_on_boolean(void *p, bool value)
 {
-    map_t *obj;
+    vj_ctx_t *c = (vj_ctx_t *)p;
+    var_t v;
 
-    if (depth > VAR_JSON_MAX_DEPTH) {
-        return false;
-    }
-    obj = (map_t *)ros_mem_calloc(1U, sizeof(*obj));
-    if (obj == NULL) {
-        return false;
-    }
-    if (map_init(obj) != 0) {
-        ros_mem_free(obj);
-        return false;
-    }
-    var_set_object(out, obj);
-
-    (*in)++;
-    skip_ws(in);
-    if (**in == '}') {
-        (*in)++;
-        return true;
-    }
-    for (;;) {
-        const char *key;
-        var_t *val;
-
-        if (!arena_string(in, a, &key)) {
-            goto fail;
-        }
-        skip_ws(in);
-        if (**in != ':') {
-            goto fail;
-        }
-        (*in)++;
-        val = (var_t *)ros_mem_calloc(1U, sizeof(*val));
-        if (val == NULL) {
-            goto fail;
-        }
-        if (!parse_value_ex(in, val, a, depth + 1U)) {
-            ros_mem_free(val);
-            goto fail;
-        }
-        if (!map_put(obj, key, val)) {
-            var_free(val);
-            ros_mem_free(val);
-            goto fail;
-        }
-        skip_ws(in);
-        if (**in == ',') {
-            (*in)++;
-            skip_ws(in);
-            continue;
-        }
-        if (**in == '}') {
-            (*in)++;
-            return true;
-        }
-        goto fail;
-    }
-
-fail:
-    var_free(out);
-    return false;
-}
-
-static bool parse_value_ex(json_in_t *in, var_t *out, json_arena_t *a,
-                           uint32_t depth)
-{
-    var_init(out);
-    skip_ws(in);
-
-    switch (**in) {
-    case 'n':
-        if (!parse_literal(in, "null")) {
-            return false;
-        }
-        return true;
-    case 't':
-        if (!parse_literal(in, "true")) {
-            return false;
-        }
-        var_set_bool(out, true);
-        return true;
-    case 'f':
-        if (!parse_literal(in, "false")) {
-            return false;
-        }
-        var_set_bool(out, false);
-        return true;
-    case '"': {
-        const char *s;
-
-        if (!arena_string(in, a, &s)) {
-            return false;
-        }
-        var_set_string(out, s);
-        return true;
-    }
-    case '{':
-        return parse_object_ex(in, out, a, depth);
-    case '[':
-        return parse_array_ex(in, out, a, depth);
-    default:
-        if (**in == '-' || is_digit(**in)) {
-            return parse_number_ex(in, out);
-        }
-        return false;
+    var_set_bool(&v, value);
+    if (!vj_attach(c, &v)) {
+        c->err = true;
     }
 }
 
-bool var_from_json_ex(const char *text, var_t *out, char *strbuf,
-                      uint32_t strcap)
+static void vj_on_null(void *p)
 {
-    json_in_t in = text;
-    json_arena_t arena;
+    vj_ctx_t *c = (vj_ctx_t *)p;
+    var_t v;
+
+    var_init(&v);
+    if (!vj_attach(c, &v)) {
+        c->err = true;
+    }
+}
+
+static const json_in_cb_t s_vj_cb = {
+    vj_on_object, vj_on_object_end, vj_on_array, vj_on_array_end,
+    vj_on_member, NULL, vj_on_string, vj_on_number, vj_on_boolean, vj_on_null
+};
+
+static bool var_json_parse_stream(stream_t *in, var_t *out, char *strbuf,
+                                  uint32_t strcap, bool allow_containers,
+                                  bool ex_numbers)
+{
+    vj_ctx_t c;
+    json_in_t ji;
     var_t tmp;
+    int st;
+    char decode[VJ_STR_MAX];
 
-    if (text == NULL || out == NULL) {
+    if (in == NULL || out == NULL) {
         return false;
     }
-    arena.buf = strbuf;
-    arena.cap = strcap;
-    arena.used = 0U;
+    memset(&c, 0, sizeof(c));
+    var_init(&tmp);
+    c.out = &tmp;
+    c.strbuf = strbuf;
+    c.strcap = strcap;
+    c.ex = ex_numbers;
+    c.containers = allow_containers;
 
-    if (!parse_value_ex(&in, &tmp, &arena, 0U)) {
+    if (json_in_init(&ji, in, &s_vj_cb, &c, decode, sizeof(decode)) !=
+        JSON_IN_OK) {
         return false;
     }
-    skip_ws(&in);
-    if (*in != '\0') {
+    st = json_in_read(&ji, STREAM_NO_WAIT);
+
+    if (c.err || st != JSON_IN_DONE) {
+        while (c.depth > 0U) {
+            c.depth--;
+            var_free(&c.stack[c.depth]);
+        }
         var_free(&tmp);
         return false;
     }
     *out = tmp;
     return true;
+}
+
+/* ============================== 文本入口 ============================== */
+
+/* 剩余部分是否全为 JSON 空白 */
+static bool vj_text_rest_blank(const string_stream_t *ss)
+{
+    uint32_t i;
+
+    for (i = ss->pos; i < ss->len; i++) {
+        char c = ss->buf[i];
+
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool var_from_json(const char *text, var_t *out, char *strbuf, uint32_t strcap)
+{
+    string_stream_t ss;
+    var_t tmp;
+
+    if (text == NULL || out == NULL) {
+        return false;
+    }
+    if (string_stream_open_read(&ss, text, (uint32_t)strlen(text)) != 0) {
+        return false;
+    }
+    if (!var_json_parse_stream((stream_t *)&ss, &tmp, strbuf, strcap,
+                               false, false)) {
+        return false;
+    }
+    if (!vj_text_rest_blank(&ss)) {
+        var_free(&tmp);
+        return false;                   /* 只允许一个 JSON 值 */
+    }
+    *out = tmp;
+    return true;
+}
+
+bool var_from_json_ex(const char *text, var_t *out, char *strbuf,
+                      uint32_t strcap)
+{
+    string_stream_t ss;
+    var_t tmp;
+
+    if (text == NULL || out == NULL) {
+        return false;
+    }
+    if (string_stream_open_read(&ss, text, (uint32_t)strlen(text)) != 0) {
+        return false;
+    }
+    if (!var_json_parse_stream((stream_t *)&ss, &tmp, strbuf, strcap,
+                               true, true)) {
+        return false;
+    }
+    if (!vj_text_rest_blank(&ss)) {
+        var_free(&tmp);
+        return false;
+    }
+    *out = tmp;
+    return true;
+}
+
+/* ============================== 流式接口 ============================== */
+
+/* 计数并转发写入 */
+typedef struct {
+    stream_t *dst;
+    uint32_t  written;
+} vjs_count_t;
+
+static int vjs_count_write(stream_t *s, const void *p, uint32_t n)
+{
+    vjs_count_t *c = (vjs_count_t *)s->user;
+    int r = stream_write(c->dst, p, n);
+
+    if (r < 0) {
+        return -1;
+    }
+    c->written += (uint32_t)r;
+    return r;
+}
+
+int var_to_json_stream(const var_t *v, stream_t *out)
+{
+    json_out_t o;
+    stream_t io;
+    vjs_count_t c;
+    char stage[128];
+    bool ok;
+
+    if (out == NULL) {
+        return -1;
+    }
+    c.dst = out;
+    c.written = 0U;
+    io.read = NULL;
+    io.write = vjs_count_write;
+    io.close = NULL;
+    io.user = &c;
+
+    if (json_out_init(&o, &io, stage, sizeof(stage)) != JSON_OUT_OK) {
+        return -1;
+    }
+    ok = var_json_write(v, &o, 0U) &&
+         json_out_deinit(&o) == JSON_OUT_OK;
+    return ok ? (int)c.written : -1;
+}
+
+bool var_from_json_stream(stream_t *in, var_t *out, char *strbuf,
+                          uint32_t strcap)
+{
+    return var_json_parse_stream(in, out, strbuf, strcap, true, true);
 }

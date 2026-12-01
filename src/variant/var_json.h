@@ -1,9 +1,11 @@
 /*
- * var_json.h - var_t 与 JSON 文本互转（不依赖 cJSON）
+ * var_json.h - var_t 与 JSON 文本/流互转（基于 src/json 的 json_in/json_out）
  *
- * 本模块自带精简 JSON 解析器/打印器：
- *   - var_to_json()：按 JSON 语法输出紧凑文本（malloc 分配）；
- *   - var_from_json()：解析标量 JSON，字符串复制到调用方缓冲。
+ * 本模块提供：
+ *   - var_to_json()：按 JSON 语法输出紧凑文本（ros_mem 分配）；
+ *   - var_from_json()：解析标量 JSON，字符串复制到调用方缓冲；
+ *   - var_from_json_ex()：完整解析（对象/数组）；
+ *   - var_to_json_stream() / var_from_json_stream()：直接面向 stream_t。
  *
  * 序列化覆盖全部类型：
  *   NONE→null，BOOL→true/false，整数→number，FLOAT32/FLOAT64→number，
@@ -29,6 +31,7 @@
 #define VAR_JSON_H
 
 #include "var.h"
+#include "stream.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -59,6 +62,23 @@ bool var_from_json_ex(const char *text, var_t *out, char *strbuf,
 
 /* 释放 var_to_json() 返回的字符串 */
 void var_free_json(char *text);
+
+/*
+ * 流式序列化：递归遍历 v，把 JSON 文本直接写入 out（不构造完整字符串）。
+ * 内部只保留几百字节的暂存区，写完即刷出。
+ * 返回写出的字节数；v/out 非法、写失败或深度超限返回 -1。
+ */
+int  var_to_json_stream(const var_t *v, stream_t *out);
+
+/*
+ * 流式反序列化：从 in 逐字节读取"一个完整 JSON 值"（对象/数组/标量均可）。
+ *   - 基于 json_in 状态机，不累积整串文本；
+ *   - 字符串写入调用方 strbuf（与 var_from_json_ex 规则一致）；
+ *   - 顶层标量数字在流 EOF 时自动收尾。
+ * 返回 true 成功；流为空、不完整或解析失败返回 false。
+ */
+bool var_from_json_stream(stream_t *in, var_t *out, char *strbuf,
+                          uint32_t strcap);
 
 #ifdef __cplusplus
 }

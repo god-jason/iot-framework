@@ -1,0 +1,119 @@
+/*
+ * json_out.h - JSON 流式序列化（stream_t）
+ * ============================================================================
+ *
+ * 按 "容器状态机" 逐段写 JSON，自动处理逗号/冒号，不构造整串文本：
+ *   - object_begin/end、array_begin/end 管理嵌套；
+ *   - put_key 设置对象成员键；
+ *   - put_* / push_* 写入标量值（push_* 是数组元素语义的等价接口）；
+ *   - 可经暂存区批量刷入 stream_t，也可 cap=0 直接逐段写。
+ *
+ * 浮点：定点输出，最多 6 位小数；NaN/Inf/超大值输出 null。
+ */
+
+#ifndef JSON_OUT_H
+#define JSON_OUT_H
+
+#include <stdint.h>
+#include <stdbool.h>
+
+#include "stream.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*
+ * 返回码。
+ * 数值与 struct.h 的 ST_* 保持一致，便于调用方与其它模块统一判断。
+ */
+enum {
+    JSON_OUT_OK        = 0,
+    JSON_OUT_ERR_PARAM = -1,
+    JSON_OUT_ERR_IO    = -6
+};
+
+/* 容器嵌套深度上限 */
+#ifndef JSON_OUT_MAX_DEPTH
+#define JSON_OUT_MAX_DEPTH 16U
+#endif
+
+/* 容器栈帧：0=object，1=array */
+typedef struct {
+    uint8_t type;
+    bool    first;      /* 当前容器尚未写入元素 */
+} json_out_frame_t;
+
+typedef struct {
+    stream_t *io;       /* 目标流 */
+    char     *buf;      /* 暂存区，可为 NULL（直接写流） */
+    uint32_t  cap;
+    uint32_t  len;      /* 暂存区已用字节 */
+    json_out_frame_t stack[JSON_OUT_MAX_DEPTH];
+    uint32_t  depth;    /* 已进入的容器个数 */
+    bool      key_pending; /* 对象中已写键，等待值 */
+    bool      started;  /* 顶层值已开始 */
+    bool      done;     /* 顶层值已完成 */
+    bool      err;      /* 发生错误 */
+} json_out_t;
+
+/*
+ * 初始化输出。
+ * buf/cap 为可选暂存区（用于减少 stream_write 次数）；buf 为 NULL 或 cap=0
+ * 时每次直接写流。成功返回 JSON_OUT_OK。
+ */
+int json_out_init(json_out_t *s, stream_t *io, char *buf, uint32_t cap);
+
+/* 把暂存区刷入流；返回 JSON_OUT_OK 或 JSON_OUT_ERR_IO */
+int json_out_flush(json_out_t *s);
+
+/* 刷出剩余数据；返回 JSON_OUT_OK 或负错误码 */
+int json_out_deinit(json_out_t *s);
+
+/* 容器 */
+int json_out_object_begin(json_out_t *s);
+int json_out_object_end(json_out_t *s);
+int json_out_array_begin(json_out_t *s);
+int json_out_array_end(json_out_t *s);
+
+/* 原始字节 / 单字符（不自动加引号或分隔符） */
+int json_out_put_raw(json_out_t *s, const char *p, uint32_t n);
+int json_out_putc(json_out_t *s, char c);
+
+/*
+ * 计数流写回调：只累加字节数（s->user 指向 uint32_t）。
+ * 用于先统计容量、再分配缓冲区输出。
+ */
+static inline int json_count_write(stream_t *s, const void *p, uint32_t n)
+{
+    (void)p;
+    *(uint32_t *)s->user += n;
+    return (int)n;
+}
+
+/* 对象成员键（自动补逗号，并写 ':'） */
+int json_out_put_key(json_out_t *s, const char *key);
+
+/* 标量值（对象中需先 put_key） */
+int json_out_put_string(json_out_t *s, const char *str);
+/* 定长字符串：最多读取 cap-1 字节或遇 '\0'（用于 char 数组字段） */
+int json_out_put_string_n(json_out_t *s, const char *str, uint32_t cap);
+int json_out_put_number(json_out_t *s, double v);
+int json_out_put_int(json_out_t *s, int64_t v);
+int json_out_put_uint(json_out_t *s, uint64_t v);
+int json_out_put_boolean(json_out_t *s, bool v);
+int json_out_put_null(json_out_t *s);
+
+/* push_*：数组元素语义，行为与对应 put_* 相同 */
+int json_out_push_string(json_out_t *s, const char *str);
+int json_out_push_number(json_out_t *s, double v);
+int json_out_push_int(json_out_t *s, int64_t v);
+int json_out_push_uint(json_out_t *s, uint64_t v);
+int json_out_push_boolean(json_out_t *s, bool v);
+int json_out_push_null(json_out_t *s);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* JSON_OUT_H */

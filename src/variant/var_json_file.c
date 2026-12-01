@@ -8,7 +8,7 @@
  */
 
 #include "var_json_file.h"
-#include "var_json_stream.h"
+#include "var_json.h"
 
 #include "file_stream.h"
 
