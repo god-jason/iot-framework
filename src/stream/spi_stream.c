@@ -14,7 +14,7 @@
 
 /* ============================== 回调 ============================== */
 
-static int sp_read(stream_t *s, void *buf, uint32_t len)
+static int sp_read(stream_t *s, void *buf, uint32_t len, uint32_t timeout_ms)
 {
     spi_stream_t *ss = (spi_stream_t *)s;
     int rc;
@@ -24,7 +24,7 @@ static int sp_read(stream_t *s, void *buf, uint32_t len)
         return -1;
     }
     hal_spi_dev_select(&ss->dev);
-    rc = hal_spi_receive(ss->dev.handle, buf, (size_t)len, ss->dev.timeout_ms);
+    rc = hal_spi_receive(ss->dev.handle, buf, (size_t)len, timeout_ms);
     hal_spi_dev_deselect(&ss->dev);
 
     if (rc == HAL_OK) {
@@ -99,13 +99,6 @@ int spi_stream_attach(spi_stream_t *ss, hal_spi_t *spi, uint16_t cs,
     return 0;
 }
 
-void spi_stream_set_timeout(spi_stream_t *ss, uint32_t timeout_ms)
-{
-    if (ss != NULL) {
-        ss->dev.timeout_ms = timeout_ms;
-    }
-}
-
 bool spi_stream_opened(const spi_stream_t *ss)
 {
     return (ss != NULL) && ss->opened;
@@ -122,11 +115,6 @@ void spi_stream_close(spi_stream_t *ss)
     ss->dev.handle = NULL;
     ss->opened = false;
     ss->owns = false;
-}
-
-stream_t *spi_stream_io(spi_stream_t *ss)
-{
-    return (ss != NULL) ? &ss->base : NULL;
 }
 
 hal_spi_dev_t *spi_stream_dev(spi_stream_t *ss)

@@ -16,15 +16,16 @@
 #include <string.h>
 
 /* 只实现 read 的流：用于验证 write/close 缺回调时的约定 */
-static int ro_read(stream_t *s, void *buf, uint32_t len)
+static int ro_read(stream_t *s, void *buf, uint32_t len, uint32_t timeout_ms)
 {
     (void)s;
     (void)buf;
     (void)len;
+    (void)timeout_ms;
     return -1;                              /* 永远 EOF */
 }
 
-static stream_t s_ro = { ro_read, NULL, NULL, NULL };
+static stream_t s_ro = { .read = ro_read };
 
 void ut_stream(void)
 {
@@ -41,7 +42,7 @@ void ut_stream(void)
     tf_begin("stream/基本读写");
 
     /* ---------- 空指针与缺回调 ---------- */
-    TF_CHECK_INT(stream_read(NULL, buf, sizeof(buf)), -1);
+    TF_CHECK_INT(stream_read(NULL, buf, sizeof(buf), 0U), -1);
     TF_CHECK_INT(stream_write(NULL, buf, 1U), -1);
     TF_CHECK_INT(stream_puts(NULL, "x"), -1);
     TF_CHECK_INT(stream_puts(&s_ro, NULL), -1);
@@ -49,11 +50,11 @@ void ut_stream(void)
 
     TF_CHECK_INT(stream_write(&s_ro, "x", 1U), -1);      /* 没有 write 回调 */
     TF_CHECK_INT(stream_close(&s_ro), 0);                /* 没有 close：视为无需关闭 */
-    TF_CHECK_INT(stream_read(&s_ro, buf, sizeof(buf)), -1);
+    TF_CHECK_INT(stream_read(&s_ro, buf, sizeof(buf), 0U), -1);
 
     /* ---------- 写：puts / printf / putchar / println ---------- */
     TF_CHECK_INT(string_stream_open_write(&ss, buf, sizeof(buf)), 0);
-    io = string_stream_io(&ss);
+    io = (stream_t *)&ss;
     TF_CHECK_INT(stream_puts(io, "ab"), 2);
     TF_CHECK_INT(stream_printf(io, "%d", 12), 2);
     TF_CHECK_INT(stream_putchar(io, '-'), 1);
@@ -63,7 +64,7 @@ void ut_stream(void)
 
     /* ---------- 读：read / getchar / gets ---------- */
     string_stream_rewind(&ss);
-    TF_CHECK_INT(stream_read(io, buf, 2U), 2);
+    TF_CHECK_INT(stream_read(io, buf, 2U, 0U), 2);
     TF_CHECK(buf[0] == 'a' && buf[1] == 'b');
     TF_CHECK_INT(stream_getchar(io), '1');
     TF_CHECK_INT(stream_gets(io, line, sizeof(line)), 4);   /* "2-cd\n" -> "2-cd" */
@@ -72,7 +73,7 @@ void ut_stream(void)
 
     /* ---------- scanf ---------- */
     TF_CHECK_INT(string_stream_open_write(&ss, buf, sizeof(buf)), 0);
-    io = string_stream_io(&ss);
+    io = (stream_t *)&ss;
     TF_CHECK_INT(stream_puts(io, "12 word z 1f\n"), 13);
     string_stream_rewind(&ss);
     a = 0;
@@ -94,7 +95,7 @@ void ut_stream(void)
         memset(payload, 'q', sizeof(payload));
         payload[sizeof(payload) - 1U] = '\0';
         TF_CHECK_INT(string_stream_open_write(&big, out, sizeof(out)), 0);
-        n = stream_printf(string_stream_io(&big), "%s", payload);
+        n = stream_printf((stream_t *)&big, "%s", payload);
         TF_CHECK_INT(n, (int)STREAM_PRINT_MAX - 1);      /* 截断到缓冲上限-1 */
         TF_CHECK_INT((int)string_stream_len(&big), n);
     }

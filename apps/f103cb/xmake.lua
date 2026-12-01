@@ -22,12 +22,14 @@ if is_plat("cross") and ROS_FAMILY == "f1" then
         scope = "none",
         files = { "app_main.c", "app_uart.c", "app_device.c",
                   "app_config.c", "app_master.c", "app_modbus.c",
+                  "app_gateway.c", "app_term.c",
                   path.join(ROS_ROOT, "src/app/version.c") },
         defines = { "STM32F10X_MD", "HSE_VALUE=8000000",
                     "PROJECT=\"" .. project .. "\"",
                     "VERSION=\"" .. version .. "\"",
                     "PLATFORM=\"" .. platform .. "\"" },
         includedirs = incs,
+        deps = { "ros-command" },
     })
 
     -- 可烧录固件：框架对象（内核+组件+驱动+第三方+平台）+ 板级对象 + 应用对象

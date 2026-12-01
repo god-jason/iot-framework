@@ -1,4 +1,4 @@
-﻿/*
+/*
  * ros_io.c - 默认 stdio 的解析
  *
  * 默认 stdio 的解析顺序：
@@ -16,11 +16,13 @@
 
 static stream_t *s_default_io;
 
-static int null_read(stream_t *io, void *buf, uint32_t len)
+static int null_read(stream_t *io, void *buf, uint32_t len,
+                     uint32_t timeout_ms)
 {
     (void)io;
     (void)buf;
     (void)len;
+    (void)timeout_ms;
     return 0;
 }
 
@@ -37,7 +39,12 @@ static int null_close(stream_t *io)
     return 0;
 }
 
-static stream_t s_null_io = { null_read, null_write, null_close, NULL };
+static stream_t s_null_io = {
+    .read = null_read,
+    .write = null_write,
+    .close = null_close,
+    .user = NULL,
+};
 
 /* 平台未实现时的弱默认（保持 null io） */
 __attribute__((weak)) stream_t *ros_io_platform_default(void)

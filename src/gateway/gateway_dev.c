@@ -118,7 +118,7 @@ static gateway_value_t *value_new(uint8_t qual)
     return v;
 }
 
-gateway_value_t *gateway_dev_value(gateway_dev_t *dev, const char *key)
+static gateway_value_t *gateway_dev_value_impl(gateway_dev_t *dev, const char *key)
 {
     if (dev == NULL || key == NULL) {
         return NULL;
@@ -126,7 +126,12 @@ gateway_value_t *gateway_dev_value(gateway_dev_t *dev, const char *key)
     return (gateway_value_t *)map_get_ptr(&dev->values, key);
 }
 
-gateway_value_t *gateway_dev_value_ensure(gateway_dev_t *dev, const char *key)
+gateway_value_t * gateway_dev_value(gateway_dev_t *dev, const char *key)
+{
+    return gateway_dev_value_impl(dev, key);
+}
+
+static gateway_value_t *gateway_dev_value_ensure_impl(gateway_dev_t *dev, const char *key)
 {
     gateway_value_t *v;
 
@@ -149,6 +154,11 @@ gateway_value_t *gateway_dev_value_ensure(gateway_dev_t *dev, const char *key)
     return v;
 }
 
+gateway_value_t * gateway_dev_value_ensure(gateway_dev_t *dev, const char *key)
+{
+    return gateway_dev_value_ensure_impl(dev, key);
+}
+
 static bool value_equals(const gateway_value_t *val, float v)
 {
     switch (val->value.type) {
@@ -161,7 +171,7 @@ static bool value_equals(const gateway_value_t *val, float v)
     }
 }
 
-void gateway_dev_value_update(gateway_dev_t *dev, const gateway_property_t *prop, float v,
+static void gateway_dev_value_update_impl(gateway_dev_t *dev, const gateway_property_t *prop, float v,
                          uint32_t ts)
 {
     gateway_value_t *val;
@@ -191,7 +201,13 @@ void gateway_dev_value_update(gateway_dev_t *dev, const gateway_property_t *prop
     }
 }
 
-void gateway_dev_value_set_bad(gateway_dev_t *dev, const gateway_property_t *prop)
+void gateway_dev_value_update(gateway_dev_t *dev, const gateway_property_t *prop, float v,
+                         uint32_t ts)
+{
+    gateway_dev_value_update_impl(dev, prop, v, ts);
+}
+
+static void gateway_dev_value_set_bad_impl(gateway_dev_t *dev, const gateway_property_t *prop)
 {
     gateway_value_t *val;
 
@@ -204,7 +220,12 @@ void gateway_dev_value_set_bad(gateway_dev_t *dev, const gateway_property_t *pro
     }
 }
 
-void gateway_dev_values_mark_bad(gateway_dev_t *dev)
+void gateway_dev_value_set_bad(gateway_dev_t *dev, const gateway_property_t *prop)
+{
+    gateway_dev_value_set_bad_impl(dev, prop);
+}
+
+static void gateway_dev_values_mark_bad_impl(gateway_dev_t *dev)
 {
     map_iter_t it;
     map_item_t item;
@@ -220,9 +241,14 @@ void gateway_dev_values_mark_bad(gateway_dev_t *dev)
     }
 }
 
+void gateway_dev_values_mark_bad(gateway_dev_t *dev)
+{
+    gateway_dev_values_mark_bad_impl(dev);
+}
+
 /* ============================== 设备表 ============================== */
 
-gateway_dev_t *gateway_dev_add(struct gateway_master *m, const var_t *obj)
+static gateway_dev_t *gateway_dev_add_impl(gateway_master_t *m, const var_t *obj)
 {
     gateway_dev_t dev;
     const char *s;
@@ -264,7 +290,12 @@ gateway_dev_t *gateway_dev_add(struct gateway_master *m, const var_t *obj)
     return slot;
 }
 
-int gateway_dev_bind(gateway_dev_t *dev, gateway_model_t *model)
+gateway_dev_t * gateway_dev_add(gateway_master_t *m, const var_t *obj)
+{
+    return gateway_dev_add_impl(m, obj);
+}
+
+static int gateway_dev_bind_impl(gateway_dev_t *dev, gateway_model_t *model)
 {
     uint32_t i;
 
@@ -286,7 +317,12 @@ int gateway_dev_bind(gateway_dev_t *dev, gateway_model_t *model)
     return GATEWAY_OK;
 }
 
-void gateway_dev_clear(gateway_dev_t *dev)
+int gateway_dev_bind(gateway_dev_t *dev, gateway_model_t *model)
+{
+    return gateway_dev_bind_impl(dev, model);
+}
+
+static void gateway_dev_clear_impl(gateway_dev_t *dev)
 {
     if (dev == NULL) {
         return;
@@ -299,7 +335,12 @@ void gateway_dev_clear(gateway_dev_t *dev)
     memset(dev, 0, sizeof(*dev));
 }
 
-gateway_dev_t *gateway_dev_find(const char *id)
+void gateway_dev_clear(gateway_dev_t *dev)
+{
+    gateway_dev_clear_impl(dev);
+}
+
+static gateway_dev_t *gateway_dev_find_impl(const char *id)
 {
     uint32_t i;
 
@@ -324,7 +365,12 @@ gateway_dev_t *gateway_dev_find(const char *id)
     return NULL;
 }
 
-uint8_t gateway_dev_online_count(void)
+gateway_dev_t * gateway_dev_find(const char *id)
+{
+    return gateway_dev_find_impl(id);
+}
+
+static uint8_t gateway_dev_online_count_impl(void)
 {
     uint32_t i;
     uint8_t n = 0U;
@@ -346,3 +392,10 @@ uint8_t gateway_dev_online_count(void)
     }
     return n;
 }
+
+uint8_t gateway_dev_online_count(void)
+{
+    return gateway_dev_online_count_impl();
+}
+
+

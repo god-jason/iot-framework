@@ -11,10 +11,12 @@
 
 /* ============================== 回调 ============================== */
 
-static int file_read(stream_t *s, void *buf, uint32_t len)
+static int file_read(stream_t *s, void *buf, uint32_t len, uint32_t timeout_ms)
 {
     file_stream_t *fs = (file_stream_t *)s;
     int32_t n;
+
+    (void)timeout_ms;                       /* 本地文件：不按超时等待 */
 
     if (fs == NULL || !fs->opened || fs->file == NULL || buf == NULL ||
         len == 0U) {
@@ -129,9 +131,4 @@ void file_stream_close(file_stream_t *fs)
     fs->file = NULL;
     fs->opened = false;
     fs->owns = false;
-}
-
-stream_t *file_stream_io(file_stream_t *fs)
-{
-    return (fs != NULL) ? &fs->base : NULL;
 }

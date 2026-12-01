@@ -1,4 +1,4 @@
-﻿/*
+/*
  * pc_shell.c - 主机平台 roshell 默认绑定（口令开启，与 STM32 绑定一致）
  *
  *   - 上电只启动一个监听任务，不创建 roshell 实例、不打印 banner；
@@ -104,7 +104,7 @@ static void pc_shell_rx_task(void *arg)
         }
 
         {
-            int n = stream_read(io, &ch, 1U);
+            int n = stream_read(io, &ch, 1U, 0U);
 
             if (n < 0) {
                 if (rs_shell_started(s_shell)) {

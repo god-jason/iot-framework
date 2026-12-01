@@ -10,6 +10,10 @@
 #include "test.h"
 #include "gateway.h"
 
+#include "ros.h"
+#include "var.h"
+#include "var_json.h"
+
 #include <string.h>
 #include <stdio.h>
 
@@ -56,21 +60,61 @@ static const char S_MODEL2[] =
 
 static void load_all(void)
 {
-    (void)gateway_init("/gw");
+    char sb[GATEWAY_JSON_MAX];
+    var_t root;
+    uint32_t i;
+    gateway_config_t cfg;
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.dir = "/gw";
+    (void)gateway_init(&cfg);
     gateway_set_report_period(30000U);
     gateway_set_report_max_points(2U);
-    TF_CHECK_INT(gateway_load_links_json(S_LINKS,
-                                         (uint32_t)(sizeof(S_LINKS) - 1U)),
-                 GATEWAY_OK);
-    TF_CHECK_INT(gateway_load_devices_json(S_DEVICES,
-                                      (uint32_t)(sizeof(S_DEVICES) - 1U)),
-                 GATEWAY_OK);
-    TF_CHECK_INT(gateway_load_model_json("m1", S_MODEL1,
-                                    (uint32_t)(sizeof(S_MODEL1) - 1U),
-                                    "dev-1"), GATEWAY_OK);
-    TF_CHECK_INT(gateway_load_model_json("m2", S_MODEL2,
-                                    (uint32_t)(sizeof(S_MODEL2) - 1U),
-                                    "dev-2"), GATEWAY_OK);
+
+    /* 1) 主站/连接 */
+    var_init(&root);
+    TF_CHECK(var_from_json_ex(S_LINKS, &root, sb, sizeof(sb)));
+    TF_CHECK(root.type == VAR_ARRAY);
+    for (i = 0U; i < var_array_size(&root); i++) {
+        TF_CHECK(gateway_master_add(var_array_get(&root, i)) != NULL);
+    }
+    var_free(&root);
+
+    /* 2) 设备表 */
+    var_init(&root);
+    TF_CHECK(var_from_json_ex(S_DEVICES, &root, sb, sizeof(sb)));
+    TF_CHECK(root.type == VAR_ARRAY);
+    for (i = 0U; i < var_array_size(&root); i++) {
+        const var_t *it = var_array_get(&root, i);
+        const var_t *lv = var_object_get(it, "link_id");
+        const char *link_id =
+            (lv != NULL && lv->type == VAR_STRING) ? lv->value.s : NULL;
+        gateway_master_t *m =
+            (link_id != NULL) ? gateway_master_find(link_id) : NULL;
+
+        if (m == NULL) {
+            m = gateway_master_at(0U);
+        }
+        TF_CHECK(m != NULL);
+        TF_CHECK(gateway_dev_add(m, it) != NULL);
+    }
+    var_free(&root);
+
+    /* 3) 物模型 + 绑定 */
+    var_init(&root);
+    TF_CHECK(var_from_json_ex(S_MODEL1, &root, sb, sizeof(sb)));
+    TF_CHECK(gateway_model_from_var("m1", &root) != NULL);
+    var_free(&root);
+
+    var_init(&root);
+    TF_CHECK(var_from_json_ex(S_MODEL2, &root, sb, sizeof(sb)));
+    TF_CHECK(gateway_model_from_var("m2", &root) != NULL);
+    var_free(&root);
+
+    TF_CHECK_INT(gateway_dev_bind(gateway_dev_find("dev-1"),
+                                  gateway_model_find("m1")), GATEWAY_OK);
+    TF_CHECK_INT(gateway_dev_bind(gateway_dev_find("dev-2"),
+                                  gateway_model_find("m2")), GATEWAY_OK);
 }
 
 void ut_gateway(void)
@@ -258,4 +302,73 @@ void ut_gateway(void)
     }
 
     tf_end();
+}
+
+/* ============================== 并发与锁 ============================== */
+
+static volatile uint32_t s_stop;
+static volatile uint32_t s_poll_runs;
+static volatile uint32_t s_load_runs;
+static ros_task_t s_poll_task;
+static ros_task_t s_load_task;
+static uint8_t s_poll_stack[3072];
+static uint8_t s_load_stack[3072];
+
+/* 采集线程：不停轮询（模拟网关主线程） */
+static void conc_poll_entry(void *arg)
+{
+    (void)arg;
+    while (s_stop == 0U) {
+        (void)gateway_poll_once(NULL);
+        s_poll_runs++;
+        ros_yield();
+    }
+    ros_task_exit();
+}
+
+/* 命令线程：不停重载配置（释放并重建主站/设备/物模型） */
+static void conc_load_entry(void *arg)
+{
+    char sb[GATEWAY_JSON_MAX];
+    var_t root;
+    uint32_t i;
+
+    (void)arg;
+    while (s_stop == 0U) {
+        gateway_master_reset();
+        gateway_model_reset();
+
+        var_init(&root);
+        if (var_from_json_ex(S_LINKS, &root, sb, sizeof(sb))) {
+            for (i = 0U; i < var_array_size(&root); i++) {
+                (void)gateway_master_add(var_array_get(&root, i));
+            }
+            var_free(&root);
+        }
+
+        var_init(&root);
+        if (var_from_json_ex(S_DEVICES, &root, sb, sizeof(sb))) {
+            for (i = 0U; i < var_array_size(&root); i++) {
+                const var_t *it = var_array_get(&root, i);
+                gateway_master_t *m = gateway_master_at(0U);
+
+                if (m != NULL) {
+                    (void)gateway_dev_add(m, it);
+                }
+            }
+            var_free(&root);
+        }
+
+        var_init(&root);
+        if (var_from_json_ex(S_MODEL1, &root, sb, sizeof(sb))) {
+            (void)gateway_model_from_var("m1", &root);
+            var_free(&root);
+            (void)gateway_dev_bind(gateway_dev_find("dev-1"),
+                                   gateway_model_find("m1"));
+        }
+
+        s_load_runs++;
+        ros_yield();
+    }
+    ros_task_exit();
 }

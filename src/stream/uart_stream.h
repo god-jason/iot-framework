@@ -2,8 +2,8 @@
  * uart_stream.h - 串口字节流（hal_uart 适配）
  *
  * 把 hal_uart 句柄包装成 stream_t：
- *   - 读：先按 timeout_ms 等首个字节（0 = 非阻塞探测），拿到后再把
- *         接收环形缓冲里已有的字节尽力取满，返回本次读到的字节数；
+ *   - 读：按 stream_read 传入的 timeout 等首个字节（0 = 只取接收环形
+ *         缓冲里的数据），拿到后再把已就绪的字节尽力取满；
  *   - 写：hal_uart_transmit（阻塞到发完或超时）；
  *   - 关：仅当串口由本对象建立时才 hal_uart_deinit。
  *
@@ -34,12 +34,12 @@ typedef struct {
     hal_uart_t *uart;         /* 指向的串口句柄（自有或外部嵌入） */
     hal_uart_t  owned;        /* uart_stream_open 时使用 */
     bool        owns;         /* close 时是否 hal_uart_deinit */
-    uint32_t    timeout_ms;   /* 首字节等待上限（0 = 非阻塞） */
+    uint32_t    timeout_ms;   /* 写超时（毫秒） */
     bool        opened;
 } uart_stream_t;
 
 /*
- * 按配置初始化串口并绑定；timeout_ms 为默认读超时。
+ * 按配置初始化串口并绑定；timeout_ms 为写超时。
  * 返回 0 成功；-1 参数非法或 hal_uart_init 失败。
  */
 int  uart_stream_open(uart_stream_t *us, const hal_uart_config_t *cfg,
@@ -48,21 +48,15 @@ int  uart_stream_open(uart_stream_t *us, const hal_uart_config_t *cfg,
 /*
  * 直接嵌入一个已经初始化好的串口句柄：
  *   - 不接管所有权，uart_stream_close() 只解绑；
- *   - timeout_ms 为默认读超时（0 = 非阻塞）。
+ *   - timeout_ms 为写超时。
  */
 int  uart_stream_attach(uart_stream_t *us, hal_uart_t *uart,
                         uint32_t timeout_ms);
-
-/* 调整读超时（影响 stream_read 首字节的等待时长） */
-void uart_stream_set_timeout(uart_stream_t *us, uint32_t timeout_ms);
 
 bool uart_stream_opened(const uart_stream_t *us);
 
 /* 关闭（可重复调用）；外部嵌入的串口只解绑不反初始化 */
 void uart_stream_close(uart_stream_t *us);
-
-/* 取 stream_t 接口 */
-stream_t *uart_stream_io(uart_stream_t *us);
 
 #ifdef __cplusplus
 }

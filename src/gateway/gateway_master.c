@@ -27,20 +27,30 @@ static void masters_ensure(void)
 
 /* ============================== 表访问 ============================== */
 
-uint32_t gateway_master_count(void)
+static uint32_t gateway_master_count_impl(void)
 {
     masters_ensure();
     return vec_size(&s_masters);
 }
 
-gateway_master_t *gateway_master_at(uint32_t index)
+uint32_t gateway_master_count(void)
+{
+    return gateway_master_count_impl();
+}
+
+static gateway_master_t *gateway_master_at_impl(uint32_t index)
 {
     gateway_master_t **pp = (gateway_master_t **)vec_at(&s_masters, index);
 
     return (pp != NULL) ? *pp : NULL;
 }
 
-gateway_master_t *gateway_master_find(const char *id)
+gateway_master_t * gateway_master_at(uint32_t index)
+{
+    return gateway_master_at_impl(index);
+}
+
+static gateway_master_t *gateway_master_find_impl(const char *id)
 {
     uint32_t i;
 
@@ -57,9 +67,14 @@ gateway_master_t *gateway_master_find(const char *id)
     return NULL;
 }
 
+gateway_master_t * gateway_master_find(const char *id)
+{
+    return gateway_master_find_impl(id);
+}
+
 /* ============================== 增删 ============================== */
 
-gateway_master_t *gateway_master_add(const var_t *obj)
+static gateway_master_t *gateway_master_add_impl(const var_t *obj)
 {
     gateway_master_t *m;
     int rc;
@@ -98,7 +113,12 @@ gateway_master_t *gateway_master_add(const var_t *obj)
     return m;
 }
 
-int gateway_master_open_all(void)
+gateway_master_t * gateway_master_add(const var_t *obj)
+{
+    return gateway_master_add_impl(obj);
+}
+
+static int gateway_master_open_all_impl(void)
 {
     uint32_t i;
     uint32_t opened = 0U;
@@ -130,7 +150,12 @@ int gateway_master_open_all(void)
     return GATEWAY_OK;
 }
 
-void gateway_master_close_all(void)
+int gateway_master_open_all(void)
+{
+    return gateway_master_open_all_impl();
+}
+
+static void gateway_master_close_all_impl(void)
 {
     uint32_t i;
 
@@ -143,7 +168,12 @@ void gateway_master_close_all(void)
     }
 }
 
-void gateway_master_reset(void)
+void gateway_master_close_all(void)
+{
+    gateway_master_close_all_impl();
+}
+
+static void gateway_master_reset_impl(void)
 {
     uint32_t i;
 
@@ -164,9 +194,14 @@ void gateway_master_reset(void)
     vec_clear(&s_masters);
 }
 
+void gateway_master_reset(void)
+{
+    gateway_master_reset_impl();
+}
+
 /* ============================== 读写 ============================== */
 
-int gateway_master_read(gateway_master_t *m, uint8_t addr, uint8_t reg, uint16_t start,
+static int gateway_master_read_impl(gateway_master_t *m, uint8_t addr, uint8_t reg, uint16_t start,
                    uint16_t count, uint16_t *regs, uint8_t *bits)
 {
     if (m == NULL) {
@@ -188,7 +223,13 @@ int gateway_master_read(gateway_master_t *m, uint8_t addr, uint8_t reg, uint16_t
     }
 }
 
-int gateway_master_write_reg(gateway_master_t *m, uint8_t addr, uint16_t reg_addr,
+int gateway_master_read(gateway_master_t *m, uint8_t addr, uint8_t reg, uint16_t start,
+                   uint16_t count, uint16_t *regs, uint8_t *bits)
+{
+    return gateway_master_read_impl(m, addr, reg, start, count, regs, bits);
+}
+
+static int gateway_master_write_reg_impl(gateway_master_t *m, uint8_t addr, uint16_t reg_addr,
                         uint16_t value)
 {
     if (m == NULL) {
@@ -197,3 +238,11 @@ int gateway_master_write_reg(gateway_master_t *m, uint8_t addr, uint16_t reg_add
     modbus_master_set_address(&m->mb, addr);
     return modbus_master_write_reg(&m->mb, reg_addr, value);
 }
+
+int gateway_master_write_reg(gateway_master_t *m, uint8_t addr, uint16_t reg_addr,
+                        uint16_t value)
+{
+    return gateway_master_write_reg_impl(m, addr, reg_addr, value);
+}
+
+

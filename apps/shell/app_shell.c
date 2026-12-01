@@ -1,4 +1,4 @@
-﻿/*
+/*
  * app_shell.c - PC 标准控制台进入 roshell（stdin/stdout，口令开启）
  *
  * 本文件强定义 rs_platform_start()，覆盖平台层弱默认实现
@@ -105,7 +105,7 @@ static void stdio_shell_rx_task(void *arg)
 
         {
             uint8_t chunk[128];
-            int n = stream_read(io, chunk, (uint32_t)sizeof(chunk));
+            int n = stream_read(io, chunk, (uint32_t)sizeof(chunk), 0U);
             int i;
 
             if (n < 0) {

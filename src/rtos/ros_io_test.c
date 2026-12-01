@@ -13,11 +13,13 @@ static uint32_t s_out_len;
 static const char *s_in = "abc";
 static uint32_t s_in_pos;
 
-static int fake_read(stream_t *io, void *buf, uint32_t len)
+static int fake_read(stream_t *io, void *buf, uint32_t len,
+                     uint32_t timeout_ms)
 {
     uint32_t left = (uint32_t)strlen(s_in) - s_in_pos;
 
     (void)io;
+    (void)timeout_ms;
     if (left == 0U) {
         return 0;
     }
@@ -48,7 +50,12 @@ static int fake_close(stream_t *io)
     return 0;
 }
 
-static stream_t s_fake = { fake_read, fake_write, fake_close, NULL };
+static stream_t s_fake = {
+    .read = fake_read,
+    .write = fake_write,
+    .close = fake_close,
+    .user = NULL,
+};
 
 static void io_task_entry(void *arg)
 {
@@ -77,14 +84,14 @@ void ut_io(void)
     s_in_pos = 0U;
     {
         char b[8];
-        int n = stream_read(&s_fake, b, 2U);
+        int n = stream_read(&s_fake, b, 2U, 0U);
 
         TF_CHECK_INT(n, 2);
         TF_CHECK(n == 2 && memcmp(b, "ab", 2) == 0);
-        n = stream_read(&s_fake, b, (uint32_t)sizeof(b));
+        n = stream_read(&s_fake, b, (uint32_t)sizeof(b), 0U);
         TF_CHECK_INT(n, 1);
         TF_CHECK(n == 1 && b[0] == 'c');
-        TF_CHECK_INT(stream_read(&s_fake, b, 1U), 0);   /* 已读完 */
+        TF_CHECK_INT(stream_read(&s_fake, b, 1U, 0U), 0);   /* 已读完 */
     }
 
     /* null io：丢弃输出、无输入 */
@@ -92,7 +99,7 @@ void ut_io(void)
     {
         char b[1];
 
-        TF_CHECK_INT(stream_read(ros_io_null(), b, 1U), 0);
+        TF_CHECK_INT(stream_read(ros_io_null(), b, 1U, 0U), 0);
     }
 
     /* 当前任务 stdio 绑定（ut_ros 之后调度器已停止，任务上下文可能仍在） */

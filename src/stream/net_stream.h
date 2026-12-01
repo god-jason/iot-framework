@@ -2,7 +2,8 @@
  * net_stream.h - TCP 网络字节流（net_* 适配）
  *
  * 把一条 TCP 连接包装成 stream_t：
- *   - 读：net_recv（带接收超时），无数据返回 0，断开返回 -1；
+ *   - 读：net_recv，超时由 stream_read 的 timeout 参数决定
+ *         （0 = 只取已缓存数据），无数据返回 0，断开返回 -1；
  *   - 写：net_send 循环发满（处理短写）；
  *   - 关：仅当连接由本对象建立时才 net_close。
  *
@@ -29,31 +30,23 @@ typedef struct {
     net_sock_t *sock;         /* 指向的连接（自有或外部嵌入） */
     net_sock_t  owned;        /* net_stream_open 时使用 */
     bool        owns;         /* close 时是否需要 net_close */
-    uint32_t    timeout_ms;   /* 读超时（毫秒，0 = 非阻塞探测） */
     bool        opened;
 } net_stream_t;
 
-/* 建立 TCP 连接；conn_timeout_ms 为连接超时，读超时默认同值 */
+/* 建立 TCP 连接；conn_timeout_ms 为连接超时 */
 int  net_stream_open(net_stream_t *ns, const char *host, uint16_t port,
                      uint32_t conn_timeout_ms);
 
 /*
  * 直接嵌入一个已经建立好的连接：
- *   - 不接管所有权，net_stream_close() 只解绑；
- *   - timeout_ms 为后续读超时（0 表示非阻塞探测）。
+ *   - 不接管所有权，net_stream_close() 只解绑。
  */
-int  net_stream_attach(net_stream_t *ns, net_sock_t *sock, uint32_t timeout_ms);
-
-/* 单独设置读超时（影响 stream_read 的等待时长） */
-void net_stream_set_timeout(net_stream_t *ns, uint32_t recv_timeout_ms);
+int  net_stream_attach(net_stream_t *ns, net_sock_t *sock);
 
 bool net_stream_opened(const net_stream_t *ns);
 
 /* 关闭（可重复调用）；外部嵌入的连接只解绑不关闭 */
 void net_stream_close(net_stream_t *ns);
-
-/* 取 stream_t 接口 */
-stream_t *net_stream_io(net_stream_t *ns);
 
 #ifdef __cplusplus
 }

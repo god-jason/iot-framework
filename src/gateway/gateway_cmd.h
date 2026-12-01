@@ -1,7 +1,7 @@
 /*
  * gateway_cmd.h - 网关调试命令注册
  *
- *   gw status / load / sample / poll / dump / report / start / stop
+ *   gw status / load / poll / dump / report / start / stop
  */
 
 #ifndef GATEWAY_CMD_H

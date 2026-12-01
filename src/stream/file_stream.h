@@ -57,9 +57,6 @@ bool file_stream_eof(const file_stream_t *fs);
 /* 关闭（可重复调用）；仅当由本对象打开时才真正 vfs_close */
 void file_stream_close(file_stream_t *fs);
 
-/* 取 stream_t 接口（用于 stream_read/write/puts 等） */
-stream_t *file_stream_io(file_stream_t *fs);
-
 #ifdef __cplusplus
 }
 #endif

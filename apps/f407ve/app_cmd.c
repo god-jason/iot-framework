@@ -21,6 +21,7 @@
  */
 
 #include "app_cmd.h"
+#include "app_gateway.h"
 #include "roshell_cmd.h"
 #include "config_cmd.h"
 #include "datetime_cmd.h"
@@ -57,7 +58,8 @@ void app_cmd_register(void)
     /* 传输命令 */
     (void)ymodem_cmd_register();        /* rz / sz */
 
-    /* 采集网关 */
+    /* 采集网关：先注册 JSON loader，命令里 gw load 才能生效 */
+    (void)app_gateway_init();
     (void)gateway_cmd_register();            /* gw status/load/poll/report */
 
     /* 应用模块命令 */

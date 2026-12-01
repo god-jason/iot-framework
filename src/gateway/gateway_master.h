@@ -21,7 +21,6 @@
 #include "vec.h"
 #include "gateway_config.h"
 #include "gateway_link.h"
-#include "gateway_dev.h"
 #include "modbus_master.h"
 
 #ifdef __cplusplus

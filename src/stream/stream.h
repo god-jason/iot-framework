@@ -6,8 +6,11 @@
  * shell、协议引擎（ymodem）、JSON 流式接口等复用。
  *
  * 回调约定：
- *   read  : >0 实际读到的字节数；0 暂时无数据（或对端暂无数据）；
- *           <0 输入关闭 / 错误（调用方视为 EOF）
+ *   read  : >0 实际读到的字节数；0 超时/暂无数据；<0 输入关闭 / 错误
+ *           （调用方视为 EOF）。timeout_ms 控制等待：
+ *             0           不等待，只取流内已缓存/已就绪的数据；
+ *             STREAM_WAIT_FOREVER  永久等待；
+ *             其余        最长等待的毫秒数。
  *   write : 返回写入字节数；<0 失败
  *   close : 释放底层资源；可为 NULL，表示无需关闭
  *
@@ -32,34 +35,41 @@ extern "C" {
 #ifndef STREAM_PRINT_MAX
 #define STREAM_PRINT_MAX    192U
 #endif
+
 #ifndef STREAM_LINE_MAX
 #define STREAM_LINE_MAX     128U
+#endif
+
+#ifndef STREAM_WAIT_FOREVER
+#define STREAM_WAIT_FOREVER 0xFFFFFFFF // 永久等待
+#endif
+
+#ifndef STREAM_NO_WAIT
+#define STREAM_NO_WAIT      0U // 不等待
 #endif
 
 typedef struct stream stream_t;
 
 struct stream {
-    int  (*read)(stream_t *s, void *buf, uint32_t len);
+    void *user;                        /* 实现私有上下文，可为 NULL */
+    int  (*read)(stream_t *s, void *buf, uint32_t len, uint32_t timeout_ms);
     int  (*write)(stream_t *s, const void *buf, uint32_t len);
     int  (*close)(stream_t *s);        /* 可为 NULL */
-    void *user;                        /* 实现私有上下文，可为 NULL */
-    /*
-     * 可选：运行时调整"读等待超时"（毫秒）。
-     * 为 NULL 表示该流不支持动态调整（调用方只能沿用创建时的超时值）。
-     * 典型用途：Modbus RTU 需要"首字节用响应超时、后续字节用 3.5T 帧间隔"。
-     */
-    int  (*set_timeout)(stream_t *s, uint32_t timeout_ms);
 };
 
 /* ============================== 基本读写（inline） ============================== */
 
-/* 读最多 len 字节；返回 >0 字节数、0 无数据、<0 失败/关闭 */
-static inline int stream_read(stream_t *s, void *buf, uint32_t len)
+/*
+ * 读最多 len 字节；返回 >0 字节数、0 超时/无数据、<0 失败/关闭。
+ * timeout_ms：0 = 不等待；STREAM_WAIT_FOREVER = 永久等待；其余为毫秒数。
+ */
+static inline int stream_read(stream_t *s, void *buf, uint32_t len,
+                              uint32_t timeout_ms)
 {
     if (s == NULL || s->read == NULL || buf == NULL || len == 0U) {
         return -1;
     }
-    return s->read(s, buf, len);
+    return s->read(s, buf, len, timeout_ms);
 }
 
 /* 写 len 字节；返回写入字节数，<0 失败 */
@@ -72,18 +82,6 @@ static inline int stream_write(stream_t *s, const void *buf, uint32_t len)
         return 0;
     }
     return s->write(s, buf, len);
-}
-
-/*
- * 调整流的读等待超时（毫秒）。
- * 流未实现 set_timeout 时返回 -1（调用方应视为"超时不可调"）。
- */
-static inline int stream_set_timeout(stream_t *s, uint32_t timeout_ms)
-{
-    if (s == NULL || s->set_timeout == NULL) {
-        return -1;
-    }
-    return s->set_timeout(s, timeout_ms);
 }
 
 /* 原样输出字符串（不追加换行）；返回写入字节数，<0 失败 */

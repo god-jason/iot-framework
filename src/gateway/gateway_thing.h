@@ -96,20 +96,14 @@ typedef struct {
 
 gateway_model_t *gateway_model_find(const char *model_id);
 
-/* 解析物模型 JSON；同 id 已存在时覆盖其内容，返回模型指针；失败返回 NULL */
-gateway_model_t *gateway_model_load(const char *model_id, const char *json, uint32_t len);
-
 /*
- * 从已解析的 var_t 建立模型（不接管 root 的所有权，调用方负责 var_free）。
- * 文本与文件两条加载路径共用这一份实现。
+ * 从 var_t（已解析的中间表示）建立模型；同 id 已存在时覆盖其内容，
+ * 返回模型指针；失败返回 NULL。
+ *
+ * 文本/文件/二进制三条加载路径最终都汇聚到这里：app 层负责
+ * 把 JSON 或 config 字节流反序列化成 var_t，核心层不再做 IO。
  */
 gateway_model_t *gateway_model_from_var(const char *product_id, const var_t *root);
-
-/*
- * 从文件读取物模型：内部走 var_json_file 的 var_from_json_file()
- * （VFS 读文件 + var 解析），字符串落在调用方传入的内存池里。
- */
-gateway_model_t *gateway_model_load_file(const char *product_id, const char *path);
 
 /* 引用计数 -1；归零时从池中删除并释放 */
 void gateway_model_release(gateway_model_t *model);

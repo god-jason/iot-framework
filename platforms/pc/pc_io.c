@@ -59,9 +59,11 @@ static bool pc_io_stdin_ready(void)
 #endif
 }
 
-static int pc_io_read(stream_t *io, void *buf, uint32_t len)
+static int pc_io_read(stream_t *io, void *buf, uint32_t len,
+                      uint32_t timeout_ms)
 {
     (void)io;
+    (void)timeout_ms;               /* 主机 stdio 始终非阻塞探测 */
     if (buf == NULL || len == 0U) {
         return -1;
     }

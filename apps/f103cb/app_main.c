@@ -18,6 +18,7 @@
 #include "app_device.h"
 #include "app_master.h"
 #include "app_modbus.h"
+#include "app_term.h"
 #include "app_uart.h"
 #include "ros.h"
 #include "version.h"
@@ -36,6 +37,12 @@ void app_main(void *arg)
     app_device_init();
     (void)app_master_init();
     app_modbus_init();
+
+    /* 启动 UART1 终端（与 Modbus RTU 共用 UART1 9600）
+     * 失败不影响主流程，只是没了命令行界面 */
+    if (app_term_init(app_uart_console()) != 0) {
+        ros_puts("app: term init failed");
+    }
 
     for (;;) {
         ros_sleep_ms(1000U);

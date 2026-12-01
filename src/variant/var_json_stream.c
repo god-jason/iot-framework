@@ -243,7 +243,7 @@ bool var_from_json_stream(stream_t *in, var_t *out, char *strbuf,
 
     for (;;) {
         uint8_t c;
-        int n = stream_read(in, &c, 1U);
+        int n = stream_read(in, &c, 1U, 0U);
 
         if (n <= 0) {
             break;                          /* EOF / 暂无数据 */

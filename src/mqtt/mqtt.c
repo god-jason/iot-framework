@@ -44,9 +44,8 @@ static int mqtt_read_full(mqtt_client_t *c, uint8_t *buf, uint32_t len,
 {
     uint32_t got = 0U;
 
-    net_stream_set_timeout(&c->stream, timeout_ms);
     while (got < len) {
-        int n = stream_read(&c->stream.base, &buf[got], len - got);
+        int n = stream_read(&c->stream.base, &buf[got], len - got, timeout_ms);
 
         if (n > 0) {
             got += (uint32_t)n;
@@ -265,7 +264,7 @@ int mqtt_connect(mqtt_client_t *c, const char *host, uint16_t port,
     if (rc != NET_OK) {
         return rc;
     }
-    rc = net_stream_attach(&c->stream, &c->sock, timeout_ms);
+    rc = net_stream_attach(&c->stream, &c->sock);
     if (rc != 0) {
         (void)net_close(&c->sock);
         return rc;

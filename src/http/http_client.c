@@ -1,4 +1,4 @@
-﻿/*
+/*
  * http_client.c - 通用 HTTP/1.1 客户端（GET / POST / 文件下载）
  *
  * 运行在 net 的流式接口之上；ML307 等模组目标改编译模组原生实现
@@ -118,7 +118,7 @@ static int http_request(const char *method, const char *url,
     if (rc != NET_OK) {
         return rc;
     }
-    rc = net_stream_attach(&stream, &sock, timeout_ms);
+    rc = net_stream_attach(&stream, &sock);
     if (rc != 0) {
         (void)net_close(&sock);
         return NET_ERR_IO;
@@ -185,7 +185,7 @@ static int http_request(const char *method, const char *url,
     while (hlen < sizeof(header) - 1U) {
         char c;
 
-        rc = stream_read(&stream.base, &c, 1U);
+        rc = stream_read(&stream.base, &c, 1U, timeout_ms);
         if (rc <= 0) {
             rc = NET_ERR_IO;
             goto close_stream;
@@ -208,7 +208,7 @@ static int http_request(const char *method, const char *url,
         uint32_t received = 0U;
 
         for (;;) {
-            rc = stream_read(&stream.base, chunk, sizeof(chunk));
+            rc = stream_read(&stream.base, chunk, sizeof(chunk), timeout_ms);
             if (rc < 0) {
                 break;              /* 对端关闭：响应体结束 */
             }

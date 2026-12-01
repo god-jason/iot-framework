@@ -5,19 +5,20 @@
  *   - TCP：MBAP 头 6 字节，再按长度域补齐剩余字节（长度域 = unit + PDU）；
  *   - RTU：首字节等到响应超时，之后按字节间隔（3.5 字符时间）判定帧尾。
  *
- * 依赖流的可选能力 set_timeout：读后续字节时把等待时间切到帧间隔，
- * 读完整帧后恢复为响应超时；流未实现该能力时退化为"沿用流当前超时"。
+ * 等待时间直接通过 stream_read 的 timeout 参数传入：首字节用响应超时，
+ * 后续字节用帧间隔，不再依赖流的动态超时设置。
  */
 
 #include "modbus.h"
 
 /* 读满 len 字节；0 成功，负值失败（超时或读错） */
-static int read_exact(stream_t *io, uint8_t *buf, uint32_t len)
+static int read_exact(stream_t *io, uint8_t *buf, uint32_t len,
+                      uint32_t timeout_ms)
 {
     uint32_t got = 0U;
 
     while (got < len) {
-        int n = stream_read(io, buf + got, len - got);
+        int n = stream_read(io, buf + got, len - got, timeout_ms);
 
         if (n > 0) {
             got += (uint32_t)n;
@@ -68,15 +69,14 @@ int modbus_read_frame(modbus_mode_e mode, stream_t *io, uint8_t *rx, uint32_t ca
         uint32_t need;
 
         /* MBAP 头 6 字节：tid(2) + pid(2) + len(2) */
-        (void)stream_set_timeout(io, timeout_ms);
-        if (read_exact(io, rx, 6U) != 0) {
+        if (read_exact(io, rx, 6U, timeout_ms) != 0) {
             return MODBUS_ERR_TRANSPORT;
         }
         need = 6U + modbus_get_be16(&rx[4]);       /* 长度域 = unit + PDU */
         if (need > cap || need < 6U) {
             return MODBUS_ERR_TRANSPORT;           /* 长度域非法 */
         }
-        if (need > 6U && read_exact(io, rx + 6U, need - 6U) != 0) {
+        if (need > 6U && read_exact(io, rx + 6U, need - 6U, timeout_ms) != 0) {
             return MODBUS_ERR_TRANSPORT;
         }
         *out_len = need;
@@ -84,16 +84,14 @@ int modbus_read_frame(modbus_mode_e mode, stream_t *io, uint8_t *rx, uint32_t ca
     }
 
     /* RTU：首字节用响应超时，后续字节用帧间隔判帧尾 */
-    (void)stream_set_timeout(io, timeout_ms);
-    n = stream_read(io, rx, 1U);
+    n = stream_read(io, rx, 1U, timeout_ms);
     if (n <= 0) {
         return MODBUS_ERR_TRANSPORT;
     }
     len = 1U;
 
-    (void)stream_set_timeout(io, gap_ms);
     while (len < cap) {
-        n = stream_read(io, rx + len, 1U);
+        n = stream_read(io, rx + len, 1U, gap_ms);
         if (n < 0) {
             return MODBUS_ERR_TRANSPORT;
         }
@@ -102,7 +100,6 @@ int modbus_read_frame(modbus_mode_e mode, stream_t *io, uint8_t *rx, uint32_t ca
         }
         len++;
     }
-    (void)stream_set_timeout(io, timeout_ms);      /* 恢复响应超时 */
 
     if (len < 4U) {
         return MODBUS_ERR_FRAME;                   /* 至少 地址+功能码+CRC */

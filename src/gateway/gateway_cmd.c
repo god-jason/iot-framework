@@ -2,8 +2,7 @@
  * gateway_cmd.c - 网关调试命令
  *
  *   gw status            主站/设备/值表概览
- *   gw load [dir]        从 MFS 重新加载主站、设备与物模型
- *   gw sample            写入内置示例 JSON
+ *   gw load [dir]        重新加载主站、设备与物模型（读目录下的 JSON）
  *   gw poll [dev]        立即采集一次并打印结果
  *   gw dump [dev]        打印缓存中的值与质量
  *   gw report [all]      立即上报（all = 忽略变化阈值）
@@ -135,16 +134,8 @@ static int gateway_cmd_handler(roshell_t *rs, int argc, char **argv,
         return 0;
     }
 
-    if (str_icmp(sub, "sample")) {
-        rc = gateway_write_sample();
-        ros_printf("gw: sample %s (%d)\n",
-                   (rc == GATEWAY_OK) ? "written" : "failed", rc);
-        return (rc == GATEWAY_OK) ? 0 : -1;
-    }
-
     if (str_icmp(sub, "load")) {
-        (void)gateway_init(arg);                /* arg 为目录，可为 NULL */
-        gateway_master_close_all();
+        (void)gateway_master_close_all();
         rc = gateway_load();
         if (rc == GATEWAY_OK || rc == GATEWAY_ERR_MODEL) {
             ros_printf("gw: loaded %u masters, %u models%s\n",
@@ -161,7 +152,7 @@ static int gateway_cmd_handler(roshell_t *rs, int argc, char **argv,
 
     if (str_icmp(sub, "poll")) {
         if (!gateway_loaded()) {
-            ros_puts("gw: not loaded (gw load | gw sample)");
+            ros_puts("gw: not loaded (gw load)");
             return -1;
         }
         if (gateway_master_open_all() != GATEWAY_OK) {
@@ -206,13 +197,13 @@ static int gateway_cmd_handler(roshell_t *rs, int argc, char **argv,
         return 0;
     }
 
-    ros_puts("usage: gw status|load [dir]|sample|poll [dev]|dump [dev]|"
+    ros_puts("usage: gw status|load [dir]|poll [dev]|dump [dev]|"
              "report [all]|start|stop");
     return -1;
 }
 
 static const rs_cmd_t s_gateway_def = {
-    "gw", "gateway: status/load/sample/poll/dump/report/start/stop",
+    "gw", "gateway: status/load/poll/dump/report/start/stop",
     NULL, NULL, NULL, 0U, gateway_cmd_handler, NULL, NULL, NULL, NULL
 };
 

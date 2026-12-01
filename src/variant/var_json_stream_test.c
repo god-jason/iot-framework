@@ -19,10 +19,13 @@ typedef struct {
     uint32_t    out_len;
 } memio_t;
 
-static int memio_read(stream_t *io, void *buf, uint32_t len)
+static int memio_read(stream_t *io, void *buf, uint32_t len,
+                      uint32_t timeout_ms)
 {
     memio_t *m = (memio_t *)io->user;
     uint32_t n = 0U;
+
+    (void)timeout_ms;
 
     while (n < len && m->in_pos < m->in_len) {
         ((char *)buf)[n++] = m->in[m->in_pos++];
@@ -64,7 +67,6 @@ void ut_var_json_stream(void)
     io.write = memio_write;
     io.close = NULL;
     io.user = &m;
-    io.set_timeout = NULL;
 
     /* 流式输出与整串输出逐字节一致 */
     n = var_to_json_stream(&obj, &io);

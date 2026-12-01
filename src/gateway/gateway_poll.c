@@ -28,7 +28,7 @@ static uint32_t now_sec(void)
 
 /* ============================== 单设备采集 ============================== */
 
-void gateway_poll_device(gateway_dev_t *dev)
+static void gateway_poll_device_impl(gateway_dev_t *dev)
 {
     const gateway_model_t *m;
     gateway_master_t *master;
@@ -124,9 +124,14 @@ void gateway_poll_device(gateway_dev_t *dev)
     dev->next_due = ros_tick_get() + period;
 }
 
+void gateway_poll_device(gateway_dev_t *dev)
+{
+    gateway_poll_device_impl(dev);
+}
+
 /* ============================== 遍历 ============================== */
 
-int gateway_poll_run(const char *dev_id)
+static int gateway_poll_run_impl(const char *dev_id)
 {
     uint32_t i;
     int ok = 0;
@@ -165,7 +170,12 @@ int gateway_poll_run(const char *dev_id)
     return found ? ok : GATEWAY_ERR_NODEV;
 }
 
-void gateway_poll_mark_dirty(const char *dev_id, bool force)
+int gateway_poll_run(const char *dev_id)
+{
+    return gateway_poll_run_impl(dev_id);
+}
+
+static void gateway_poll_mark_dirty_impl(const char *dev_id, bool force)
 {
     uint32_t i;
 
@@ -202,39 +212,90 @@ void gateway_poll_mark_dirty(const char *dev_id, bool force)
     }
 }
 
+void gateway_poll_mark_dirty(const char *dev_id, bool force)
+{
+    gateway_poll_mark_dirty_impl(dev_id, force);
+}
+
 /* ============================== 调度任务 ============================== */
+
+/*
+ * 找出一个到期的设备（调用方持有锁），把它的 id 拷到 buf。
+ * 返回 0 表示当前没有到期设备。
+ */
+static uint32_t next_due_device(char *buf, uint32_t cap)
+{
+    uint32_t now = ros_tick_get();
+    uint32_t i;
+
+    for (i = 0U; i < gateway_master_count(); i++) {
+        gateway_master_t *m = gateway_master_at(i);
+        uint32_t k;
+
+        if (m == NULL) {
+            continue;
+        }
+        for (k = 0U; k < vec_size(&m->devs); k++) {
+            gateway_dev_t *dev = (gateway_dev_t *)vec_at(&m->devs, k);
+
+            if (dev == NULL || dev->disabled) {
+                continue;
+            }
+            if ((int32_t)(now - dev->next_due) >= 0) {
+                str_copy(buf, cap, dev->id);
+                return 1U;
+            }
+        }
+    }
+    return 0U;
+}
+
+/* 按 id 采集设备（调用方持有锁）：避免用可能已失效的设备指针 */
+static void poll_device_by_id(const char *dev_id)
+{
+    uint32_t i;
+
+    for (i = 0U; i < gateway_master_count(); i++) {
+        gateway_master_t *m = gateway_master_at(i);
+        uint32_t k;
+
+        if (m == NULL) {
+            continue;
+        }
+        for (k = 0U; k < vec_size(&m->devs); k++) {
+            gateway_dev_t *dev = (gateway_dev_t *)vec_at(&m->devs, k);
+
+            if (dev == NULL || strcmp(dev->id, dev_id) != 0) {
+                continue;
+            }
+            gateway_poll_device(dev);
+            return;
+        }
+    }
+}
 
 static void gateway_task_entry(void *arg)
 {
     (void)arg;
 
     while (!s_stop) {
-        uint32_t now = ros_tick_get();
-        uint32_t i;
+        char dev_id[GATEWAY_ID_MAX];
+        uint32_t now;
+        bool found;
 
-        for (i = 0U; i < gateway_master_count(); i++) {
-            gateway_master_t *m = gateway_master_at(i);
-            uint32_t k;
+        found = (next_due_device(dev_id, sizeof(dev_id)) > 0U);
 
-            if (m == NULL) {
-                continue;
-            }
-            for (k = 0U; k < vec_size(&m->devs); k++) {
-                gateway_dev_t *dev = (gateway_dev_t *)vec_at(&m->devs, k);
-
-                if (dev == NULL || dev->disabled) {
-                    continue;
-                }
-                if ((int32_t)(now - dev->next_due) >= 0) {
-                    gateway_poll_device(dev);
-                }
-            }
+        if (found) {
+            poll_device_by_id(dev_id);
+        } else {
+            ros_sleep_ms(10U);
         }
+
+        now = ros_tick_get();
         if ((int32_t)(now - s_report_at) >= 0) {
             s_report_at = now + gateway_report_period_ms();
-            (void)gateway_uplink_report(false);
+            (void)gateway_uplink_report(false);   /* 自行加锁 */
         }
-        ros_sleep_ms(50U);
     }
     s_task = NULL;
     ros_task_exit();
@@ -263,7 +324,7 @@ void gateway_poll_task_stop(void)
 
 /* ============================== 状态输出 ============================== */
 
-int gateway_poll_status(char *buf, uint32_t cap)
+static int gateway_poll_status_impl(char *buf, uint32_t cap)
 {
     int n;
     uint32_t i;
@@ -335,3 +396,10 @@ int gateway_poll_status(char *buf, uint32_t cap)
     }
     return n;
 }
+
+int gateway_poll_status(char *buf, uint32_t cap)
+{
+    return gateway_poll_status_impl(buf, cap);
+}
+
+

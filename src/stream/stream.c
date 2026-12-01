@@ -17,7 +17,11 @@
 
 /* ============================== stdio 风格 ============================== */
 
-/* 读一个字节；wait 为 true 时无数据则让出 CPU 等待 */
+/*
+ * 读一个字节。先做一次非阻塞探测（timeout=0），无数据且需要等待时
+ * 让出 CPU 后重试，避免依赖具体流的阻塞实现（uart/net 永久等待会在
+ * 内部忙等，协作式调度下会饿死其它任务）。
+ */
 static int stream_read_char(stream_t *s, bool wait)
 {
     unsigned char c;
@@ -26,7 +30,7 @@ static int stream_read_char(stream_t *s, bool wait)
         return -1;
     }
     for (;;) {
-        int n = s->read(s, &c, 1U);
+        int n = s->read(s, &c, 1U, 0U);
 
         if (n > 0) {
             return (int)c;

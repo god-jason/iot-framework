@@ -32,7 +32,7 @@
 #define GATEWAY_KEY_MAX        24U     /* 属性 key */
 #define GATEWAY_NAME_MAX       40U     /* 名称 / 主机名 */
 #define GATEWAY_UART_MAX       8U      /* 串口名（uart2） */
-#define GATEWAY_PATH_MAX       96U     /* mfs 路径 */
+#define GATEWAY_PATH_MAX       96U     /* 配置目录路径长度 */
 #define GATEWAY_ADU_MAX        300U    /* Modbus ADU 上限 */
 
 /* ============================== 默认参数 ============================== */

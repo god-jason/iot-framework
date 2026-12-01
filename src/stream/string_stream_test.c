@@ -21,7 +21,7 @@ void ut_string_stream(void)
 
     /* 写模式：printf + puts 追加，长度与内容 */
     TF_CHECK_INT(string_stream_open_write(&ss, buf, sizeof(buf)), 0);
-    io = string_stream_io(&ss);
+    io = (stream_t *)&ss;
     TF_CHECK(io != NULL);
     TF_CHECK_INT(stream_puts(io, "hello"), 5);
     TF_CHECK_INT(stream_printf(io, " %d", 42), 3);
@@ -30,10 +30,10 @@ void ut_string_stream(void)
 
     /* 回读：先读完，再 EOF */
     string_stream_rewind(&ss);
-    n = stream_read(io, rd, sizeof(rd));
+    n = stream_read(io, rd, sizeof(rd), 0U);
     TF_CHECK_INT(n, 8);
     TF_CHECK(memcmp(rd, "hello 42", 8U) == 0);
-    TF_CHECK_INT(stream_read(io, rd, sizeof(rd)), -1);
+    TF_CHECK_INT(stream_read(io, rd, sizeof(rd), 0U), -1);
 
     /* 容量边界：cap=5 只能放 4 字节（留 '\0'） */
     {
@@ -41,8 +41,8 @@ void ut_string_stream(void)
         char small[5];
 
         TF_CHECK_INT(string_stream_open_write(&s2, small, sizeof(small)), 0);
-        TF_CHECK_INT(stream_write(string_stream_io(&s2), "abcd", 4U), 4);
-        TF_CHECK_INT(stream_write(string_stream_io(&s2), "e", 1U), -1);
+        TF_CHECK_INT(stream_write((stream_t *)&s2, "abcd", 4U), 4);
+        TF_CHECK_INT(stream_write((stream_t *)&s2, "e", 1U), -1);
         TF_CHECK_STR(string_stream_data(&s2), "abcd");
     }
 
@@ -54,18 +54,18 @@ void ut_string_stream(void)
 
     /* 只读绑定：不可写、按长度读、末尾 EOF */
     TF_CHECK_INT(string_stream_open_read(&ss, "abc", 3U), 0);
-    io = string_stream_io(&ss);
+    io = (stream_t *)&ss;
     TF_CHECK_INT(stream_write(io, "x", 1U), -1);              /* 只读 */
-    TF_CHECK_INT(stream_read(io, rd, 2U), 2);
+    TF_CHECK_INT(stream_read(io, rd, 2U, 0U), 2);
     TF_CHECK(memcmp(rd, "ab", 2U) == 0);
-    TF_CHECK_INT(stream_read(io, rd, sizeof(rd)), 1);
-    TF_CHECK_INT(stream_read(io, rd, sizeof(rd)), -1);
+    TF_CHECK_INT(stream_read(io, rd, sizeof(rd), 0U), 1);
+    TF_CHECK_INT(stream_read(io, rd, sizeof(rd), 0U), -1);
     string_stream_rewind(&ss);
-    TF_CHECK_INT(stream_read(io, rd, sizeof(rd)), 3);
+    TF_CHECK_INT(stream_read(io, rd, sizeof(rd), 0U), 3);
 
     /* 复位：写模式清空内容 */
     TF_CHECK_INT(string_stream_open_write(&ss, buf, sizeof(buf)), 0);
-    io = string_stream_io(&ss);
+    io = (stream_t *)&ss;
     TF_CHECK_INT(stream_puts(io, "xyz"), 3);
     string_stream_reset(&ss);
     TF_CHECK_INT((int)string_stream_len(&ss), 0);

@@ -6,14 +6,12 @@
  */
 
 #include "gateway_thing.h"
-#include "var_json_file.h"
 #include "gateway.h"
 
 #include "ros.h"
 #include "strings.h"
 #include "map.h"
 #include "var.h"
-#include "var_json.h"
 
 #include <string.h>
 
@@ -309,7 +307,7 @@ static int build_pollers(gateway_model_t *m)
 
 /* ============================== 模型池 ============================== */
 
-gateway_model_t *gateway_model_find(const char *model_id)
+static gateway_model_t *gateway_model_find_impl(const char *model_id)
 {
     models_ensure();
     if (model_id == NULL) {
@@ -318,10 +316,20 @@ gateway_model_t *gateway_model_find(const char *model_id)
     return (gateway_model_t *)map_get_ptr(&s_models, model_id);
 }
 
-uint32_t gateway_model_count(void)
+gateway_model_t * gateway_model_find(const char *model_id)
+{
+    return gateway_model_find_impl(model_id);
+}
+
+static uint32_t gateway_model_count_impl(void)
 {
     models_ensure();
     return map_size(&s_models);
+}
+
+uint32_t gateway_model_count(void)
+{
+    return gateway_model_count_impl();
 }
 
 static void model_free(void *p)
@@ -336,7 +344,7 @@ static void model_free(void *p)
     ros_mem_free(m);
 }
 
-void gateway_model_release(gateway_model_t *model)
+static void gateway_model_release_impl(gateway_model_t *model)
 {
     if (model == NULL) {
         return;
@@ -351,7 +359,12 @@ void gateway_model_release(gateway_model_t *model)
     }
 }
 
-void gateway_model_reset(void)
+void gateway_model_release(gateway_model_t *model)
+{
+    gateway_model_release_impl(model);
+}
+
+static void gateway_model_reset_impl(void)
 {
     map_iter_t it;
     map_item_t item;
@@ -363,6 +376,11 @@ void gateway_model_reset(void)
     }
     map_deinit(&s_models);
     (void)map_init(&s_models);
+}
+
+void gateway_model_reset(void)
+{
+    gateway_model_reset_impl();
 }
 
 /* ============================== 模型解析 ============================== */
@@ -435,7 +453,7 @@ static const var_t *v_at(const var_t *arr, uint32_t i)
     return (arr != NULL && arr->type == VAR_ARRAY) ? var_array_get(arr, i) : NULL;
 }
 
-gateway_model_t *gateway_model_from_var(const char *product_id, const var_t *root)
+static gateway_model_t *gateway_model_from_var_impl(const char *product_id, const var_t *root)
 {
     const var_t *props;
     const var_t *pollers;
@@ -539,53 +557,9 @@ gateway_model_t *gateway_model_from_var(const char *product_id, const var_t *roo
     return m;
 }
 
-/* 文本入口：解析 JSON 文本后交给 from_var */
-gateway_model_t *gateway_model_load(const char *product_id, const char *json,
-                                   uint32_t len)
+gateway_model_t * gateway_model_from_var(const char *product_id, const var_t *root)
 {
-    char *sb;
-    var_t root;
-    gateway_model_t *m;
-
-    if (product_id == NULL || json == NULL || len == 0U) {
-        return NULL;
-    }
-    sb = (char *)ros_mem_malloc(GATEWAY_JSON_MAX);
-    if (sb == NULL) {
-        return NULL;
-    }
-    if (!var_from_json_ex(json, &root, sb, GATEWAY_JSON_MAX)) {
-        ros_mem_free(sb);
-        return NULL;
-    }
-    m = gateway_model_from_var(product_id, &root);
-    var_free(&root);
-    ros_mem_free(sb);
-    return m;
-}
-
-/* 文件入口：统一走 var_json_file */
-gateway_model_t *gateway_model_load_file(const char *product_id, const char *path)
-{
-    char *sb;
-    var_t root;
-    gateway_model_t *m;
-
-    if (product_id == NULL || path == NULL) {
-        return NULL;
-    }
-    sb = (char *)ros_mem_malloc(GATEWAY_JSON_MAX);
-    if (sb == NULL) {
-        return NULL;
-    }
-    if (!var_from_json_file(path, &root, sb, GATEWAY_JSON_MAX)) {
-        ros_mem_free(sb);
-        return NULL;
-    }
-    m = gateway_model_from_var(product_id, &root);
-    var_free(&root);
-    ros_mem_free(sb);
-    return m;
+    return gateway_model_from_var_impl(product_id, root);
 }
 
 /* ============================== 属性解码 ============================== */

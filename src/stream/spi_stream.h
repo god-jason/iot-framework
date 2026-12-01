@@ -2,8 +2,8 @@
  * spi_stream.h - SPI 字节流（hal_spi 适配）
  *
  * 把一路 SPI 设备包装成 stream_t：
- *   - 写：hal_spi_transmit（阻塞到发完或超时）；
- *   - 读：hal_spi_receive（阻塞到收满 len 或超时）；
+ *   - 写：hal_spi_transmit（阻塞到发完或超时，超时取创建时的 timeout_ms）；
+ *   - 读：hal_spi_receive（阻塞到收满 len 或超时，超时由 stream_read 传入）；
  *   - 片选：由 hal_spi_dev_t 的 cs 引脚描述，读写前后自动拉低/拉高。
  *
  * 注意：SPI 是"一次事务一把片选"的语义。若上层需要"命令+数据"在同一次
@@ -48,15 +48,10 @@ int  spi_stream_open(spi_stream_t *ss, const hal_spi_config_t *cfg, uint16_t cs,
 int  spi_stream_attach(spi_stream_t *ss, hal_spi_t *spi, uint16_t cs,
                        uint32_t timeout_ms);
 
-void spi_stream_set_timeout(spi_stream_t *ss, uint32_t timeout_ms);
-
 bool spi_stream_opened(const spi_stream_t *ss);
 
 /* 关闭（可重复调用）；外部嵌入的控制器只解绑 */
 void spi_stream_close(spi_stream_t *ss);
-
-/* 取 stream_t 接口 */
-stream_t *spi_stream_io(spi_stream_t *ss);
 
 /* 取底层设备描述（自行控制片选/事务时使用） */
 hal_spi_dev_t *spi_stream_dev(spi_stream_t *ss);

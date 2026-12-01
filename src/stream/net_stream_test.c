@@ -51,23 +51,22 @@ void ut_net_stream(void)
     TF_CHECK_INT(net_stream_open(NULL, "127.0.0.1", NET_STREAM_TEST_PORT, 1000U), -1);
     TF_CHECK_INT(net_stream_open(&ns, NULL, NET_STREAM_TEST_PORT, 1000U), -1);
     TF_CHECK_INT(net_stream_open(&ns, "127.0.0.1", 0U, 1000U), -1);
-    TF_CHECK_INT(net_stream_attach(&ns, NULL, 1000U), -1);
+    TF_CHECK_INT(net_stream_attach(&ns, NULL), -1);
 
     /* ---------- open 路径：写 + 读回显 ---------- */
     TF_CHECK_INT(net_stream_open(&ns, "127.0.0.1", NET_STREAM_TEST_PORT,
                                  2000U), 0);
     TF_CHECK(net_stream_opened(&ns));
-    io = net_stream_io(&ns);
+    io = (stream_t *)&ns;
     TF_CHECK(io != NULL);
 
     TF_CHECK_INT(stream_write(io, "abc", 3U), 3);
     memset(buf, 0, sizeof(buf));
-    TF_CHECK_INT(stream_read(io, buf, sizeof(buf)), 3);
+    TF_CHECK_INT(stream_read(io, buf, sizeof(buf), 2000U), 3);
     TF_CHECK(memcmp(buf, "abc", 3U) == 0);
 
     /* 无后续数据：读超时返回 0（不是 -1） */
-    net_stream_set_timeout(&ns, 50U);
-    TF_CHECK_INT(stream_read(io, buf, sizeof(buf)), 0);
+    TF_CHECK_INT(stream_read(io, buf, sizeof(buf), 50U), 0);
 
     net_stream_close(&ns);
     TF_CHECK(!net_stream_opened(&ns));
@@ -76,11 +75,11 @@ void ut_net_stream(void)
     /* ---------- attach 路径：close 只解绑 ---------- */
     TF_CHECK_INT(net_open(&sock, NET_TCP, "127.0.0.1", NET_STREAM_TEST_PORT,
                           2000U), NET_OK);
-    TF_CHECK_INT(net_stream_attach(&ns, &sock, 2000U), 0);
-    io = net_stream_io(&ns);
+    TF_CHECK_INT(net_stream_attach(&ns, &sock), 0);
+    io = (stream_t *)&ns;
     TF_CHECK_INT(stream_puts(io, "hi"), 2);
     memset(buf, 0, sizeof(buf));
-    TF_CHECK_INT(stream_read(io, buf, sizeof(buf)), 2);
+    TF_CHECK_INT(stream_read(io, buf, sizeof(buf), 2000U), 2);
     TF_CHECK(memcmp(buf, "hi", 2U) == 0);
 
     net_stream_close(&ns);

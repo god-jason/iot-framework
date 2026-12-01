@@ -105,7 +105,8 @@ int modbus_write_frame(stream_t *io, const uint8_t *adu, uint32_t len);
  * 返回：0 成功；MODBUS_ERR_PARAM 参数非法；MODBUS_ERR_TRANSPORT 超时/读失败；
  *       MODBUS_ERR_FRAME 帧长不足。
  * 说明：TCP 按 MBAP 长度域定帧；RTU 读首字节后按字节间隔判定帧尾。
- *       若流实现了 set_timeout，读后续字节时等待时间会切到 gap_ms。
+ *       等待时间通过 stream_read 的 timeout 参数传入（首字节用 timeout_ms，
+ *       后续字节用 gap_ms）。
  */
 int modbus_read_frame(modbus_mode_e mode, stream_t *io, uint8_t *rx, uint32_t cap,
                       uint32_t *out_len, uint32_t timeout_ms, uint32_t gap_ms);

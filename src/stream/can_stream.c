@@ -17,7 +17,7 @@
 
 /* ============================== 字节流回调 ============================== */
 
-static int cs_read(stream_t *s, void *buf, uint32_t len)
+static int cs_read(stream_t *s, void *buf, uint32_t len, uint32_t timeout_ms)
 {
     can_stream_t *cs = (can_stream_t *)s;
     uint8_t *out = (uint8_t *)buf;
@@ -39,10 +39,10 @@ static int cs_read(stream_t *s, void *buf, uint32_t len)
         return (int)n;
     }
 
-    /* 缓冲空：等下一帧 */
+    /* 缓冲空：按 stream_read 传入的超时等下一帧 */
     {
         hal_can_frame_t f;
-        int rc = hal_can_receive(cs->can, &f, cs->timeout_ms);
+        int rc = hal_can_receive(cs->can, &f, timeout_ms);
 
         if (rc == HAL_TIMEOUT) {
             return 0;                       /* 本轮无数据 */
@@ -158,13 +158,6 @@ void can_stream_set_tx_id(can_stream_t *cs, uint32_t tx_id)
     }
 }
 
-void can_stream_set_timeout(can_stream_t *cs, uint32_t timeout_ms)
-{
-    if (cs != NULL) {
-        cs->timeout_ms = timeout_ms;
-    }
-}
-
 bool can_stream_opened(const can_stream_t *cs)
 {
     return (cs != NULL) && cs->opened;
@@ -182,11 +175,6 @@ void can_stream_close(can_stream_t *cs)
     cs->can = NULL;
     cs->opened = false;
     cs->owns = false;
-}
-
-stream_t *can_stream_io(can_stream_t *cs)
-{
-    return (cs != NULL) ? &cs->base : NULL;
 }
 
 /* ============================== 帧接口 ============================== */

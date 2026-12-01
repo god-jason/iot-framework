@@ -15,7 +15,7 @@
  *   char buf[128];
  *   string_stream_t ss;
  *   string_stream_open_write(&ss, buf, sizeof(buf));
- *   stream_printf(string_stream_io(&ss), "%d", 42);
+ *   stream_printf((stream_t *)&ss, "%d", 42);
  *   // buf == "42"，string_stream_len(&ss) == 2
  */
 
@@ -71,9 +71,6 @@ bool string_stream_opened(const string_stream_t *ss);
 
 /* 关闭（可重复调用）；不释放 buffer */
 void string_stream_close(string_stream_t *ss);
-
-/* 取 stream_t 接口 */
-stream_t *string_stream_io(string_stream_t *ss);
 
 #ifdef __cplusplus
 }

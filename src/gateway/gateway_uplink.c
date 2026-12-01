@@ -94,7 +94,7 @@ static uint16_t collect_values(gateway_dev_t *dev, bool force,
     return n;
 }
 
-int gateway_uplink_build_json(const gateway_dev_t *dev, bool force, char *buf,
+static int gateway_uplink_build_json_impl(const gateway_dev_t *dev, bool force, char *buf,
                          uint32_t cap)
 {
     const char *keys[GATEWAY_MAX_POINTS];
@@ -112,7 +112,13 @@ int gateway_uplink_build_json(const gateway_dev_t *dev, bool force, char *buf,
     return build_frame(keys, vals, n, buf, cap);
 }
 
-int gateway_uplink_report(bool force)
+int gateway_uplink_build_json(const gateway_dev_t *dev, bool force, char *buf,
+                         uint32_t cap)
+{
+    return gateway_uplink_build_json_impl(dev, force, buf, cap);
+}
+
+static int gateway_uplink_report_impl(bool force)
 {
     char topic[96];
     char payload[512];
@@ -178,6 +184,11 @@ int gateway_uplink_report(bool force)
     return sent;
 }
 
+int gateway_uplink_report(bool force)
+{
+    return gateway_uplink_report_impl(force);
+}
+
 /* ============================== 下行 ============================== */
 
 static void reply_status(const master_msg_t *msg)
@@ -213,6 +224,7 @@ static void reply_status(const master_msg_t *msg)
         (void)var_object_put_var(&data, "dev", &devs);
         var_free(&devs);
     }
+
     (void)master_reply(msg, 1, "success", &data);
     var_free(&data);
 }

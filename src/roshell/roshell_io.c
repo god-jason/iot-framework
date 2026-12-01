@@ -137,7 +137,7 @@ uint32_t rs_repl_poll(roshell_t *rs)
         return 0U;
     }
     for (;;) {
-        n = stream_read((stream_t *)rs->in, buf, (uint32_t)sizeof(buf));
+        n = stream_read((stream_t *)rs->in, buf, (uint32_t)sizeof(buf), 0U);
         if (n <= 0) {
             if (n < 0) {                    /* 输入关闭：视为 EOF */
                 rs->eof = true;

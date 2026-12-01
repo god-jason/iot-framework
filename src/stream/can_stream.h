@@ -9,7 +9,7 @@
  *
  * 读语义：
  *   - 当前帧还有剩余载荷 → 直接拷出；
- *   - 没有剩余 → 阻塞等一帧（最多 timeout_ms），超时返回 0；
+ *   - 没有剩余 → 按 stream_read 传入的 timeout 等一帧，超时返回 0；
  *   - 控制器错误 / 未打开返回 -1。
  * 写语义：返回本帧实际发送的字节数（可能小于 len，因为一帧装不下）。
  *
@@ -38,7 +38,7 @@ typedef struct {
     uint32_t   rx_id;          /* 最近一帧的标识符 */
     hal_can_id_type_e id_type; /* 标准/扩展帧 */
     bool       fd;             /* 是否按 CAN-FD 组帧 */
-    uint32_t   timeout_ms;     /* 收/发单帧等待上限 */
+    uint32_t   timeout_ms;     /* 发送单帧等待上限（读由 stream_read 传入） */
     uint8_t    rx[64];         /* 当前帧未读完的载荷 */
     uint32_t   rx_len;
     uint32_t   rx_pos;
@@ -59,15 +59,11 @@ int  can_stream_attach(can_stream_t *cs, hal_can_t *can, uint32_t tx_id,
                        hal_can_id_type_e id_type, uint32_t timeout_ms);
 
 void can_stream_set_tx_id(can_stream_t *cs, uint32_t tx_id);
-void can_stream_set_timeout(can_stream_t *cs, uint32_t timeout_ms);
 
 bool can_stream_opened(const can_stream_t *cs);
 
 /* 关闭（可重复调用）；外部嵌入的控制器只解绑 */
 void can_stream_close(can_stream_t *cs);
-
-/* 取 stream_t 接口（字节流视图） */
-stream_t *can_stream_io(can_stream_t *cs);
 
 /* ---------------- 帧接口 ---------------- */
 

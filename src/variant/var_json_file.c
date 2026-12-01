@@ -23,7 +23,7 @@ int var_to_json_file(const var_t *v, const char *path)
     if (file_stream_open_write(&fs, path) != 0) {
         return -1;
     }
-    n = var_to_json_stream(v, file_stream_io(&fs));
+    n = var_to_json_stream(v, (stream_t *)&fs);
     file_stream_close(&fs);             /* 关闭即提交（VFS 层负责落盘） */
     return n;
 }
@@ -40,7 +40,7 @@ bool var_from_json_file(const char *path, var_t *out, char *strbuf,
     if (file_stream_open_read(&fs, path) != 0) {
         return false;
     }
-    ok = var_from_json_stream(file_stream_io(&fs), out, strbuf, strcap);
+    ok = var_from_json_stream((stream_t *)&fs, out, strbuf, strcap);
     file_stream_close(&fs);
     return ok;
 }

@@ -17,10 +17,13 @@
 
 /* ============================== 回调 ============================== */
 
-static int us_read(stream_t *s, void *buf, uint32_t len)
+/*
+ * 读：timeout_ms 只用于等待首字节（0 = 只取接收缓冲），拿到数据后把
+ * 已就绪的字节一次取满即返回。
+ */
+static int us_read(stream_t *s, void *buf, uint32_t len, uint32_t timeout_ms)
 {
     uart_stream_t *us = (uart_stream_t *)s;
-    uint8_t *p = (uint8_t *)buf;
     int n;
 
     if (us == NULL || !us->opened || us->uart == NULL || buf == NULL ||
@@ -29,12 +32,12 @@ static int us_read(stream_t *s, void *buf, uint32_t len)
     }
 
     /*
-     * hal_uart_receive 现在是"一次尽可能多读"：
-     *   等到首字节（最多等 us->timeout_ms，0 = 非阻塞），
+     * hal_uart_receive 是"一次尽可能多读"：
+     *   等到首字节（最多等 timeout_ms，0 = 非阻塞），
      *   然后把接收缓冲里已就绪的数据取满即返回。
      * 返回 >0 字节数 / 0 本轮无数据 / <0 参数或状态错误。
      */
-    n = hal_uart_receive(us->uart, p, (size_t)len, us->timeout_ms);
+    n = hal_uart_receive(us->uart, buf, (size_t)len, timeout_ms);
     if (n > 0) {
         return n;
     }
@@ -66,18 +69,6 @@ static int us_close_cb(stream_t *s)
 
 /* ============================== 绑定 ============================== */
 
-/* 运行时调整读超时：RTU 判帧时可在"响应超时"与"3.5T 帧间隔"之间切换 */
-static int us_set_timeout(stream_t *s, uint32_t timeout_ms)
-{
-    uart_stream_t *us = (uart_stream_t *)s;
-
-    if (us == NULL) {
-        return -1;
-    }
-    uart_stream_set_timeout(us, timeout_ms);
-    return 0;
-}
-
 static void uart_bind(uart_stream_t *us, hal_uart_t *uart, uint32_t timeout_ms,
                       bool owns)
 {
@@ -89,7 +80,6 @@ static void uart_bind(uart_stream_t *us, hal_uart_t *uart, uint32_t timeout_ms,
     us->base.write = us_write;
     us->base.close = us_close_cb;
     us->base.user = us;
-    us->base.set_timeout = us_set_timeout;
 }
 
 int uart_stream_open(uart_stream_t *us, const hal_uart_config_t *cfg,
@@ -116,13 +106,6 @@ int uart_stream_attach(uart_stream_t *us, hal_uart_t *uart, uint32_t timeout_ms)
     return 0;
 }
 
-void uart_stream_set_timeout(uart_stream_t *us, uint32_t timeout_ms)
-{
-    if (us != NULL) {
-        us->timeout_ms = timeout_ms;
-    }
-}
-
 bool uart_stream_opened(const uart_stream_t *us)
 {
     return (us != NULL) && us->opened;
@@ -139,9 +122,4 @@ void uart_stream_close(uart_stream_t *us)
     us->uart = NULL;
     us->opened = false;
     us->owns = false;
-}
-
-stream_t *uart_stream_io(uart_stream_t *us)
-{
-    return (us != NULL) ? &us->base : NULL;
 }

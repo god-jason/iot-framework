@@ -34,7 +34,6 @@ extern "C" {
 #endif
 
 /* ============================== 错误码 ============================== */
-
 #define GATEWAY_OK            0
 #define GATEWAY_ERR_PARAM    (-1)
 #define GATEWAY_ERR_IO       (-2)
@@ -44,30 +43,48 @@ extern "C" {
 #define GATEWAY_ERR_BUS      (-6)
 #define GATEWAY_ERR_NODEV    (-7)
 
-/* ============================== 生命周期 ============================== */
-
-int  gateway_init(const char *dir);
-int  gateway_load(void);
-int  gateway_write_sample(void);
-int  gateway_start(void);
-void gateway_stop(void);
+/* ============================== 配置 & Loader ============================== */
 
 /*
- * JSON 入口（平台下发 / 单测直接给文本）：
- *   links.json         顶层数组，每个元素一条连接（tcp / serial）
- *   devices.json       顶层数组，每个元素一台设备（product_id 指向物模型）
- *   {product_id}.json  物模型（属性表，可省略 pollers 由网关自动生成）
+ * Loader callback：核心层只依赖 var_t 中间表示，加载方式（JSON 文件 /
+ * config 二进制 / 内存构造）由 app 层决定。
+ *
+ *   links_loader     加载连接/主站表：内部循环 gateway_master_add(var)
+ *   devices_loader   加载设备表：内部 gateway_master_find() + gateway_dev_add(m, var)
+ *   model_loader     给定 product_id，返回 gateway_model_t*（内部调
+ *                   gateway_model_from_var 或从 config 构造）
  */
-int  gateway_load_links_json(const char *json, uint32_t len);
-int  gateway_load_devices_json(const char *json, uint32_t len);
-int  gateway_load_model_json(const char *product_id, const char *json,
-                             uint32_t len, const char *dev_id);
+typedef int  (*gateway_links_loader_fn)(void *user);
+typedef int  (*gateway_devices_loader_fn)(void *user);
+typedef gateway_model_t *(*gateway_model_loader_fn)(const char *product_id, void *user);
 
-/* 文件入口：内部走 var_json_file（读文件 + var 解析），path 走 VFS */
-int  gateway_load_links_file(const char *path);
-int  gateway_load_devices_file(const char *path);
-int  gateway_load_model_file(const char *product_id, const char *path,
-                             const char *dev_id);
+/*
+ * 网关初始化参数：把目录 + 三类 loader 一次性塞给 gateway_init，
+ * 用完即走，核心层不保留对 ctx 的引用（只抄函数指针和 user 指针）。
+ *
+ * 所有字段都可以为 NULL / 0：
+ *   dir           配置目录，NULL 时用 GATEWAY_DEFAULT_DIR
+ *   links_loader  主站/连接表加载器
+ *   devices_loader 设备表加载器
+ *   model_loader  物模型加载器
+ */
+typedef struct {
+    const char *dir;
+
+    gateway_links_loader_fn   links_loader;
+    void                     *links_user;
+    gateway_devices_loader_fn devices_loader;
+    void                     *devices_user;
+    gateway_model_loader_fn   model_loader;
+    void                     *model_user;
+} gateway_config_t;
+
+/* ============================== 生命周期 ============================== */
+
+int  gateway_init(const gateway_config_t *cfg);
+int  gateway_load(void);
+int  gateway_start(void);
+void gateway_stop(void);
 
 /* ============================== 便捷入口 ============================== */
 

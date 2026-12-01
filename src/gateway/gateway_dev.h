@@ -17,12 +17,11 @@
 #include "map.h"
 #include "gateway_config.h"
 #include "gateway_thing.h"
+#include "gateway_master.h"      /* gateway_master_t（设备归属主站） */
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-struct gateway_master;
 
 typedef struct gateway_dev {
     char     id[GATEWAY_ID_MAX];
@@ -33,8 +32,8 @@ typedef struct gateway_dev {
     bool     disabled;
     uint32_t period_ms;                   /* 采集周期 */
 
-    struct gateway_master *master;             /* 所属主站（总线访问用） */
-    gateway_model_t       *model;              /* 共享物模型 */
+    gateway_master_t       *master;        /* 所属主站（总线访问用） */
+    gateway_model_t       *model;         /* 共享物模型 */
     map_t             values;             /* key -> gateway_value_t* */
     uint16_t          value_count;
 
@@ -48,7 +47,7 @@ typedef struct gateway_dev {
 } gateway_dev_t;
 
 /* 解析 devices[] 元素并追加到主站，返回设备指针（下一次 push 后失效） */
-gateway_dev_t *gateway_dev_add(struct gateway_master *m, const var_t *obj);
+gateway_dev_t *gateway_dev_add(gateway_master_t *m, const var_t *obj);
 
 /* 绑定物模型：建值表（每个属性一条），模型引用计数 +1 */
 int  gateway_dev_bind(gateway_dev_t *dev, gateway_model_t *model);

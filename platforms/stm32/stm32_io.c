@@ -34,7 +34,8 @@ static hal_uart_t *stm32_io_uart(void)
     return STM32_IO_UART_DEFAULT;
 }
 
-static int stm32_io_read(stream_t *io, void *buf, uint32_t len)
+static int stm32_io_read(stream_t *io, void *buf, uint32_t len,
+                         uint32_t timeout_ms)
 {
     (void)io;
     if (buf == NULL || len == 0U) {
@@ -45,7 +46,7 @@ static int stm32_io_read(stream_t *io, void *buf, uint32_t len)
     }
     {
         int n = hal_uart_receive(stm32_io_uart(), (uint8_t *)buf, (size_t)len,
-                                 STM32_IO_TIMEOUT_MS);
+                                 timeout_ms);
 
         return (n > 0) ? n : 0;     /* 超时 / 无数据统一返回 0 */
     }

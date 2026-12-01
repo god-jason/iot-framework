@@ -1,4 +1,4 @@
-﻿/*
+/*
  * modbus_test.c - Modbus 流式定帧单元测试
  *
  * 用脚本化的内存流验证 modbus_read_frame / modbus_write_frame：
@@ -19,10 +19,11 @@ typedef struct {
     uint32_t rx_pos;
     uint8_t  tx[64];
     uint32_t tx_len;
-    uint32_t timeout_ms;
+    uint32_t last_timeout_ms;      /* 最近一次 stream_read 传入的超时 */
 } mock_io_t;
 
-static int mock_read(stream_t *s, void *buf, uint32_t len)
+static int mock_read(stream_t *s, void *buf, uint32_t len,
+                     uint32_t timeout_ms)
 {
     mock_io_t *m = (mock_io_t *)s->user;
     uint32_t n;
@@ -30,6 +31,7 @@ static int mock_read(stream_t *s, void *buf, uint32_t len)
     if (m == NULL || buf == NULL) {
         return -1;
     }
+    m->last_timeout_ms = timeout_ms;
     n = m->rx_len - m->rx_pos;
     if (n == 0U) {
         return 0;                          /* 无数据：等价于本轮超时 */
@@ -57,17 +59,6 @@ static int mock_write(stream_t *s, const void *buf, uint32_t len)
     return (int)len;
 }
 
-static int mock_set_timeout(stream_t *s, uint32_t timeout_ms)
-{
-    mock_io_t *m = (mock_io_t *)s->user;
-
-    if (m == NULL) {
-        return -1;
-    }
-    m->timeout_ms = timeout_ms;
-    return 0;
-}
-
 static void mock_init(mock_io_t *m, stream_t *io, const uint8_t *data,
                       uint32_t len)
 {
@@ -81,7 +72,6 @@ static void mock_init(mock_io_t *m, stream_t *io, const uint8_t *data,
     io->write = mock_write;
     io->close = NULL;
     io->user = m;
-    io->set_timeout = mock_set_timeout;
 }
 
 void ut_modbus(void)
@@ -101,7 +91,7 @@ void ut_modbus(void)
                                        100U, 4U), 0);
         TF_CHECK_INT(len, sizeof(frame));
         TF_CHECK(memcmp(rx, frame, sizeof(frame)) == 0);
-        TF_CHECK_INT(m.timeout_ms, 100U);        /* 读帧用响应超时 */
+        TF_CHECK_INT(m.last_timeout_ms, 100U);  /* 读帧用响应超时 */
     }
 
     /* ---------------- RTU：读不到后续字节即帧尾 ---------------- */
@@ -117,7 +107,7 @@ void ut_modbus(void)
                                        100U, 4U), 0);
         TF_CHECK_INT(len, sizeof(frame));
         TF_CHECK(memcmp(rx, frame, sizeof(frame)) == 0);
-        TF_CHECK_INT(m.timeout_ms, 100U);        /* 帧尾后恢复响应超时 */
+        TF_CHECK_INT(m.last_timeout_ms, 4U);    /* 后续字节用帧间隔 */
     }
 
     /* ---------------- RTU：帧长不足 ---------------- */

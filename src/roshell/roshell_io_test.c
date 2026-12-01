@@ -27,10 +27,13 @@ typedef struct {
     uint32_t    out_len;
 } fake_io_t;
 
-static int fake_read(stream_t *io, void *buf, uint32_t cap)
+static int fake_read(stream_t *io, void *buf, uint32_t cap,
+                     uint32_t timeout_ms)
 {
     fake_io_t *f = (fake_io_t *)io->user;
     uint32_t n;
+
+    (void)timeout_ms;
 
     if (f->pos >= f->len) {
         return f->eof ? -1 : 0;             /* 0 = 暂无数据，<0 = 流结束 */

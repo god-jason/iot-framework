@@ -14,7 +14,7 @@
 
 /* ============================== 回调 ============================== */
 
-static int is_read(stream_t *s, void *buf, uint32_t len)
+static int is_read(stream_t *s, void *buf, uint32_t len, uint32_t timeout_ms)
 {
     iic_stream_t *is = (iic_stream_t *)s;
     int rc;
@@ -24,7 +24,7 @@ static int is_read(stream_t *s, void *buf, uint32_t len)
         return -1;
     }
     rc = hal_i2c_master_receive(is->i2c, is->addr, (uint8_t *)buf, (size_t)len,
-                                is->timeout_ms);
+                                timeout_ms);
     if (rc == HAL_OK) {
         return (int)len;
     }
@@ -101,13 +101,6 @@ void iic_stream_set_addr(iic_stream_t *is, uint16_t addr)
     }
 }
 
-void iic_stream_set_timeout(iic_stream_t *is, uint32_t timeout_ms)
-{
-    if (is != NULL) {
-        is->timeout_ms = timeout_ms;
-    }
-}
-
 bool iic_stream_opened(const iic_stream_t *is)
 {
     return (is != NULL) && is->opened;
@@ -124,11 +117,6 @@ void iic_stream_close(iic_stream_t *is)
     is->i2c = NULL;
     is->opened = false;
     is->owns = false;
-}
-
-stream_t *iic_stream_io(iic_stream_t *is)
-{
-    return (is != NULL) ? &is->base : NULL;
 }
 
 hal_i2c_t *iic_stream_handle(iic_stream_t *is)

@@ -168,14 +168,14 @@ int gateway_link_open(gateway_link_t *link)
             link->errors++;
             return GATEWAY_ERR_BUS;
         }
-        link->io = uart_stream_io(&link->uart_io);
+        link->io = (stream_t *)&link->uart_io;
     } else {
         if (net_stream_open(&link->net_io, link->host, link->port,
                             link->timeout_ms) != 0) {
             link->errors++;
             return GATEWAY_ERR_BUS;
         }
-        link->io = net_stream_io(&link->net_io);
+        link->io = (stream_t *)&link->net_io;
     }
 
     link->opened = true;
@@ -228,7 +228,7 @@ int gateway_link_read(gateway_link_t *link, void *buf, uint32_t len, uint32_t ti
     }
     start = ros_port_now_ms();
     for (;;) {
-        int n = stream_read(link->io, buf, len);
+        int n = stream_read(link->io, buf, len, 0U);
 
         if (n > 0) {
             link->rx_bytes += (uint32_t)n;

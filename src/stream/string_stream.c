@@ -10,10 +10,12 @@
 
 /* ============================== 回调 ============================== */
 
-static int ss_read(stream_t *s, void *buf, uint32_t len)
+static int ss_read(stream_t *s, void *buf, uint32_t len, uint32_t timeout_ms)
 {
     string_stream_t *ss = (string_stream_t *)s;
     uint32_t n;
+
+    (void)timeout_ms;                       /* 纯内存流：从不等待 */
 
     if (ss == NULL || !ss->opened || buf == NULL || len == 0U) {
         return -1;
@@ -149,9 +151,4 @@ void string_stream_close(string_stream_t *ss)
     }
     ss->opened = false;
     ss->pos = 0U;
-}
-
-stream_t *string_stream_io(string_stream_t *ss)
-{
-    return (ss != NULL) ? &ss->base : NULL;
 }
