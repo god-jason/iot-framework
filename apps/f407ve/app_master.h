@@ -12,7 +12,7 @@
  * 平台连接参数定义与持久化见 app_config.h（APP_MQTT_CFG /
  * app_config_mqtt()），本模块只负责连接与业务演示。
  *
- * 命令首次执行时会先通过 app_ml307_ensure() 完成模组与网络初始化。
+ * 命令首次执行时会先通过 ml307_cmd_ensure() 完成模组与网络初始化。
  */
 
 #ifdef __cplusplus

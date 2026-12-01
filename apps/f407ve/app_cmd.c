@@ -12,12 +12,12 @@
  *   ping                      网络连通性（net_cmd_register）
  *   fan/encoder/motor/servo/stepper
  *                             执行器命令，实例由各自 *_cmd_add() 登记
- *   ml307/sim/ntp/http/net/mqtt
- *                             4G 模组演示命令（app_ml307_register）
+ *   ml307/sim/http/net/mqtt/ntp
+ *                             4G 模组命令在 modules/ml307/ml307_cmd.c，默认不注册
  *   master / bigpub           平台接入与大数据量发布（app_master_register）
  *
  * 先注册命令再初始化文件系统：FS 挂载/自检较慢，这样终端在文件系统
- * 就绪前就能使用 cfg/date/gpio/ml307 等命令。
+ * 就绪前就能使用 cfg/date/gpio 等命令。
  */
 
 #include "app_cmd.h"
@@ -34,7 +34,6 @@
 #include "servo_cmd.h"
 #include "stepper_cmd.h"
 #include "gateway_cmd.h"
-#include "app_ml307.h"
 #include "app_master.h"
 
 void app_cmd_register(void)
@@ -58,6 +57,5 @@ void app_cmd_register(void)
     (void)gateway_cmd_register();            /* gw status/load/poll/report */
 
     /* 应用模块命令 */
-    app_ml307_register();               /* ml307/sim/ntp/http/net/mqtt */
     app_master_register();              /* master / bigpub */
 }

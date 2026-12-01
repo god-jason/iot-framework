@@ -10,7 +10,7 @@
  *
  * 命令先于文件系统注册：FS 初始化可能较慢，先保证命令可用。
  * 命令注册见 app_cmd.c；各功能实现见 app_config.c / app_device.c /
- * app_fs.c / app_ml307.c / app_master.c。
+ * app_fs.c / app_master.c。
  *
  * 注意：F407 的 USART2 走 Cube HAL 轮询收字节（at 引擎已适配），
  *       PA2/PA3 与 PWM 编号 2/3 冲突，接模组时这两路 PWM 不可用。

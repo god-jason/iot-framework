@@ -6,8 +6,10 @@
  *
  * 约定：应用内所有 shell 命令都在 app_cmd.c 里集中注册：
  *   组件命令  cfg / gpio / fs
- *   模块命令  ml307 / sim / ntp / http / net / mqtt（app_ml307_register）
- *             master / bigpub（app_master_register）
+ *   应用命令  master / bigpub（app_master_register）
+ *   4G 命令   ml307 / sim / http / net / mqtt / ntp 位于
+ *             modules/ml307/ml307_cmd.c，默认不注册（需要时显式调用
+ *             ml307_cmd_register()）
  * app_main 只调用 app_cmd_register()；各模块的初始化函数不再自己注册命令。
  */
 

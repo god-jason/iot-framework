@@ -1,17 +1,14 @@
 /*
- * app_ml307.c - STM32F407VET6 的 ML307(4G) 演示
+ * ml307_cmd.c - ML307(4G) 模组命令
  *
- * USART2(PA2/PA3) 连接 ML307R 模组。
- * 注意：F407 的 USART2 由 Cube HAL 轮询收字节（at 引擎已适配）；
- *       PA2/PA3 与 PWM 编号 2/3 冲突，接模组时这两路 PWM 不可用。
+ * 由应用通过 ml307_cmd_set_uart() 绑定串口后，命令首次执行时惰性初始化
+ * AT 引擎、模组握手与 net 后端。
  *
- * 本文件只提供命令注册；真正的网络测试在 roshell 会话任务中执行，
- * 因为那里的任务栈更大，能容纳 HTTP/MQTT 的调用链。
+ * 默认不注册命令；需要时由应用显式调用 ml307_cmd_register()。
  */
 
-#include "app_ml307.h"
+#include "ml307_cmd.h"
 
-#include "board.h"
 #include "ros.h"
 #include "command.h"
 #include "at.h"
@@ -23,7 +20,7 @@
 
 #include <string.h>
 
-#define ML307_RX_BUF_SIZE       128U    /* 单次从 USART2 泵取的字节数 */
+#define ML307_RX_BUF_SIZE       128U    /* 单次从模组串口泵取的字节数 */
 #define ML307_LINE_BUF_SIZE     768U    /* AT 行缓冲：需容纳 MQTT 下行 JSON */
 
 #define DEMO_MQTT_HOST          "broker.emqx.io"
@@ -37,23 +34,33 @@
 #define DEMO_PING_HOST          "www.baidu.com"
 
 static bool s_at_ready;
+static hal_uart_t *s_uart;
 static uint8_t s_rx_buf[ML307_RX_BUF_SIZE];
 static char s_line_buf[ML307_LINE_BUF_SIZE];
 static mqtt_client_t s_mqtt;
 
 /* ------------------------------------------------------------------ 初始化 */
 
-/* 首次使用时初始化 AT 引擎、模组握手与 net 后端（ping 命令也随之注册） */
-int app_ml307_ensure(void)
+void ml307_cmd_set_uart(hal_uart_t *uart)
+{
+    s_uart = uart;
+}
+
+/* 首次使用时初始化 AT 引擎、模组握手与 net 后端 */
+int ml307_cmd_ensure(void)
 {
     at_config_t cfg;
 
     if (s_at_ready) {
         return 0;
     }
-    ros_puts("ml307: init uart2");
+    if (s_uart == NULL) {
+        ros_puts("ml307: uart not configured");
+        return -1;
+    }
+    ros_puts("ml307: init uart");
     memset(&cfg, 0, sizeof(cfg));
-    cfg.uart = board_uart2();
+    cfg.uart = s_uart;
     cfg.rx_buffer = s_rx_buf;
     cfg.rx_buffer_size = (uint32_t)sizeof(s_rx_buf);
     cfg.line_buffer = s_line_buf;
@@ -351,7 +358,7 @@ static int cmd_all(cmd_ctx_t *ctx, const char *args)
 {
     (void)ctx;
     (void)args;
-    if (app_ml307_ensure() != 0) {
+    if (ml307_cmd_ensure() != 0) {
         return -1;
     }
     (void)run_sim();
@@ -367,7 +374,7 @@ static int cmd_sim(cmd_ctx_t *ctx, const char *args)
 {
     (void)ctx;
     (void)args;
-    if (app_ml307_ensure() != 0) {
+    if (ml307_cmd_ensure() != 0) {
         return -1;
     }
     return run_sim();
@@ -381,7 +388,7 @@ static int cmd_http(cmd_ctx_t *ctx, const char *args)
     const char *url = (argc >= 1) ? argv[0] : NULL;
 
     (void)ctx;
-    if (app_ml307_ensure() != 0) {
+    if (ml307_cmd_ensure() != 0) {
         return -1;
     }
     return run_http((url != NULL && url[0] != '\0') ? url : DEMO_HTTP_URL);
@@ -396,7 +403,7 @@ static int cmd_net(cmd_ctx_t *ctx, const char *args)
     uint32_t port = 0U;
 
     (void)ctx;
-    if (app_ml307_ensure() != 0) {
+    if (ml307_cmd_ensure() != 0) {
         return -1;
     }
     (void)cmd_arg_uint((argc >= 2) ? argv[1] : NULL, &port);
@@ -418,7 +425,7 @@ static int cmd_mqtt(cmd_ctx_t *ctx, const char *args)
     uint32_t port = 0U;
 
     (void)ctx;
-    if (app_ml307_ensure() != 0) {
+    if (ml307_cmd_ensure() != 0) {
         return -1;
     }
     (void)cmd_arg_uint((argc >= 2) ? argv[1] : NULL, &port);
@@ -440,7 +447,7 @@ static int cmd_ntp(cmd_ctx_t *ctx, const char *args)
     const char *server = (argc >= 1) ? argv[0] : NULL;
     uint32_t ts = 0U;
 
-    if (app_ml307_ensure() != 0) {
+    if (ml307_cmd_ensure() != 0) {
         return -1;
     }
     if (ml307_get_ntp_time(server, &ts) != 0) {
@@ -483,8 +490,8 @@ static const cmd_t s_ntp_def = {
     NULL, NULL, NULL, NULL
 };
 
-/* 注册全部演示命令；重复调用由 cmd_register 覆盖处理 */
-void app_ml307_register(void)
+/* 注册全部演示命令；默认不调用，重复调用由 cmd_register 覆盖处理 */
+void ml307_cmd_register(void)
 {
     (void)cmd_register(&s_all_def);
     (void)cmd_register(&s_sim_def);

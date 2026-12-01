@@ -1,12 +1,12 @@
 /*
- * var_struct_test.c - var_struct.h（配置结构体 <-> var_t / JSON 映射宏）单元测试
+ * var_struct_test.c - struct.h（配置结构体 <-> var_t / JSON 映射宏）单元测试
  *
  * 覆盖：string 数组容量、默认值填充、struct->var、var->struct（缺失字段）、
  * JSON 往返、JSON 解析失败与字符串截断、全部数值类型往返。
  */
 
 #include "test.h"
-#include "var_struct.h"
+#include "struct.h"
 
 /* ---------------- 测试用配置表 ---------------- */
 
@@ -17,7 +17,7 @@
     X(string, name, "device") \
     X(string, sn, "SN0001", 32)
 
-STRUCT_DEF(t_dev, T_DEV_CFG)
+STRUCT_DEFINE(t_dev, T_DEV_CFG)
 
 #define T_ALL_CFG(X) \
     X(bool, b, false) \
@@ -33,7 +33,7 @@ STRUCT_DEF(t_dev, T_DEV_CFG)
     X(float64, f64, 2.5) \
     X(string, s, "x", 8)
 
-STRUCT_DEF(t_all, T_ALL_CFG)
+STRUCT_DEFINE(t_all, T_ALL_CFG)
 
 /* ---------------- 辅助 ---------------- */
 

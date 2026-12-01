@@ -2,7 +2,7 @@
  * app_master.c - F407VE 接入 IoT-DMP 平台
  *
  * 演示流程：
- *   1. app_ml307_ensure()：AT 引擎 / 模组握手 / PDP / net 后端；
+ *   1. ml307_cmd_ensure()：AT 引擎 / 模组握手 / PDP / net 后端；
  *   2. master_init()：HMAC-MD5 鉴权参数与 7 个下行主题订阅；
  *   3. 用 var_t 组装属性/状态参数，上报 status/report 与 property/report；
  *   4. 在指定时长内 master_tick() 轮询下行，收到指令后打印并回复。
@@ -16,7 +16,8 @@
 #include "app_master.h"
 
 #include "app_config.h"
-#include "app_ml307.h"
+#include "board.h"
+#include "ml307_cmd.h"
 #include "master.h"
 #include "net.h"
 #include "ros.h"
@@ -27,6 +28,13 @@
 #include <string.h>
 
 #define DEMO_MASTER_SECONDS     60U
+
+/* 绑定板级 USART2 并确保 4G/网络已初始化 */
+static int ensure_ml307(void)
+{
+    ml307_cmd_set_uart(board_uart2());
+    return ml307_cmd_ensure();
+}
 
 /* --------------------------------------------------------- var 参数组装 */
 
@@ -176,7 +184,7 @@ static int cmd_master(cmd_ctx_t *ctx, const char *args)
     (void)cmd_arg_uint((argc >= 2) ? argv[1] : NULL, &port);
     (void)cmd_arg_uint((argc >= 3) ? argv[2] : NULL, &seconds);
 
-    if (app_ml307_ensure() != 0) {
+    if (ensure_ml307() != 0) {
         cmd_printf(ctx, "master: network init failed\n");
         return -1;
     }
@@ -267,7 +275,7 @@ static int cmd_bigpub(cmd_ctx_t *ctx, const char *args)
         size = BIG_PUB_BUF_SIZE - head_len - tail_len;
     }
 
-    if (app_ml307_ensure() != 0) {
+    if (ensure_ml307() != 0) {
         cmd_printf(ctx, "bigpub: network init failed\n");
         return -1;
     }

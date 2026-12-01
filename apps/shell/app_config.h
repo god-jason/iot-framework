@@ -14,7 +14,7 @@
 
 #include <stdint.h>
 
-#include "var_struct.h"
+#include "struct.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -43,7 +43,7 @@ extern "C" {
     X(uint16, keepalive_s,    60) \
     X(bool,   clean_session,  true)
 
-STRUCT_DEF(master_cfg_t, MASTER_CFG_FIELDS)
+STRUCT_DEFINE(master_cfg_t, MASTER_CFG_FIELDS)
 
 /* Modbus 参数：TCP 版本使用 address 作为单元标识（unit id） */
 #define MODBUS_CFG_FIELDS(X) \
@@ -53,7 +53,7 @@ STRUCT_DEF(master_cfg_t, MASTER_CFG_FIELDS)
     X(uint8,  parity,   0) \
     X(uint8,  stop_bits, 0)
 
-STRUCT_DEF(modbus_cfg_t, MODBUS_CFG_FIELDS)
+STRUCT_DEFINE(modbus_cfg_t, MODBUS_CFG_FIELDS)
 
 /* 初始化：绑定 RAM KV 并加载两份配置（无记录/校验失败时使用默认值） */
 int app_config_init(void);

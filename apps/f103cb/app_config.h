@@ -8,7 +8,7 @@
  *   master_cfg_t : 接入 IoT-DMP 平台的连接参数
  *   modbus_cfg_t : Modbus RTU 从站参数
  *
- * 字段表用 var_struct.h 的 X 宏描述，缺省值同时写在表里；
+ * 字段表用 struct.h 的 X 宏描述，缺省值同时写在表里；
  * 修改字段后递增 APP_CFG_VERSION，长度不符时自动回退默认值。
  *
  * 存储：boot_kv（src/fkv）双区滚动，单条记录上限 BOOT_KV_MAX_VALUE（192B），
@@ -17,7 +17,7 @@
 
 #include <stdint.h>
 
-#include "var_struct.h"
+#include "struct.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -46,7 +46,7 @@ extern "C" {
     X(uint16, keepalive_s,    60) \
     X(bool,   clean_session,  true)
 
-STRUCT_DEF(master_cfg_t, MASTER_CFG_FIELDS)
+STRUCT_DEFINE(master_cfg_t, MASTER_CFG_FIELDS)
 
 /* Modbus RTU 从站参数：address 1..247；baudrate/parity/stop_bits 重启后生效
  * parity：0=无 1=偶 2=奇；stop_bits：0=1 位 1=2 位（与 HAL 枚举一致） */
@@ -57,7 +57,7 @@ STRUCT_DEF(master_cfg_t, MASTER_CFG_FIELDS)
     X(uint8,  parity,   0) \
     X(uint8,  stop_bits, 0)
 
-STRUCT_DEF(modbus_cfg_t, MODBUS_CFG_FIELDS)
+STRUCT_DEFINE(modbus_cfg_t, MODBUS_CFG_FIELDS)
 
 /* 初始化：挂载 KV 并加载两份配置（无记录/校验失败时使用默认值） */
 int app_config_init(void);
