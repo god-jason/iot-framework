@@ -66,7 +66,6 @@ if is_plat("cross") and ROS_FAMILY == "f4" then
         files = { "board.c", "board_flash.c", "board_rtc.c",
                   path.join(app_dir, "startup_stm32f407.S"),
                   path.join(ROS_ROOT, "platforms/stm32/stm32_main.c"),
-                  path.join(ROS_ROOT, "platforms/stm32/stm32_shell.c"),
                   path.join(ROS_ROOT, "platforms/stm32/bootloader/boot_kv.c"),
                   path.join(ROS_ROOT, "platforms/stm32/bootloader/boot_meta.c"),
                   path.join(ROS_ROOT, "platforms/stm32/stm32_ota.c") },

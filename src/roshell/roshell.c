@@ -5,16 +5,19 @@
  * 同步执行（rs_exec / exec_line）、顶层变量读取与错误 / 程序对象工具；
  * 交互会话（接收缓冲 / 行编辑 / 输入任务 / start / shutdown）也在本文件。
  * 词法 / 求值 / 语句解释分别在 roshell_lexer.c / roshell_eval.c /
- * roshell_interp.c，内置函数表在 roshell_func.c，命令行分派在 roshell_cmd.c。
+ * roshell_interp.c，内置函数表在 roshell_func.c，命令行分派在本文件末尾
+ * （命令表与参数解析由 src/command 提供）。
  */
 
 #include "roshell.h"
 #include "roshell_interp.h"
 #include "roshell_func.h"
 #include "roshell_lexer.h"
+#include "cmd_builtin.h"
 #include "ros.h"
 #include "common.h"
 
+#include <stdarg.h>
 #include <string.h>
 
 static void rs_err(rs_err_t *e, int code, uint16_t line, const char *msg)
@@ -503,7 +506,6 @@ void rs_destroy(roshell_t *rs)
     }
     rs_vars_release(&rs->top);
     vec_deinit(&rs->top.toks);
-    vec_deinit(&rs->sleeps);            /* 持续命令状态表（惰性初始化，未用则为空） */
     ros_mem_free(rs);
 }
 
@@ -688,4 +690,301 @@ int rs_get_str(roshell_t *rs, const char *name, char *buf, uint32_t cap)
     memcpy(buf, v->str, n);
     buf[n] = '\0';
     return RS_OK;
+}
+
+/* ============================== 命令分派（src/command） ==============================
+ *
+ * 命令表、参数辅助与状态机均由 src/command 提供：
+ *   cmd_register / cmd_find / cmd_run_to / cmd_tick / cmd_stop
+ * 本文件只负责：
+ *   - 首次使用时初始化命令表并登记内建命令（cmd_builtin）；
+ *   - 把一行文本切成命令名 + 原始参数串；
+ *   - '-' 前缀异步启动的持续命令登记到实例的 jobs[]，由 shell 任务轮转；
+ *   - exit（CMD_EXIT_RC）映射为会话退出请求。
+ */
+
+#define RS_CMD_ARGC_MAX     16U     /* 单行最多 token 数 */
+
+static bool s_builtin_ready;
+
+/* 输出到会话流；会话未绑定或 rs 为空时落到当前任务 stdio */
+static void rs_out_printf(roshell_t *rs, const char *fmt, ...)
+{
+    char buf[96];
+    va_list ap;
+    stream_t *out = ((rs != NULL) && (rs->out != NULL)) ? rs->out : ros_stdio();
+    int n;
+
+    va_start(ap, fmt);
+    n = str_vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n > 0) {
+        (void)stream_write(out, buf, (uint32_t)n);
+    }
+}
+
+/* 惰性初始化命令表并登记内建命令（幂等） */
+static void rs_cmd_ensure(void)
+{
+    if (s_builtin_ready) {
+        return;
+    }
+    if (cmd_table_init() == 0) {
+        (void)cmd_builtin_register();
+    }
+    s_builtin_ready = true;
+}
+
+/* 取空闲作业槽；实例为空或槽满返回 NULL */
+static rs_job_t *rs_job_alloc(roshell_t *rs)
+{
+    uint32_t i;
+
+    if (rs == NULL) {
+        return NULL;
+    }
+    for (i = 0U; i < RS_JOB_MAX; i++) {
+        if (!rs->jobs[i].used) {
+            return &rs->jobs[i];
+        }
+    }
+    return NULL;
+}
+
+/* 命令行里命令名之后的原始参数串（跳过前导空白与 '-' 前缀的命令名） */
+static const char *rs_args_of(const char *line)
+{
+    const char *p = line;
+
+    while (*p == ' ' || *p == '\t') {
+        p++;
+    }
+    if (*p == '-' && p[1] != '\0') {
+        p++;
+    }
+    while (*p != '\0' && *p != ' ' && *p != '\t') {
+        p++;
+    }
+    while (*p == ' ' || *p == '\t') {
+        p++;
+    }
+    return p;
+}
+
+/*
+ * 执行一条命令：
+ *   bg=false 同步执行，持续命令在此轮转 on_tick 直到结束；
+ *   bg=true  '-' 异步启动，on_start 返回 RUNNING 后立即返回，交给 tick_all。
+ * 返回命令结束码（0 成功；异步启动返回 0）。
+ */
+static int rs_cmd_exec(roshell_t *rs, const cmd_t *cmd, const char *args,
+                       bool bg)
+{
+    cmd_ctx_t stack_ctx;
+    cmd_ctx_t *ctx = &stack_ctx;
+    rs_job_t *job = NULL;
+    stream_t *out;
+    char *cwd;
+    uint32_t cwd_cap;
+    int rc;
+
+    if (cmd == NULL) {
+        return RS_ERR_PARAM;
+    }
+    rs_cmd_ensure();
+    out = ((rs != NULL) && (rs->out != NULL)) ? rs->out : ros_stdio();
+    cwd = (rs != NULL) ? rs->cwd : NULL;
+    cwd_cap = (rs != NULL) ? (uint32_t)sizeof(rs->cwd) : 0U;
+
+    if (bg) {
+        job = rs_job_alloc(rs);
+        if (job == NULL) {
+            rs_out_printf(rs, "ERR: too many jobs\n");
+            return -RS_ERR_RESOURCE;
+        }
+        job->used = true;
+        job->async = true;
+        job->cmd = cmd;
+        ctx = &job->ctx;
+    }
+
+    rc = cmd_run_to(cmd, args, ctx, out, rs, cwd, cwd_cap);
+    if (rc == CMD_EXIT_RC) {            /* exit：请求会话退出 */
+        if (rs != NULL) {
+            rs->exit_req = true;
+            rs->finished = true;
+        }
+        if (job != NULL) {
+            job->used = false;
+        }
+        return 0;
+    }
+    if (rc != 0) {                      /* on_start 失败 */
+        if (job != NULL) {
+            job->used = false;
+        }
+        return rc;
+    }
+    if (ctx->state != CMD_STATE_RUNNING) {
+        if (job != NULL) {
+            job->used = false;
+        }
+        return 0;
+    }
+    /* 一次性命令：没有 on_tick 也没设 deadline，on_start 已完成 */
+    if (cmd->on_tick == NULL && ctx->deadline == 0U) {
+        if (job != NULL) {
+            job->used = false;
+        }
+        return 0;
+    }
+    if (ctx->finished) {
+        if (job != NULL) {
+            job->used = false;
+        }
+        return ctx->result;
+    }
+    if (bg) {
+        return 0;                       /* 交给 rs_cmd_tick_all */
+    }
+
+    /* 同步：原地轮转 on_tick / deadline 直到结束 */
+    while (!ctx->finished) {
+        if (cmd_tick(cmd, ctx)) {
+            break;
+        }
+        ros_sleep_ms(1U);
+    }
+    rc = ctx->result;
+    if (job != NULL) {
+        job->used = false;
+    }
+    return rc;
+}
+
+/* shell 任务每轮调用：推进一步本实例的异步持续命令 */
+void rs_cmd_tick_all(roshell_t *rs)
+{
+    uint32_t i;
+
+    if (rs == NULL) {
+        return;
+    }
+    for (i = 0U; i < RS_JOB_MAX; i++) {
+        rs_job_t *job = &rs->jobs[i];
+
+        if (!job->used || !job->async || job->cmd == NULL) {
+            continue;
+        }
+        if (cmd_tick(job->cmd, &job->ctx) || job->ctx.finished) {
+            job->used = false;
+        }
+    }
+}
+
+/* 本实例是否存在运行中的异步持续命令 */
+bool rs_cmd_has_async(roshell_t *rs)
+{
+    uint32_t i;
+
+    if (rs == NULL) {
+        return false;
+    }
+    for (i = 0U; i < RS_JOB_MAX; i++) {
+        const rs_job_t *job = &rs->jobs[i];
+
+        if (job->used && job->async && job->ctx.state == CMD_STATE_RUNNING) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* 脚本引擎的命令 hook：只处理命令名行，返回 1 表示已处理 */
+static int rs_cmd_hook(roshell_t *rs, const char *line, int *ret)
+{
+    char buf[RS_LINE_MAX];
+    char *argv[RS_CMD_ARGC_MAX];
+    const cmd_t *cmd;
+    bool bg = false;
+    int argc;
+    int rc;
+
+    if (line == NULL || ret == NULL) {
+        return 0;
+    }
+    rs_cmd_ensure();
+    argc = cmd_args_split(line, buf, sizeof(buf), argv, (int)RS_CMD_ARGC_MAX);
+    if (argc <= 0) {
+        return 0;
+    }
+    if (argv[0][0] == '-' && argv[0][1] != '\0') {   /* 持续命令：异步启动 */
+        bg = true;
+        argv[0]++;
+    }
+    cmd = cmd_find(argv[0]);
+    if (cmd == NULL) {
+        return 0;
+    }
+    rc = rs_cmd_exec(rs, cmd, rs_args_of(line), bg);
+    *ret = rc;
+    return 1;
+}
+
+void rs_cmd_install(roshell_t *rs)
+{
+    rs_cmd_ensure();
+    if (rs != NULL) {
+        rs_set_cmd_hook(rs, rs_cmd_hook);
+    }
+}
+
+int rs_cmd_dispatch(roshell_t *rs, const char *line)
+{
+    char buf[RS_LINE_MAX];
+    char *argv[RS_CMD_ARGC_MAX];
+    const cmd_t *cmd;
+    bool bg = false;
+    int argc;
+    int rc;
+
+    if (line == NULL) {
+        return RS_ERR_PARAM;
+    }
+    rs_cmd_ensure();
+    argc = cmd_args_split(line, buf, sizeof(buf), argv, (int)RS_CMD_ARGC_MAX);
+    if (argc <= 0) {
+        return RS_OK;                       /* 空行 */
+    }
+    /* '-' 前缀：持续命令异步启动，不等待结束 */
+    if (argv[0][0] == '-' && argv[0][1] != '\0') {
+        bg = true;
+        argv[0]++;
+    }
+    cmd = cmd_find(argv[0]);
+    if (cmd != NULL) {
+        rc = rs_cmd_exec(rs, cmd, rs_args_of(line), bg);
+        return (bg && rc == 0) ? RS_OK : rc;
+    }
+    /* 不是命令（'-' 时可能是脚本一元负号）：落到脚本路径 */
+    if (rs == NULL) {
+        rs_out_printf(NULL, "ERR %d: no roshell instance\n", RS_ERR_PARAM);
+        return -RS_ERR_PARAM;
+    }
+    {
+        rs_err_t err;
+
+        (void)memset(&err, 0, sizeof(err));
+        rc = rs_exec_line(rs, line, &err);
+        if (rc != RS_OK) {
+            if (err.msg[0] != '\0') {
+                rs_out_printf(rs, "ERR %d (line %u): %s\n", err.code,
+                              (unsigned)err.line, err.msg);
+            } else {
+                rs_out_printf(rs, "ERR %d (line %u)\n", rc,
+                              (unsigned)err.line);
+            }
+        }
+    }
+    return rc;
 }

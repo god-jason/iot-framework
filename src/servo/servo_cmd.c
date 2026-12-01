@@ -9,7 +9,7 @@
 
 #include "ros.h"
 #include "common.h"
-#include "roshell.h"
+#include "command.h"
 
 #define SERVO_CMD_MAX 8U
 
@@ -29,48 +29,40 @@ static int servo_cmd_index(const servo_t *servo)
     return -1;
 }
 
-static int servo_cmd_handler(roshell_t *rs, int argc, char **argv,
-                             const rs_args_parsed_t *parsed, void *user)
+static int servo_cmd_handler(cmd_ctx_t *ctx, const char *args)
 {
-    (void)rs;
-    (void)argc;
-    (void)argv;
-    (void)user;
+    char buf[64];
+    char *argv[3];
+    int argc = cmd_args_split(args, buf, sizeof(buf), argv, 3);
     uint32_t id;
     uint32_t angle = 0U;
     servo_t *servo;
 
-    if (!rs_args_get_uint(parsed, 0U, &id)) {
-        ros_puts("usage: servo <id> [angle]");
+    if (argc < 1 || !cmd_arg_uint(argv[0], &id)) {
+        cmd_printf(ctx, "usage: servo <id> [angle]\n");
         return -1;
     }
     if (id >= s_servo_count || s_servos[id] == NULL) {
-        ros_printf("servo %u not found\n", (unsigned)id);
+        cmd_printf(ctx, "servo %u not found\n", (unsigned)id);
         return -1;
     }
     servo = s_servos[id];
 
-    if (!rs_args_get_uint(parsed, 1U, &angle)) {
+    if (argc < 2 || !cmd_arg_uint(argv[1], &angle)) {
         LOG_I("servo", "servo[%u] angle=%u range=%u..%u", (unsigned)id,
               (unsigned)servo->angle, (unsigned)servo->min_angle,
               (unsigned)servo->max_angle);
         return 0;
     }
     if (servo_set_angle(servo, (uint16_t)angle) != 0) {
-        ros_printf("servo[%u] set angle failed\n", (unsigned)id);
+        cmd_printf(ctx, "servo[%u] set angle failed\n", (unsigned)id);
         return -1;
     }
     return 0;
 }
 
-static const rs_args_t s_servo_args[] = {
-    { "id", 0, RS_ARGS_TYPE_UINT, true, true, NULL, "servo instance id" },
-    { "angle", 0, RS_ARGS_TYPE_UINT, true, false, NULL, "target angle" }
-};
-
-static const rs_cmd_t s_servo_def = {
-    "servo", "servo angle control", NULL, NULL, s_servo_args, 2U,
-    servo_cmd_handler, NULL
+static const cmd_t s_servo_def = {
+    "servo", "servo angle control", servo_cmd_handler, NULL, NULL, NULL, NULL
 };
 
 void servo_cmd_register(void)
@@ -79,7 +71,7 @@ void servo_cmd_register(void)
         return;                         /* 幂等：重复调用只注册一次 */
     }
     s_servo_cmd_ready = true;
-    (void)rs_cmd_register(&s_servo_def);
+    (void)cmd_register(&s_servo_def);
 }
 
 void servo_cmd_add(servo_t *servo)

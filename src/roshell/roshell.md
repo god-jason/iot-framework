@@ -359,22 +359,24 @@ block      := { statement NEWLINE }
 
 命令名同样**全小写、大小写敏感**。每行输入按三级分派：
 
-1. 内置命令（下表）；
-2. 全局命令表（内建命令与设备命令共用一张 map：名称 -> 命令定义，
-   设备命令经 `rs_cmd_register` 注册，如 `gpio`、`pwm`）；
-3. 脚本引擎（按 §4 语句执行，即交互模式）。
+1. 全局命令表（src/command 的 `cmd_t`，`cmd_register` 注册；内建命令
+   `cmd_builtin_register` 与设备命令共用一张表，如 `gpio`、`cfg`）；
+2. 命令名不命中时整行交给脚本引擎（按 §4 语句执行，即交互模式）；
+3. `-cmd` 前缀表示异步启动持续命令（不阻塞输入）。
 
 | 命令 | 用法 | 说明 |
 |---|---|---|
-| `help` | `help [cmd]` | 列出全部命令（按 basic/task/sys/run/session 分组）；带参数显示单条详情 |
-| `ver` | `ver` | 固件版本与 roshell 配置（行/脚本上限） |
-| `echo` | `echo <text\|$var>...` | 回显参数；`$var` 替换为变量值 |
+| `help` | `help [cmd]` | 列出全部命令（名称 + 说明）；带参数显示单条 |
+| `ver` | `ver` | 固件版本 |
+| `echo` | `echo <text>` | 原样回显参数 |
 | `ps` | `ps` | 任务列表 |
+| `jobs` | `jobs` | 终端异步任务列表 |
+| `bg` | `bg <cmd> [args]` | 后台启动命令（终端会话） |
 | `sleep` | `sleep <ms>` | 延时指定毫秒；持续命令，可被 `pause`/`resume` |
-| `wait` | `wait [cmd] [timeout <ms>]` | 等待 `-` 异步启动的持续命令结束；不带参数等待全部 |
-| `kill` | `kill <name\|#tid>` | 挂起并回收任务（拒绝操作 `roshell_io` 自身） |
-| `pause` | `pause <name\|#tid>` | 挂起任务 |
-| `resume` | `resume <name\|#tid>` | 恢复任务 |
+| `wait` | `wait` | 终端占位实现（roshell 中暂不支持） |
+| `kill` | `kill <job-id\|name\|#tid>` | 停止异步 job 或删除任务 |
+| `pause` | `pause <job-id\|name\|#tid>` | 暂停异步 job 或挂起任务 |
+| `resume` | `resume <job-id\|name\|#tid>` | 恢复异步 job 或任务 |
 | `mem` | `mem` | 堆使用统计 |
 | `state` | `state` | 内核状态（tick、任务数、调度统计） |
 | `exit` | `exit` | 结束会话并回收 roshell 实例 |

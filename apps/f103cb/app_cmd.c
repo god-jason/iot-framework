@@ -17,7 +17,7 @@
  */
 
 #include "app_cmd.h"
-#include "roshell_cmd.h"
+#include "command.h"
 #include "config_cmd.h"
 #include "datetime_cmd.h"
 #include "fs_cmd.h"

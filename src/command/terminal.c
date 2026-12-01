@@ -208,6 +208,9 @@ int terminal_init(terminal_t *term, stream_t *in, stream_t *out,
     term->out = out;
     str_copy(term->prompt, sizeof(term->prompt),
              (prompt != NULL) ? prompt : "> ");
+#ifdef FS_ENABLE
+    str_copy(term->cwd, sizeof(term->cwd), "/");
+#endif
     term->running = true;
     term->prompt_shown = false;
 
@@ -317,7 +320,12 @@ int terminal_exec_line(terminal_t *term, char *line)
     (void)ros_stdio_set(term->out);
 
     memset(&ctx, 0, sizeof(ctx));
-    rc = cmd_run(cmd, args, &ctx);
+#ifdef FS_ENABLE
+    rc = cmd_run_to(cmd, args, &ctx, term->out, NULL,
+                    term->cwd, (uint32_t)sizeof(term->cwd));
+#else
+    rc = cmd_run_to(cmd, args, &ctx, term->out, NULL, NULL, 0U);
+#endif
 
     if (rc == TERMINAL_EXIT_RC) {
         terminal_stop(term);

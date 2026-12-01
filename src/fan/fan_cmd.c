@@ -9,7 +9,7 @@
 
 #include "ros.h"
 #include "common.h"
-#include "roshell.h"
+#include "command.h"
 
 #define FAN_CMD_MAX 8U
 
@@ -29,49 +29,41 @@ static int fan_cmd_index(const fan_t *fan)
     return -1;
 }
 
-static int fan_cmd_handler(roshell_t *rs, int argc, char **argv,
-                           const rs_args_parsed_t *parsed, void *user)
+static int fan_cmd_handler(cmd_ctx_t *ctx, const char *args)
 {
-    (void)rs;
-    (void)argc;
-    (void)argv;
-    (void)user;
+    char buf[64];
+    char *argv[3];
+    int argc = cmd_args_split(args, buf, sizeof(buf), argv, 3);
     uint32_t id;
     uint32_t duty = 0U;
     fan_t *fan;
 
-    if (!rs_args_get_uint(parsed, 0U, &id)) {
-        ros_puts("usage: fan <id> [duty]");
+    if (argc < 1 || !cmd_arg_uint(argv[0], &id)) {
+        cmd_printf(ctx, "usage: fan <id> [duty]\n");
         return -1;
     }
     if (id >= s_fan_count || s_fans[id] == NULL) {
-        ros_printf("fan %u not found\n", (unsigned)id);
+        cmd_printf(ctx, "fan %u not found\n", (unsigned)id);
         return -1;
     }
     fan = s_fans[id];
 
-    if (!rs_args_get_uint(parsed, 1U, &duty)) {
-        ros_printf("fan[%u] duty=%u rpm=%u\n", (unsigned)id,
+    if (argc < 2 || !cmd_arg_uint(argv[1], &duty)) {
+        cmd_printf(ctx, "fan[%u] duty=%u rpm=%u\n", (unsigned)id,
                    (unsigned)fan->duty, (unsigned)fan->rpm);
         return 0;
     }
     if (fan_set_speed(fan, (uint16_t)duty) != 0) {
-        ros_printf("fan[%u] set duty failed\n", (unsigned)id);
+        cmd_printf(ctx, "fan[%u] set duty failed\n", (unsigned)id);
         return -1;
     }
-    ros_printf("fan[%u] duty=%u rpm=%u\n", (unsigned)id,
+    cmd_printf(ctx, "fan[%u] duty=%u rpm=%u\n", (unsigned)id,
                (unsigned)fan->duty, (unsigned)fan->rpm);
     return 0;
 }
 
-static const rs_args_t s_fan_args[] = {
-    { "id", 0, RS_ARGS_TYPE_UINT, true, true, NULL, "fan instance id" },
-    { "duty", 0, RS_ARGS_TYPE_UINT, true, false, NULL, "duty 0..1000" }
-};
-
-static const rs_cmd_t s_fan_def = {
-    "fan", "fan duty / rpm", NULL, NULL, s_fan_args, 2U, fan_cmd_handler, NULL,
-    NULL, NULL, NULL
+static const cmd_t s_fan_def = {
+    "fan", "fan duty / rpm", fan_cmd_handler, NULL, NULL, NULL, NULL
 };
 
 void fan_cmd_register(void)
@@ -80,7 +72,7 @@ void fan_cmd_register(void)
         return;                         /* 幂等：重复调用只注册一次 */
     }
     s_fan_cmd_ready = true;
-    (void)rs_cmd_register(&s_fan_def);
+    (void)cmd_register(&s_fan_def);
 }
 
 void fan_cmd_add(fan_t *fan)

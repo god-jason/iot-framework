@@ -165,12 +165,35 @@ const char *cmd_state_name(cmd_state_t s)
  */
 int cmd_run(const cmd_t *cmd, const char *args, cmd_ctx_t *ctx)
 {
+    return cmd_run_to(cmd, args, ctx, NULL, NULL, NULL, 0U);
+}
+
+int cmd_run_to(const cmd_t *cmd, const char *args, cmd_ctx_t *ctx,
+               stream_t *out, void *user, char *cwd, uint32_t cwd_cap)
+{
     int rc;
 
     if (cmd == NULL || ctx == NULL) return -1;
     cmd_ctx_init(ctx);
-    ctx->out = ros_stdio();          /* 默认输出流；命令应写 ctx->out */
+    ctx->out = (out != NULL) ? out : ros_stdio();   /* 命令应写 ctx->out */
+    ctx->user = user;
+#ifdef FS_ENABLE
+    if (cwd != NULL && cwd_cap > 0U && cwd[0] != '\0') {
+        (void)str_copy(ctx->cwd, sizeof(ctx->cwd), cwd);
+    } else {
+        (void)str_copy(ctx->cwd, sizeof(ctx->cwd), "/");
+    }
+#else
+    (void)cwd;
+    (void)cwd_cap;
+#endif
     rc = cmd->on_start(ctx, args);
+#ifdef FS_ENABLE
+    /* cd 等命令可能修改 ctx->cwd，回写到会话层的持久缓冲 */
+    if (cwd != NULL && cwd_cap > 0U) {
+        (void)str_copy(cwd, cwd_cap, ctx->cwd);
+    }
+#endif
     if (rc == 0) {
         ctx->state = CMD_STATE_RUNNING;
     } else {
@@ -363,4 +386,92 @@ void cmd_ctx_debug(const cmd_t *cmd, const cmd_ctx_t *ctx, char *buf, uint32_t c
                      ctx->paused ? " [paused]" : "",
                      ctx->finished ? " [done]" : "",
                      ctx->result);
+}
+
+/* ============================== 参数辅助 ============================== */
+
+static bool cmd_is_space(char c)
+{
+    return (c == ' ' || c == '\t' || c == '\r' || c == '\n');
+}
+
+/*
+ * cmd_args_split - 空白切分 + 双引号成组
+ *
+ * @args 命令名之后的原始参数字符串（可为 NULL）
+ * @buf  工作缓冲（args 会被拷入后就地切分）
+ * @cap  buf 字节数
+ * @argv 输出 token 指针数组
+ * @max  最多 token 数
+ *
+ * 返回 token 数。超长输入按 cap 截断。
+ */
+int cmd_args_split(const char *args, char *buf, uint32_t cap,
+                   char **argv, int max)
+{
+    uint32_t n = 0U;
+    int argc = 0;
+    char *p;
+
+    if (args == NULL || buf == NULL || cap == 0U || argv == NULL || max <= 0) {
+        return 0;
+    }
+    while (args[n] != '\0' && n + 1U < cap) {
+        buf[n] = args[n];
+        n++;
+    }
+    buf[n] = '\0';
+
+    p = buf;
+    while (*p != '\0') {
+        while (cmd_is_space(*p)) {
+            *p++ = '\0';
+        }
+        if (*p == '\0' || argc >= max) {
+            break;
+        }
+        if (*p == '"') {
+            p++;                            /* 跳过前引号 */
+            argv[argc++] = p;
+            while (*p != '\0' && *p != '"') {
+                if (*p == '\\' && p[1] != '\0') {
+                    p++;                    /* 保留转义：跳过被转义的字符 */
+                }
+                p++;
+            }
+            if (*p == '"') {
+                *p++ = '\0';
+            }
+        } else {
+            argv[argc++] = p;
+            while (*p != '\0' && !cmd_is_space(*p)) {
+                p++;
+            }
+            if (*p != '\0') {
+                *p++ = '\0';
+            }
+        }
+    }
+    return argc;
+}
+
+bool cmd_arg_int(const char *s, int *out)
+{
+    int32_t v;
+
+    if (s == NULL || out == NULL || !str_parse_int(s, &v)) {
+        return false;
+    }
+    *out = (int)v;
+    return true;
+}
+
+bool cmd_arg_uint(const char *s, uint32_t *out)
+{
+    return (s != NULL && out != NULL && str_parse_uint(s, out));
+}
+
+bool cmd_arg_float(const char *s, float *out)
+{
+    return (s != NULL && out != NULL && str_parse_float(s, out));
 }

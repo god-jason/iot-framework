@@ -18,7 +18,7 @@
  */
 
 #include "app_cmd.h"
-#include "roshell_cmd.h"
+#include "command.h"
 #include "config_cmd.h"
 #include "datetime_cmd.h"
 #include "fs_cmd.h"
@@ -37,23 +37,17 @@
 #include "ros.h"
 #include "common.h"
 
-static int cmd_quit(roshell_t *rs, int argc, char **argv,
-                    const rs_args_parsed_t *parsed, void *user)
+static int cmd_quit(cmd_ctx_t *ctx, const char *args)
 {
-    (void)rs;
-    (void)argc;
-    (void)argv;
-    (void)parsed;
-    (void)user;
+    (void)args;
     app_fs_deinit();
-    ros_puts("bye");
+    cmd_printf(ctx, "bye\n");
     ros_stop();
     return 0;
 }
 
-static const rs_cmd_t s_quit_def = {
-    "quit", "stop the shell demo", NULL, NULL,
-    NULL, 0U, cmd_quit, NULL, NULL, NULL, NULL
+static const cmd_t s_quit_def = {
+    "quit", "stop the shell demo", cmd_quit, NULL, NULL, NULL, NULL
 };
 
 void app_cmd_register(void)
@@ -83,5 +77,5 @@ void app_cmd_register(void)
     app_master_register();              /* master */
 
     /* 应用自有命令 */
-    (void)rs_cmd_register(&s_quit_def);
+    (void)cmd_register(&s_quit_def);
 }

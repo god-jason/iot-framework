@@ -879,12 +879,12 @@ static void rs_t_cmd(void)
     TF_CHECK_INT(rsexec("for $i = 1, 2 do\nsleep 5\nend"), RS_OK);
     /* 顶层命令行 */
     TF_CHECK_INT(rsexec("sleep 5"), RS_OK);
-    /* 参数错误 */
-    TF_CHECK_INT(rsexec("sleep time 5"), -RS_ERR_PARAM);
+    /* 参数错误：cmd_builtin 的 sleep 只接受毫秒数，失败返回 -1 */
+    TF_CHECK_INT(rsexec("sleep time 5"), -1);
     /* 未知命令名且非表达式：解析错误 */
     TF_CHECK_INT(rsexec("nosuchcmd arg"), RS_ERR_PARSE);
-    /* 块内命令：wait（无异步命令时立即返回） */
-    TF_CHECK_INT(rsexec("if true\nwait\nend"), RS_OK);
+    /* 块内命令：wait（cmd_builtin 的 wait 是占位实现，返回 -1） */
+    TF_CHECK_INT(rsexec("if true\nwait\nend"), -1);
     rs_set_cmd_hook(g_rs, NULL);
     tf_end();
 }

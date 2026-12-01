@@ -69,8 +69,6 @@ void ut_filter(void);
 void ut_interp(void);
 void ut_pid(void);
 void ut_params(void);
-void ut_cmd(void);
-void ut_args(void);
 void ut_scheduler(void);
 
 /* ---------------- 通信与运维 ---------------- */
@@ -112,7 +110,6 @@ void ut_robot_executor(void);
 void ut_breath_led(void);
 void ut_fan(void);
 void ut_roshell(void);
-void ut_roshell_cmd(void);
 void ut_roshell_io(void);
 void ut_ymodem(void);
 void ut_gateway(void);
@@ -177,8 +174,6 @@ void app_main(void *arg)
     ut_interp();
     ut_pid();
     ut_params();
-    ut_cmd();
-    ut_args();
     ut_scheduler();
 
     printf("\n--- 通信与运维 ---\n");
@@ -219,7 +214,6 @@ void app_main(void *arg)
     ut_breath_led();
     ut_fan();
     ut_roshell();
-    ut_roshell_cmd();
     ut_roshell_io();
     ut_ymodem();
     ut_gateway();

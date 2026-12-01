@@ -25,20 +25,27 @@ if is_plat("cross") and ROS_FAMILY == "f4" then
     ros_object("app-f407ve", {
         scope = "none",
         files = { "app_main.c", "app_cmd.c", "app_config.c", "app_device.c",
-                  "app_fs.c", "app_ml307.c", "app_master.c", "app_stress.c",
-                  "app_memtest.c", "app_timing.c", "app_shelltest.c",
-                  "app_crcbench.c", "app_gateway.c",
+                  "app_fs.c", "app_ml307.c", "app_master.c", "app_term.c",
+                  "app_gateway.c",
                   path.join(ROS_ROOT, "src/app/version.c") },
         defines = { "USE_HAL_DRIVER", ROS_CHIP, "HSE_VALUE=8000000",
                     "PROJECT=\"" .. project .. "\"",
                     "VERSION=\"" .. version .. "\"",
                     "PLATFORM=\"" .. platform .. "\"" },
         includedirs = incs,
+        deps = { "ros-command" },
     })
 
     -- 可烧录固件：框架对象（内核+组件+HAL 子集+平台）+ 板级对象 + 应用对象
+    -- 精简：终端固件不链接 roshell（fs 已改用 cmd_ctx_t.cwd）与 ymodem（未注册）
+    local skip_deps = {
+        ["ros-roshell"] = true,
+        ["ros-ymodem"] = true,
+    }
     local fw_deps = { "plat-board-f407ve", "app-f407ve" }
-    for _, dep in ipairs(ROS_OBJ_CROSS) do table.insert(fw_deps, dep) end
+    for _, dep in ipairs(ROS_OBJ_CROSS) do
+        if not skip_deps[dep] then table.insert(fw_deps, dep) end
+    end
 
     ros_firmware("app-fw-f407ve", {
         deps = fw_deps,

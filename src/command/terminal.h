@@ -62,6 +62,9 @@ typedef struct {
     stream_t       *in;             /* 输入流（命令行） */
     stream_t       *out;            /* 输出流（prompt / 命令输出） */
     char            prompt[TERMINAL_PROMPT_MAX];
+#ifdef FS_ENABLE
+    char            cwd[CMD_CWD_MAX];   /* 当前工作目录（供 fs 等命令使用） */
+#endif
     char            line[TERMINAL_LINE_MAX];
     uint32_t        line_len;       /* 当前行已累积字节数（tick 非阻塞读用） */
     bool            running;

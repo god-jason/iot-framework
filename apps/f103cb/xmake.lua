@@ -22,7 +22,8 @@ if is_plat("cross") and ROS_FAMILY == "f1" then
         scope = "none",
         files = { "app_main.c", "app_uart.c", "app_device.c",
                   "app_config.c", "app_master.c", "app_modbus.c",
-                  "app_gateway.c", "app_term.c",
+                  "app_term.c",
+                  -- app_gateway.c 暂不编译：与当前 var/gateway API 不匹配，且 app_main 未调用
                   path.join(ROS_ROOT, "src/app/version.c") },
         defines = { "STM32F10X_MD", "HSE_VALUE=8000000",
                     "PROJECT=\"" .. project .. "\"",

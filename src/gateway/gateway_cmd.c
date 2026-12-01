@@ -14,7 +14,7 @@
 
 #include "ros.h"
 #include "strings.h"
-#include "roshell.h"
+#include "command.h"
 #include "master.h"
 
 #include <string.h>
@@ -52,7 +52,7 @@ static float value_as_float(const gateway_value_t *v)
     return 0.0f;
 }
 
-static void print_values(const gateway_dev_t *dev)
+static void print_values(cmd_ctx_t *ctx, const gateway_dev_t *dev)
 {
     map_iter_t it;
     map_item_t item;
@@ -70,17 +70,17 @@ static void print_values(const gateway_dev_t *dev)
         }
         qual = (val->qual <= GATEWAY_Q_NOT_INIT) ? q[val->qual] : "?";
         fmt_value(value_as_float(val), text, sizeof(text));
-        ros_printf("    %-16s %12s  %-5s ts=%u%s\n", item.key, text, qual,
+        cmd_printf(ctx, "    %-16s %12s  %-5s ts=%u%s\n", item.key, text, qual,
                    (unsigned)val->ts, val->dirty ? " *" : "");
         any = true;
     }
     if (!any) {
-        ros_printf("    %s: no values\n", dev->id);
+        cmd_printf(ctx, "    %s: no values\n", dev->id);
     }
 }
 
 /* 遍历主站/设备，打印匹配的设备 */
-static void print_devs(const char *dev_id)
+static void print_devs(cmd_ctx_t *ctx, const char *dev_id)
 {
     uint32_t i;
 
@@ -91,7 +91,7 @@ static void print_devs(const char *dev_id)
         if (m == NULL) {
             continue;
         }
-        ros_printf("[%s] %s %s devs=%u\n", m->id, m->link.protocol,
+        cmd_printf(ctx, "[%s] %s %s devs=%u\n", m->id, m->link.protocol,
                    m->link.opened ? "open" : "closed",
                    (unsigned)vec_size(&m->devs));
         for (k = 0U; k < vec_size(&m->devs); k++) {
@@ -103,34 +103,27 @@ static void print_devs(const char *dev_id)
             if (dev_id != NULL && strcmp(d->id, dev_id) != 0) {
                 continue;
             }
-            ros_printf("  [%s] %s polls=%u err=%u values=%u\n", d->id,
+            cmd_printf(ctx, "  [%s] %s polls=%u err=%u values=%u\n", d->id,
                        d->online ? "online" : "offline", (unsigned)d->polls,
                        (unsigned)d->errors, (unsigned)d->value_count);
-            print_values(d);
+            print_values(ctx, d);
         }
     }
 }
 
-static const char *arg_at(int argc, char **argv, int idx)
+static int gateway_cmd_handler(cmd_ctx_t *ctx, const char *args)
 {
-    return (idx < argc) ? argv[idx] : NULL;
-}
-
-static int gateway_cmd_handler(roshell_t *rs, int argc, char **argv,
-                          const rs_args_parsed_t *parsed, void *user)
-{
-    const char *sub = arg_at(argc, argv, 1);
-    const char *arg = arg_at(argc, argv, 2);
+    char abuf[128];
+    char *argv[4];
+    int argc = cmd_args_split(args, abuf, sizeof(abuf), argv, 4);
+    const char *sub = (argc >= 1) ? argv[0] : NULL;
+    const char *arg = (argc >= 2) ? argv[1] : NULL;
     char buf[768];
     int rc;
 
-    (void)rs;
-    (void)parsed;
-    (void)user;
-
     if (sub == NULL || str_icmp(sub, "status")) {
         (void)gateway_status(buf, sizeof(buf));
-        ros_puts(buf);
+        cmd_printf(ctx, "%s\n", buf);
         return 0;
     }
 
@@ -138,12 +131,12 @@ static int gateway_cmd_handler(roshell_t *rs, int argc, char **argv,
         (void)gateway_master_close_all();
         rc = gateway_load();
         if (rc == GATEWAY_OK || rc == GATEWAY_ERR_MODEL) {
-            ros_printf("gw: loaded %u masters, %u models%s\n",
+            cmd_printf(ctx, "gw: loaded %u masters, %u models%s\n",
                        (unsigned)gateway_master_count(),
                        (unsigned)gateway_model_count(),
                        (rc == GATEWAY_OK) ? "" : " (some models missing)");
         } else {
-            ros_printf("gw: load failed (%d)\n", rc);
+            cmd_printf(ctx, "gw: load failed (%d)\n", rc);
             return -1;
         }
         (void)gateway_master_open_all();
@@ -152,24 +145,24 @@ static int gateway_cmd_handler(roshell_t *rs, int argc, char **argv,
 
     if (str_icmp(sub, "poll")) {
         if (!gateway_loaded()) {
-            ros_puts("gw: not loaded (gw load)");
+            cmd_printf(ctx, "gw: not loaded (gw load)\n");
             return -1;
         }
         if (gateway_master_open_all() != GATEWAY_OK) {
-            ros_puts("gw: link open failed");
+            cmd_printf(ctx, "gw: link open failed\n");
             return -1;
         }
         rc = gateway_poll_once(arg);
         if (rc < 0) {
-            ros_printf("gw: poll failed (%d)\n", rc);
+            cmd_printf(ctx, "gw: poll failed (%d)\n", rc);
             return -1;
         }
-        print_devs(arg);
+        print_devs(ctx, arg);
         return 0;
     }
 
     if (str_icmp(sub, "dump")) {
-        print_devs(arg);
+        print_devs(ctx, arg);
         return 0;
     }
 
@@ -177,34 +170,35 @@ static int gateway_cmd_handler(roshell_t *rs, int argc, char **argv,
         bool all = (arg != NULL && str_icmp(arg, "all"));
 
         if (!master_is_online()) {
-            ros_puts("gw: master offline, data kept dirty");
+            cmd_printf(ctx, "gw: master offline, data kept dirty\n");
             return -1;
         }
         rc = gateway_report(all);
-        ros_printf("gw: reported %d dev\n", rc);
+        cmd_printf(ctx, "gw: reported %d dev\n", rc);
         return (rc >= 0) ? 0 : -1;
     }
 
     if (str_icmp(sub, "start")) {
         rc = gateway_start();
-        ros_printf("gw: %s (%d)\n", (rc == GATEWAY_OK) ? "started" : "failed", rc);
+        cmd_printf(ctx, "gw: %s (%d)\n",
+                   (rc == GATEWAY_OK) ? "started" : "failed", rc);
         return (rc == GATEWAY_OK) ? 0 : -1;
     }
 
     if (str_icmp(sub, "stop")) {
         gateway_stop();
-        ros_puts("gw: stopped");
+        cmd_printf(ctx, "gw: stopped\n");
         return 0;
     }
 
-    ros_puts("usage: gw status|load [dir]|poll [dev]|dump [dev]|"
-             "report [all]|start|stop");
+    cmd_printf(ctx, "usage: gw status|load [dir]|poll [dev]|dump [dev]|"
+                    "report [all]|start|stop\n");
     return -1;
 }
 
-static const rs_cmd_t s_gateway_def = {
+static const cmd_t s_gateway_def = {
     "gw", "gateway: status/load/poll/dump/report/start/stop",
-    NULL, NULL, NULL, 0U, gateway_cmd_handler, NULL, NULL, NULL, NULL
+    gateway_cmd_handler, NULL, NULL, NULL, NULL
 };
 
 int gateway_cmd_register(void)
@@ -215,5 +209,5 @@ int gateway_cmd_register(void)
         return 0;
     }
     ready = true;
-    return (rs_cmd_register(&s_gateway_def) == 0) ? 0 : -1;
+    return (cmd_register(&s_gateway_def) == 0) ? 0 : -1;
 }

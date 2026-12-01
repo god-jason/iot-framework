@@ -29,7 +29,7 @@
 #include "log.h"
 #include "modbus.h"
 #include "ros.h"
-#include "roshell_cmd.h"
+#include "command.h"
 #include "strings.h"
 #include "var.h"
 #include "var_json.h"
@@ -346,55 +346,52 @@ void app_gateway_deinit(void)
 
 /* ============================== 命令 ============================== */
 
-static int cmd_gws(roshell_t *rs, int argc, char **argv,
-                   const rs_args_parsed_t *parsed, void *user)
+static int cmd_gws(cmd_ctx_t *ctx, const char *args)
 {
-    /* 与其它命令一致：argv[0] 是命令名，argv[1] 是子命令，argv[2] 是参数 */
-    const char *sub = (argc > 1) ? argv[1] : NULL;
-
-    (void)rs;
-    (void)parsed;
-    (void)user;
+    char abuf[128];
+    char *argv[4];
+    int argc = cmd_args_split(args, abuf, sizeof(abuf), argv, 4);
+    const char *sub = (argc >= 1) ? argv[0] : NULL;
 
     if (sub == NULL || str_icmp(sub, "status")) {
         char buf[256];
 
         (void)gateway_status(buf, sizeof(buf));
-        ros_puts(buf);
+        cmd_printf(ctx, "%s\n", buf);
         return 0;
     }
     if (str_icmp(sub, "start")) {
-        const char *dir = (argc > 2) ? argv[2] : APP_GW_DIR;
+        const char *dir = (argc >= 2) ? argv[1] : APP_GW_DIR;
 
         if (app_gateway_start(dir) != 0) {
-            ros_puts("gws: start failed");
+            cmd_printf(ctx, "gws: start failed\n");
             return -1;
         }
-        ros_printf("gws: started (dir=%s)\n", dir);
+        cmd_printf(ctx, "gws: started (dir=%s)\n", dir);
         return 0;
     }
     if (str_icmp(sub, "stop")) {
         app_gateway_stop();
-        ros_puts("gws: stopped");
+        cmd_printf(ctx, "gws: stopped\n");
         return 0;
     }
     if (str_icmp(sub, "sim")) {
         uint32_t i;
 
-        ros_printf("sim regs (%u):\n", (unsigned)APP_GW_SIM_REGS);
+        cmd_printf(ctx, "sim regs (%u):\n", (unsigned)APP_GW_SIM_REGS);
         for (i = 0U; i < APP_GW_SIM_REGS; i++) {
-            ros_printf("  HR%-2u = %-5u (0x%04X)\n", (unsigned)i,
+            cmd_printf(ctx, "  HR%-2u = %-5u (0x%04X)\n", (unsigned)i,
                        (unsigned)s_sim_regs[i], (unsigned)s_sim_regs[i]);
         }
         return 0;
     }
-    ros_puts("usage: gws [start [dir]|stop|status|sim]");
+    cmd_printf(ctx, "usage: gws [start [dir]|stop|status|sim]\n");
     return -1;
 }
 
-static const rs_cmd_t s_gws_def = {
+static const cmd_t s_gws_def = {
     "gws", "gateway service: start [dir]/stop/status/sim",
-    NULL, NULL, NULL, 0U, cmd_gws, NULL, NULL, NULL, NULL
+    cmd_gws, NULL, NULL, NULL, NULL
 };
 
 int app_gateway_register(void)
@@ -405,5 +402,5 @@ int app_gateway_register(void)
         return 0;
     }
     ready = true;
-    return (rs_cmd_register(&s_gws_def) == 0) ? 0 : -1;
+    return (cmd_register(&s_gws_def) == 0) ? 0 : -1;
 }

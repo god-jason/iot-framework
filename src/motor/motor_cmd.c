@@ -9,7 +9,7 @@
 
 #include "ros.h"
 #include "common.h"
-#include "roshell.h"
+#include "command.h"
 
 #define MOTOR_CMD_MAX 8U
 
@@ -29,41 +29,40 @@ static int motor_cmd_index(const motor_t *motor)
     return -1;
 }
 
-static int motor_cmd_handler(roshell_t *rs, int argc, char **argv,
-                             const rs_args_parsed_t *parsed, void *user)
+static int motor_cmd_handler(cmd_ctx_t *ctx, const char *args)
 {
-    (void)rs;
-    (void)argc;
-    (void)argv;
-    (void)user;
+    char buf[96];
+    char *argv[4];
+    int argc = cmd_args_split(args, buf, sizeof(buf), argv, 4);
     uint32_t id;
-    const char *action = NULL;
-    const char *value = NULL;
+    const char *action;
+    const char *value;
     motor_t *motor;
     int32_t v = 0;
     int rc;
 
-    if (!rs_args_get_uint(parsed, 0U, &id) || !rs_args_get_str(parsed, 1U, &action)) {
-        ros_puts("usage: motor <id> speed <n> | dir <0-3> | stop | info");
+    if (argc < 2 || !cmd_arg_uint(argv[0], &id)) {
+        cmd_printf(ctx, "usage: motor <id> speed <n> | dir <0-3> | stop | info\n");
         return -1;
     }
     if (id >= s_motor_count || s_motors[id] == NULL) {
-        ros_printf("motor %u not found\n", (unsigned)id);
+        cmd_printf(ctx, "motor %u not found\n", (unsigned)id);
         return -1;
     }
     motor = s_motors[id];
-    (void)rs_args_get_str(parsed, 2U, &value);
+    action = argv[1];
+    value = (argc >= 3) ? argv[2] : NULL;
 
     if (str_icmp(action, "speed")) {
         if (value == NULL || !str_parse_int(value, &v)) {
-            ros_puts("usage: motor <id> speed <n>");
+            cmd_printf(ctx, "usage: motor <id> speed <n>\n");
             return -1;
         }
         rc = motor_set_speed(motor, v);
     } else if (str_icmp(action, "dir")) {
         if (value == NULL || !str_parse_int(value, &v) ||
             v < MOTOR_STOPPED || v > MOTOR_BRAKING) {
-            ros_puts("usage: motor <id> dir <0-3>");
+            cmd_printf(ctx, "usage: motor <id> dir <0-3>\n");
             return -1;
         }
         rc = motor_set_direction(motor, (motor_direction_e)v);
@@ -75,25 +74,19 @@ static int motor_cmd_handler(roshell_t *rs, int argc, char **argv,
               (int)motor->direction);
         return 0;
     } else {
-        ros_printf("motor: unknown action '%s'\n", action);
+        cmd_printf(ctx, "motor: unknown action '%s'\n", action);
         return -1;
     }
 
     if (rc != 0) {
-        ros_printf("motor[%u] %s failed\n", (unsigned)id, action);
+        cmd_printf(ctx, "motor[%u] %s failed\n", (unsigned)id, action);
         return -1;
     }
     return 0;
 }
 
-static const rs_args_t s_motor_args[] = {
-    { "id", 0, RS_ARGS_TYPE_UINT, true, true, NULL, "motor instance id" },
-    { "action", 0, RS_ARGS_TYPE_STR, true, true, NULL, "speed|dir|stop|info" },
-    { "value", 0, RS_ARGS_TYPE_STR, true, false, NULL, "speed or direction" }
-};
-
-static const rs_cmd_t s_motor_def = {
-    "motor", "motor control", NULL, NULL, s_motor_args, 3U, motor_cmd_handler, NULL
+static const cmd_t s_motor_def = {
+    "motor", "motor control", motor_cmd_handler, NULL, NULL, NULL, NULL
 };
 
 void motor_cmd_register(void)
@@ -102,7 +95,7 @@ void motor_cmd_register(void)
         return;                         /* 幂等：重复调用只注册一次 */
     }
     s_motor_cmd_ready = true;
-    (void)rs_cmd_register(&s_motor_def);
+    (void)cmd_register(&s_motor_def);
 }
 
 void motor_cmd_add(motor_t *motor)

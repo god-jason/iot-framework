@@ -6,8 +6,8 @@
  *
  * 表达式值表示、执行单元（变量表 / 块帧栈 / token 缓冲）、求值游标，
  * 以及变量表操作、临时字符串槽与递归下降求值入口。实现见 roshell_eval.c。
- * 求值入口统一以 roshell_t *rs 为上下文（roshell_t 的 typedef 由
- * roshell_cmd.h 提供，经 roshell.h 包含链可见）。
+ * 求值入口统一以 roshell_t *rs 为上下文（roshell_t 的 typedef 在
+ * roshell.h 顶部前置声明）。
  * 仅供 roshell 各实现文件使用，平台 / 组件代码不应依赖。
  */
 

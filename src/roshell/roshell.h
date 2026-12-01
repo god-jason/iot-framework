@@ -26,12 +26,15 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+/* roshell 实例（前置声明：roshell_eval.h 等内部头需要该类型名） */
+struct roshell;
+typedef struct roshell roshell_t;
+
 #include "vec.h"
 #include "map.h"
 #include "stream.h"
 #include "roshell_config.h"
-#include "roshell_args.h"
-#include "roshell_cmd.h"
+#include "command.h"
 #include "ringbuf.h"
 #include "roshell_lexer.h"
 #include "roshell_eval.h"
@@ -81,9 +84,21 @@ void rs_err0(rs_err_t *e, int code, const char *msg);
 
 /* ============================== 实例 ============================== */
 
-/* roshell_t 的 typedef 见 roshell_cmd.h（本文件先包含该头） */
+/* roshell 实例 */
 struct ros_task;
 struct rs_prog;
+
+/* 异步持续命令作业槽（'-cmd' 启动，由 shell 任务轮转 on_tick） */
+#ifndef RS_JOB_MAX
+#define RS_JOB_MAX 4U
+#endif
+
+typedef struct {
+    const cmd_t *cmd;      /* 命令描述（全局命令表持有，常量） */
+    cmd_ctx_t    ctx;      /* 命令上下文（deadline / 状态） */
+    bool         used;     /* 槽位占用 */
+    bool         async;    /* true = '-' 启动 */
+} rs_job_t;
 
 /*
  * 命令 hook（规格 §8 statement -> command / §9 内置命令）：
@@ -103,7 +118,7 @@ typedef int (*rs_cmd_hook_t)(roshell_t *rs, const char *line, int *ret);
 struct roshell {
     rs_unit_t            top;             /* 顶层执行单元（变量表 / token 缓冲 / 块帧） */
     rs_cmd_hook_t        cmd_hook;        /* 块内命令路由（规格 §8 / §9） */
-    vec_t                sleeps;          /* sleep 持续命令状态（单表项，惰性初始化） */
+    rs_job_t             jobs[RS_JOB_MAX];/* 异步持续命令作业槽 */
 
     /* -------------------- 运行期执行状态（单实例即单 context） -------------------- */
     struct rs_prog      *prog;            /* 当前程序对象（rs_exec 期间有效） */
@@ -245,9 +260,16 @@ int rs_cmd_dispatch(roshell_t *rs, const char *line);
 /*
  * 给实例安装命令 hook（rs_set_cmd_hook）：脚本块内的命令行
  * （sleep / wait / echo 等，规格 §8 statement -> command）经
- * 内建命令表 -> rs_cmd 全局命令表分派，不进入脚本引擎语句解释。
+ * 全局命令表（src/command）分派，不进入脚本引擎语句解释。
+ * 同时惰性初始化命令表并登记 src/command 的内建命令。
  */
 void rs_cmd_install(roshell_t *rs);
+
+/* shell 任务每轮调用：推进一步本实例的异步持续命令 */
+void rs_cmd_tick_all(roshell_t *rs);
+
+/* 本实例是否存在运行中的异步持续命令（shell 据此决定空闲轮询间隔） */
+bool rs_cmd_has_async(roshell_t *rs);
 
 /* ============================== 模块划分 ============================== */
 /*
@@ -256,11 +278,10 @@ void rs_cmd_install(roshell_t *rs);
  *   roshell_repl.h  REPL 会话外壳 rs_shell_*（环形缓冲 + 输入任务 + cwd/exit）
  *   roshell_io.h    基于 stream_t 的流式会话（rs_repl_open/poll/run）
  *   roshell_fs.h    直接执行文件 / 按行源（流式，不整读）
- *   roshell_cmd.h   命令表与分派（rs_cmd_register / rs_cmd_dispatch）
- *   roshell_args.h  命令参数解析
+ *
+ * 命令与参数解析统一由 src/command（command.h）提供：
+ *   命令用 cmd_register 注册，命令处理函数签名 (cmd_ctx_t*, const char*)。
  */
-
-/* 参数解析见 roshell_args.h；命令定义与全局命令表见 roshell_cmd.h。 */
 
 #ifdef __cplusplus
 }

@@ -8,7 +8,7 @@
 #include "gpio_cmd.h"
 
 #include "hal.h"
-#include "roshell.h"
+#include "command.h"
 #include "ros.h"
 #include "common.h"
 
@@ -83,45 +83,42 @@ static bool gpio_parse_level(const char *s, hal_gpio_level_e *level)
     return false;
 }
 
-static int gpio_apply(int rc, const char *what, uint16_t pin)
+static int gpio_apply(cmd_ctx_t *ctx, int rc, const char *what, uint16_t pin)
 {
     char name[12];
 
     gpio_format_pin(pin, name, sizeof(name));
     if (rc != HAL_OK) {
-        ros_printf("ERR %d: gpio %s %s failed: %d\n", -1, what, name, rc);
+        cmd_printf(ctx, "ERR %d: gpio %s %s failed: %d\n", -1, what, name, rc);
         return -1;
     }
-    ros_printf("gpio %s %s ok\n", what, name);
+    cmd_printf(ctx, "gpio %s %s ok\n", what, name);
     return 0;
 }
 
 /* ============================== gpio 命令 ============================== */
 
-static int gpio_cmd(roshell_t *rs, int argc, char **argv,
-                    const rs_args_parsed_t *parsed, void *user)
+static int gpio_cmd(cmd_ctx_t *ctx, const char *args)
 {
-    (void)rs;
-    (void)argc;
-    (void)argv;
-    (void)user;
-    const char *action = NULL;
-    const char *pin_s = NULL;
-    const char *a1 = NULL;
-    const char *a2 = NULL;
+    char buf[96];
+    char *argv[5];
+    int argc = cmd_args_split(args, buf, sizeof(buf), argv, 5);
+    const char *action;
+    const char *pin_s;
+    const char *a1;
+    const char *a2;
     uint16_t pin;
     int rc;
 
-    if (!rs_args_get_str(parsed, 0U, &action) ||
-        !rs_args_get_str(parsed, 1U, &pin_s) ||
-        action == NULL || pin_s == NULL ||
-        !gpio_parse_pin(pin_s, &pin)) {
-        ros_puts("usage: gpio mode <pin> in|out [pull] | set <pin> <0|1> | "
-                 "get <pin> | toggle <pin> | deinit <pin>");
+    action = (argc >= 1) ? argv[0] : NULL;
+    pin_s = (argc >= 2) ? argv[1] : NULL;
+    a1 = (argc >= 3) ? argv[2] : NULL;
+    a2 = (argc >= 4) ? argv[3] : NULL;
+    if (action == NULL || pin_s == NULL || !gpio_parse_pin(pin_s, &pin)) {
+        cmd_printf(ctx, "usage: gpio mode <pin> in|out [pull] | set <pin> <0|1> | "
+                        "get <pin> | toggle <pin> | deinit <pin>\n");
         return -1;
     }
-    (void)rs_args_get_str(parsed, 2U, &a1);
-    (void)rs_args_get_str(parsed, 3U, &a2);
 
     if (str_icmp(action, "mode")) {
         if (a1 == NULL) {
@@ -150,7 +147,7 @@ static int gpio_cmd(roshell_t *rs, int argc, char **argv,
         } else {
             return -1;
         }
-        return gpio_apply(rc, "mode", pin);
+        return gpio_apply(ctx, rc, "mode", pin);
     }
 
     if (str_icmp(action, "set")) {
@@ -159,7 +156,7 @@ static int gpio_cmd(roshell_t *rs, int argc, char **argv,
         if (a1 == NULL || !gpio_parse_level(a1, &level)) {
             return -1;
         }
-        return gpio_apply(hal_gpio_write(pin, level), "set", pin);
+        return gpio_apply(ctx, hal_gpio_write(pin, level), "set", pin);
     }
 
     if (str_icmp(action, "get")) {
@@ -168,36 +165,27 @@ static int gpio_cmd(roshell_t *rs, int argc, char **argv,
 
         rc = hal_gpio_read(pin, &level);
         if (rc != HAL_OK) {
-            ros_printf("ERR %d: gpio get failed: %d\n", -1, rc);
+            cmd_printf(ctx, "ERR %d: gpio get failed: %d\n", -1, rc);
             return -1;
         }
         gpio_format_pin(pin, name, sizeof(name));
-        ros_printf("gpio %s = %u\n", name,
+        cmd_printf(ctx, "gpio %s = %u\n", name,
                    (unsigned)((level == HAL_GPIO_HIGH) ? 1U : 0U));
         return 0;
     }
 
     if (str_icmp(action, "toggle")) {
-        return gpio_apply(hal_gpio_toggle(pin), "toggle", pin);
+        return gpio_apply(ctx, hal_gpio_toggle(pin), "toggle", pin);
     }
     if (str_icmp(action, "deinit")) {
-        return gpio_apply(hal_gpio_deinit(pin), "deinit", pin);
+        return gpio_apply(ctx, hal_gpio_deinit(pin), "deinit", pin);
     }
 
     return -1;
 }
 
-static const rs_args_t s_gpio_args[] = {
-    { "action", 0, RS_ARGS_TYPE_STR, true, true, NULL,
-      "mode|set|get|toggle|deinit" },
-    { "pin", 0, RS_ARGS_TYPE_STR, true, true, NULL, "PA5 / 0x0105" },
-    { "arg1", 0, RS_ARGS_TYPE_STR, true, false, NULL, "in|out / level" },
-    { "arg2", 0, RS_ARGS_TYPE_STR, true, false, NULL, "pull / initial level" }
-};
-
-static const rs_cmd_t s_gpio_def = {
-    "gpio", "GPIO mode / read / write", NULL, NULL,
-    s_gpio_args, 4U, gpio_cmd, NULL, NULL, NULL, NULL
+static const cmd_t s_gpio_def = {
+    "gpio", "GPIO mode / read / write", gpio_cmd, NULL, NULL, NULL, NULL
 };
 
 int gpio_cmd_register(void)
@@ -207,7 +195,7 @@ int gpio_cmd_register(void)
     if (ready) {
         return 0;
     }
-    if (rs_cmd_register(&s_gpio_def) != 0) {
+    if (cmd_register(&s_gpio_def) != 0) {
         return -1;
     }
     ready = true;

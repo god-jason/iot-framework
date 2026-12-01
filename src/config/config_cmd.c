@@ -15,7 +15,7 @@
 #include "config.h"
 #include "ros.h"
 #include "ros_mem.h"
-#include "roshell.h"
+#include "command.h"
 #include "strings.h"
 #include "var_json.h"
 
@@ -25,7 +25,7 @@
 #define CFG_CMD_STRBUF   128U
 #define CFG_CMD_TEXTMAX  160U
 
-/* 去掉 tokenizer 保留的外层双引号，并还原 \" 转义 */
+/* 还原 JSON 文本里的 \" 转义（外层引号已由 cmd_args_split 去掉） */
 static void cfg_unquote(const char *in, char *out, uint32_t cap)
 {
     uint32_t n = 0U;
@@ -33,12 +33,7 @@ static void cfg_unquote(const char *in, char *out, uint32_t cap)
     if (in == NULL || cap == 0U) {
         return;
     }
-    if (in[0] != '"') {
-        (void)str_copy(out, cap, in);
-        return;
-    }
-    in++;
-    while (*in != '\0' && *in != '"' && (n + 1U) < cap) {
+    while (*in != '\0' && (n + 1U) < cap) {
         if (in[0] == '\\' && in[1] == '"') {
             out[n++] = '"';
             in += 2;
@@ -50,16 +45,16 @@ static void cfg_unquote(const char *in, char *out, uint32_t cap)
 }
 
 /* 打印已注册配置项及其记录状态 */
-static int cfg_list(void)
+static int cfg_list(cmd_ctx_t *ctx)
 {
     uint32_t i;
     uint32_t n = config_item_count();
 
     if (n == 0U) {
-        ros_puts("cfg: no registered config");
+        cmd_printf(ctx, "cfg: no registered config\n");
         return 0;
     }
-    ros_puts("NAME                 ID          SIZE  STATE");
+    cmd_printf(ctx, "NAME                 ID          SIZE  STATE\n");
     for (i = 0U; i < n; i++) {
         const config_item_t *item = config_item_at(i);
         const char *state = "io!";
@@ -78,21 +73,21 @@ static int cfg_list(void)
             }
             ros_mem_free(buf);
         }
-        ros_printf("%-20s 0x%08X %5u  %s\n", item->name,
+        cmd_printf(ctx, "%-20s 0x%08X %5u  %s\n", item->name,
                    (unsigned)item->id, (unsigned)item->size, state);
     }
     return 0;
 }
 
 /* 读取配置并输出 JSON；无记录/长度不符时输出默认值 */
-static int cfg_get(const config_item_t *item)
+static int cfg_get(cmd_ctx_t *ctx, const config_item_t *item)
 {
     void *data = ros_mem_malloc(item->size);
     char sbuf[CFG_CMD_STRBUF];
     char *json;
 
     if (data == NULL) {
-        ros_puts("cfg: no memory");
+        cmd_printf(ctx, "cfg: no memory\n");
         return -1;
     }
     if (config_load(item->id, data, item->size) != CONFIG_OK) {
@@ -102,18 +97,16 @@ static int cfg_get(const config_item_t *item)
     json = item->to_json(data);
     ros_mem_free(data);
     if (json == NULL) {
-        ros_puts("cfg: to json failed");
+        cmd_printf(ctx, "cfg: to json failed\n");
         return -1;
     }
-    /* ros_printf 单次输出上限 192B，JSON 较长时用 puts 整体输出 */
-    ros_printf("%s = ", item->name);
-    ros_puts(json);
+    cmd_printf(ctx, "%s = %s\n", item->name, json);
     var_free_json(json);
     return 0;
 }
 
 /* JSON -> 结构体 -> KV；缺失字段用默认值 */
-static int cfg_set(const config_item_t *item, const char *text)
+static int cfg_set(cmd_ctx_t *ctx, const config_item_t *item, const char *text)
 {
     void *data = ros_mem_malloc(item->size);
     char sbuf[CFG_CMD_STRBUF];
@@ -121,108 +114,93 @@ static int cfg_set(const config_item_t *item, const char *text)
     char *json;
 
     if (data == NULL) {
-        ros_puts("cfg: no memory");
+        cmd_printf(ctx, "cfg: no memory\n");
         return -1;
     }
     memset(data, 0, item->size);
     if (!item->from_json(data, text, sbuf, sizeof(sbuf))) {
-        ros_printf("cfg: %s: invalid json\n", item->name);
+        cmd_printf(ctx, "cfg: %s: invalid json\n", item->name);
         ros_mem_free(data);
         return -1;
     }
     rc = config_save(item->id, data, item->size);
     if (rc != CONFIG_OK) {
-        ros_printf("cfg: %s: save failed (%d)\n", item->name, rc);
+        cmd_printf(ctx, "cfg: %s: save failed (%d)\n", item->name, rc);
         ros_mem_free(data);
         return -1;
     }
     json = item->to_json(data);
     ros_mem_free(data);
     if (json != NULL) {
-        ros_printf("cfg: %s saved = ", item->name);
-        ros_puts(json);
+        cmd_printf(ctx, "cfg: %s saved = %s\n", item->name, json);
         var_free_json(json);
     } else {
-        ros_printf("cfg: %s saved\n", item->name);
+        cmd_printf(ctx, "cfg: %s saved\n", item->name);
     }
     return 0;
 }
 
-static int cfg_del(const config_item_t *item)
+static int cfg_del(cmd_ctx_t *ctx, const config_item_t *item)
 {
     int rc = config_delete(item->id);
 
     if (rc != CONFIG_OK) {
-        ros_printf("cfg: %s: delete failed (%d)\n", item->name, rc);
+        cmd_printf(ctx, "cfg: %s: delete failed (%d)\n", item->name, rc);
         return -1;
     }
-    ros_printf("cfg: %s deleted\n", item->name);
+    cmd_printf(ctx, "cfg: %s deleted\n", item->name);
     return 0;
 }
 
-static int cmd_cfg(roshell_t *rs, int argc, char **argv,
-                   const rs_args_parsed_t *parsed, void *user)
+static int cmd_cfg(cmd_ctx_t *ctx, const char *args)
 {
-    const char *action = NULL;
-    const char *name = NULL;
-    const char *text = NULL;
+    char buf[CFG_CMD_TEXTMAX + 64U];
+    char *argv[4];
+    int argc = cmd_args_split(args, buf, sizeof(buf), argv, 4);
+    const char *action;
+    const char *name;
+    const char *text;
     const config_item_t *item;
     char jbuf[CFG_CMD_TEXTMAX];
 
-    (void)rs;
-    (void)argc;
-    (void)argv;
-    (void)user;
-
-    (void)rs_args_get_str(parsed, 0U, &action);
+    action = (argc >= 1) ? argv[0] : NULL;
     if (action == NULL || action[0] == '\0' || str_icmp(action, "list")) {
-        return cfg_list();
+        return cfg_list(ctx);
     }
 
-    (void)rs_args_get_str(parsed, 1U, &name);
+    name = (argc >= 2) ? argv[1] : NULL;
     if (name == NULL || name[0] == '\0') {
-        ros_puts("cfg: missing config name");
+        cmd_printf(ctx, "cfg: missing config name\n");
         return -1;
     }
     item = config_find(name);
     if (item == NULL) {
-        ros_printf("cfg: '%s' not registered\n", name);
+        cmd_printf(ctx, "cfg: '%s' not registered\n", name);
         return -1;
     }
 
     if (str_icmp(action, "get")) {
-        return cfg_get(item);
+        return cfg_get(ctx, item);
     }
     if (str_icmp(action, "del")) {
-        return cfg_del(item);
+        return cfg_del(ctx, item);
     }
     if (str_icmp(action, "set")) {
-        (void)rs_args_get_str(parsed, 2U, &text);
+        text = (argc >= 3) ? argv[2] : NULL;
         if (text == NULL || text[0] == '\0') {
-            ros_puts("cfg: missing json text");
+            cmd_printf(ctx, "cfg: missing json text\n");
             return -1;
         }
         cfg_unquote(text, jbuf, sizeof(jbuf));
-        return cfg_set(item, jbuf);
+        return cfg_set(ctx, item, jbuf);
     }
 
-    ros_printf("cfg: unknown action '%s'\n", action);
+    cmd_printf(ctx, "cfg: unknown action '%s'\n", action);
     return -1;
 }
 
-static const rs_args_t s_cfg_args[] = {
-    { "action", 0, RS_ARGS_TYPE_STR, true, false, "list",
-      "list | get <name> | set <name> <json> | del <name>" },
-    { "name", 0, RS_ARGS_TYPE_STR, true, false, NULL, "config name" },
-    { "json", 0, RS_ARGS_TYPE_STR, true, false, NULL, "json text (set)" }
-};
-
-static const rs_cmd_t s_cfg_def = {
-    .name = "cfg",
-    .desc = "config json: list/get/set/del",
-    .args = s_cfg_args,
-    .arg_count = 3U,
-    .on_start = cmd_cfg
+static const cmd_t s_cfg_def = {
+    "cfg", "config json: list/get/set/del", cmd_cfg, NULL, NULL, NULL, NULL
 };
 
 int config_cmd_register(void)
@@ -232,7 +210,7 @@ int config_cmd_register(void)
     if (ready) {
         return 0;
     }
-    if (rs_cmd_register(&s_cfg_def) != 0) {
+    if (cmd_register(&s_cfg_def) != 0) {
         return -1;
     }
     ready = true;

@@ -13,7 +13,7 @@
 #include "master.h"
 #include "net.h"
 #include "ros.h"
-#include "roshell.h"
+#include "command.h"
 #include "var_json.h"
 
 #include <stdio.h>
@@ -141,9 +141,11 @@ static void on_other(const master_msg_t *msg, void *user)
 
 /* --------------------------------------------------------------- 命令实现 */
 
-static int cmd_master(roshell_t *rs, int argc, char **argv,
-                      const rs_args_parsed_t *parsed, void *user)
+static int cmd_master(cmd_ctx_t *ctx, const char *args)
 {
+    char abuf[96];
+    char *argv[4];
+    int argc = cmd_args_split(args, abuf, sizeof(abuf), argv, 4);
     master_config_t cfg;
     master_callbacks_t cbs = {
         .property_set = on_property_set,
@@ -155,7 +157,7 @@ static int cmd_master(roshell_t *rs, int argc, char **argv,
         .database_load = on_database_load,
         .unknown = on_other
     };
-    const char *host = NULL;
+    const char *host = (argc >= 1) ? argv[0] : NULL;
     uint32_t port = 0U;
     uint32_t seconds = 0U;
     uint32_t i;
@@ -164,17 +166,11 @@ static int cmd_master(roshell_t *rs, int argc, char **argv,
     var_t status;
     int rc;
 
-    (void)rs;
-    (void)argc;
-    (void)argv;
-    (void)user;
-
-    (void)rs_args_get_str(parsed, 0U, &host);
-    (void)rs_args_get_uint(parsed, 1U, &port);
-    (void)rs_args_get_uint(parsed, 2U, &seconds);
+    (void)cmd_arg_uint((argc >= 2) ? argv[1] : NULL, &port);
+    (void)cmd_arg_uint((argc >= 3) ? argv[2] : NULL, &seconds);
 
     if (net_init() != NET_OK) {
-        ros_puts("master: net init failed");
+        cmd_printf(ctx, "master: net init failed\n");
         return -1;
     }
 
@@ -187,59 +183,50 @@ static int cmd_master(roshell_t *rs, int argc, char **argv,
     cfg.clean_session = true;
 
     if (master_init(&cfg, &cbs) != 0) {
-        ros_puts("master: init failed");
+        cmd_printf(ctx, "master: init failed\n");
         return -1;
     }
 
-    ros_printf("master: connect %s:%u id=%s\n", cfg.host, (unsigned)cfg.port,
+    cmd_printf(ctx, "master: connect %s:%u id=%s\n", cfg.host, (unsigned)cfg.port,
                cfg.device_id);
     rc = master_start();
     if (rc != NET_OK) {
-        ros_printf("master: connect/subscribe failed (%d)\n", rc);
-        ros_puts("master: check model_id/model_secret (CONNACK=5 = auth fail)");
+        cmd_printf(ctx, "master: connect/subscribe failed (%d)\n", rc);
+        cmd_printf(ctx, "master: check model_id/model_secret (CONNACK=5 = auth fail)\n");
         return -1;
     }
-    ros_puts("master: connected, 7 topics subscribed");
+    cmd_printf(ctx, "master: connected, 7 topics subscribed\n");
 
     make_status(&status, ros_tick_get() / 1000U);
     make_property(&props);
-    ros_printf("master: status/report -> %d\n",
+    cmd_printf(ctx, "master: status/report -> %d\n",
                master_report_status(&status));
-    ros_printf("master: property/report -> %d\n",
+    cmd_printf(ctx, "master: property/report -> %d\n",
                master_report_property(&props));
     var_free(&status);
     var_free(&props);
 
     loops = ((seconds != 0U) ? seconds : DEMO_MASTER_SECONDS) * 5U;
-    ros_printf("master: polling %lu s\n", (unsigned long)(loops / 5U));
+    cmd_printf(ctx, "master: polling %lu s\n", (unsigned long)(loops / 5U));
     for (i = 0U; i < loops; i++) {
         rc = master_tick(200U);
         if (rc == NET_ERR_CLOSED && (i % 5U) == 0U) {
-            ros_puts("master: offline, retrying...");
+            cmd_printf(ctx, "master: offline, retrying...\n");
         }
         ros_sleep_ms(50U);
     }
 
     master_stop();
-    ros_puts("master: done");
+    cmd_printf(ctx, "master: done\n");
     return 0;
 }
 
-static const rs_args_t s_master_args[] = {
-    { "host", 0, RS_ARGS_TYPE_STR, true, false, DEMO_MASTER_HOST, "broker host" },
-    { "port", 0, RS_ARGS_TYPE_UINT, true, false, "1883", "broker port" },
-    { "seconds", 0, RS_ARGS_TYPE_UINT, true, false, "60", "poll seconds" }
-};
-
-static const rs_cmd_t s_master_def = {
-    .name = "master",
-    .desc = "connect IoT-DMP platform and poll downlinks",
-    .args = s_master_args,
-    .arg_count = 3U,
-    .on_start = cmd_master,
+static const cmd_t s_master_def = {
+    "master", "connect IoT-DMP platform and poll downlinks",
+    cmd_master, NULL, NULL, NULL, NULL
 };
 
 void app_master_register(void)
 {
-    (void)rs_cmd_register(&s_master_def);
+    (void)cmd_register(&s_master_def);
 }

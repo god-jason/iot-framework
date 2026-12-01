@@ -415,6 +415,8 @@ local function ros_target_common(opts)
     -- 因此日志级别在这里统一注入到每个目录/应用对象目标。
     add_defines("LOG_LEVEL=LOG_LEVEL_" .. string.upper(get_config("log_level") or "info"))
     add_defines("COMPILER=\"" .. ROS_COMPILER .. "\"")
+    -- 文件系统命令需要 cmd_ctx_t 携带 cwd；所有共享 cmd_ctx_t 的目标必须一致
+    add_defines("FS_ENABLE=1")
     add_defines("LICENSE=\"" .. (get_config("license") or "MIT") .. "\"")
     add_defines("COPYRIGHT=\"" ..
                 (get_config("copyright") or "Copyright (c) 2026 zgwit Ltd") .. "\"")
@@ -496,6 +498,7 @@ function ros_host_app(name, opts)
         add_cflags("-Wextra", "-Wshadow", "-Wformat=2", { force = true })
         ros_host_defines()
         add_defines("COMPILER=\"" .. ROS_COMPILER .. "\"")
+        add_defines("FS_ENABLE=1")
         add_defines("LICENSE=\"" .. (get_config("license") or "MIT") .. "\"")
         add_defines("COPYRIGHT=\"" ..
                     (get_config("copyright") or "Copyright (c) 2026 zgwit Ltd") .. "\"")
@@ -531,6 +534,7 @@ function ros_firmware(name, opts)
         set_strip("none")
         add_cflags("-Wextra", "-Wshadow", "-Wformat=2", { force = true })
         add_includedirs(ROS_INCLUDEDIRS)
+        add_defines("FS_ENABLE=1")
         if opts.includedirs then
             add_includedirs(opts.includedirs)
         end

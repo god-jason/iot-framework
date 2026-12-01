@@ -6,7 +6,6 @@
  */
 
 #include "roshell_io.h"
-#include "roshell_cmd.h"
 #include "ros.h"
 
 #include <string.h>

@@ -13,7 +13,7 @@
 
 #include "board.h"
 #include "ros.h"
-#include "roshell.h"
+#include "command.h"
 #include "at.h"
 #include "ml307.h"
 #include "net.h"
@@ -347,14 +347,10 @@ static int run_mqtt(const char *host, uint16_t port)
 
 /* ------------------------------------------------------------------ 命令 */
 
-static int cmd_all(roshell_t *rs, int argc, char **argv,
-                    const rs_args_parsed_t *parsed, void *user)
+static int cmd_all(cmd_ctx_t *ctx, const char *args)
 {
-    (void)rs;
-    (void)argc;
-    (void)argv;
-    (void)parsed;
-    (void)user;
+    (void)ctx;
+    (void)args;
     if (app_ml307_ensure() != 0) {
         return -1;
     }
@@ -367,51 +363,43 @@ static int cmd_all(roshell_t *rs, int argc, char **argv,
     return 0;
 }
 
-static int cmd_sim(roshell_t *rs, int argc, char **argv,
-                    const rs_args_parsed_t *parsed, void *user)
+static int cmd_sim(cmd_ctx_t *ctx, const char *args)
 {
-    (void)rs;
-    (void)argc;
-    (void)argv;
-    (void)parsed;
-    (void)user;
+    (void)ctx;
+    (void)args;
     if (app_ml307_ensure() != 0) {
         return -1;
     }
     return run_sim();
 }
 
-static int cmd_http(roshell_t *rs, int argc, char **argv,
-                    const rs_args_parsed_t *parsed, void *user)
+static int cmd_http(cmd_ctx_t *ctx, const char *args)
 {
-    (void)rs;
-    (void)argc;
-    (void)argv;
-    (void)user;
-    const char *url = NULL;
+    char abuf[128];
+    char *argv[2];
+    int argc = cmd_args_split(args, abuf, sizeof(abuf), argv, 2);
+    const char *url = (argc >= 1) ? argv[0] : NULL;
 
+    (void)ctx;
     if (app_ml307_ensure() != 0) {
         return -1;
     }
-    (void)rs_args_get_str(parsed, 0U, &url);
     return run_http((url != NULL && url[0] != '\0') ? url : DEMO_HTTP_URL);
 }
 
-static int cmd_net(roshell_t *rs, int argc, char **argv,
-                    const rs_args_parsed_t *parsed, void *user)
+static int cmd_net(cmd_ctx_t *ctx, const char *args)
 {
-    (void)rs;
-    (void)argc;
-    (void)argv;
-    (void)user;
-    const char *host = NULL;
+    char abuf[64];
+    char *argv[3];
+    int argc = cmd_args_split(args, abuf, sizeof(abuf), argv, 3);
+    const char *host = (argc >= 1) ? argv[0] : NULL;
     uint32_t port = 0U;
 
+    (void)ctx;
     if (app_ml307_ensure() != 0) {
         return -1;
     }
-    (void)rs_args_get_str(parsed, 0U, &host);
-    (void)rs_args_get_uint(parsed, 1U, &port);
+    (void)cmd_arg_uint((argc >= 2) ? argv[1] : NULL, &port);
     if (host == NULL || host[0] == '\0') {
         host = DEMO_TCP_HOST;
     }
@@ -421,21 +409,19 @@ static int cmd_net(roshell_t *rs, int argc, char **argv,
     return run_net(host, (uint16_t)port);
 }
 
-static int cmd_mqtt(roshell_t *rs, int argc, char **argv,
-                    const rs_args_parsed_t *parsed, void *user)
+static int cmd_mqtt(cmd_ctx_t *ctx, const char *args)
 {
-    (void)rs;
-    (void)argc;
-    (void)argv;
-    (void)user;
-    const char *host = NULL;
+    char abuf[64];
+    char *argv[3];
+    int argc = cmd_args_split(args, abuf, sizeof(abuf), argv, 3);
+    const char *host = (argc >= 1) ? argv[0] : NULL;
     uint32_t port = 0U;
 
+    (void)ctx;
     if (app_ml307_ensure() != 0) {
         return -1;
     }
-    (void)rs_args_get_str(parsed, 0U, &host);
-    (void)rs_args_get_uint(parsed, 1U, &port);
+    (void)cmd_arg_uint((argc >= 2) ? argv[1] : NULL, &port);
     if (host == NULL || host[0] == '\0') {
         host = DEMO_MQTT_HOST;
     }
@@ -446,87 +432,64 @@ static int cmd_mqtt(roshell_t *rs, int argc, char **argv,
 }
 
 /* ntp [server]：网络校时，并把结果写入硬件 RTC */
-static int cmd_ntp(roshell_t *rs, int argc, char **argv,
-                    const rs_args_parsed_t *parsed, void *user)
+static int cmd_ntp(cmd_ctx_t *ctx, const char *args)
 {
-    (void)rs;
-    (void)argc;
-    (void)argv;
-    (void)user;
-    const char *server = NULL;
+    char abuf[64];
+    char *argv[2];
+    int argc = cmd_args_split(args, abuf, sizeof(abuf), argv, 2);
+    const char *server = (argc >= 1) ? argv[0] : NULL;
     uint32_t ts = 0U;
 
     if (app_ml307_ensure() != 0) {
         return -1;
     }
-    (void)rs_args_get_str(parsed, 0U, &server);
     if (ml307_get_ntp_time(server, &ts) != 0) {
-        ros_puts("ntp: sync failed");
+        cmd_printf(ctx, "ntp: sync failed\n");
         return -1;
     }
     if (ros_rtc_set_timestamp(ts) != ROS_OK) {
-        ros_puts("ntp: rtc write failed");
+        cmd_printf(ctx, "ntp: rtc write failed\n");
         return -1;
     }
-    ros_printf("ntp: unix=%u saved to rtc\n", (unsigned)ts);
+    cmd_printf(ctx, "ntp: unix=%u saved to rtc\n", (unsigned)ts);
     return 0;
 }
 
-static const rs_args_t s_http_args[] = {
-    { "url", 0, RS_ARGS_TYPE_STR, true, false, DEMO_HTTP_URL, "http url" }
+static const cmd_t s_all_def = {
+    "ml307", "run all ML307 tests (sim/ping/http/tcp/mqtt)",
+    cmd_all, NULL, NULL, NULL, NULL
 };
 
-static const rs_args_t s_host_port_args[] = {
-    { "host", 0, RS_ARGS_TYPE_STR, true, false, DEMO_MQTT_HOST, "host" },
-    { "port", 0, RS_ARGS_TYPE_UINT, true, false, "1883", "port" }
+static const cmd_t s_sim_def = {
+    "sim", "show ICCID/IMEI/IMSI/CSQ/reg/ip", cmd_sim, NULL, NULL, NULL, NULL
 };
 
-static const rs_args_t s_net_args[] = {
-    { "host", 0, RS_ARGS_TYPE_STR, true, false, DEMO_TCP_HOST, "host" },
-    { "port", 0, RS_ARGS_TYPE_UINT, true, false, "80", "port" }
+static const cmd_t s_http_def = {
+    "http", "HTTP GET test [url]", cmd_http, NULL, NULL, NULL, NULL
 };
 
-static const rs_args_t s_ntp_args[] = {
-    { "server", 0, RS_ARGS_TYPE_STR, true, false, NULL, "ntp server (optional)" }
+static const cmd_t s_net_def = {
+    "net", "TCP connect/send/recv test [host] [port]", cmd_net,
+    NULL, NULL, NULL, NULL
 };
 
-static const rs_cmd_t s_all_def = {
-    "ml307", "run all ML307 tests (sim/ping/http/tcp/mqtt)", NULL, NULL,
-    NULL, 0U, cmd_all, NULL, NULL, NULL, NULL
+static const cmd_t s_mqtt_def = {
+    "mqtt", "MQTT connect/sub/pub test [host] [port]", cmd_mqtt,
+    NULL, NULL, NULL, NULL
 };
 
-static const rs_cmd_t s_sim_def = {
-    "sim", "show ICCID/IMEI/IMSI/CSQ/reg/ip", NULL, NULL,
-    NULL, 0U, cmd_sim, NULL, NULL, NULL, NULL
+static const cmd_t s_ntp_def = {
+    "ntp", "sync time via NTP and save to RTC [server]", cmd_ntp,
+    NULL, NULL, NULL, NULL
 };
 
-static const rs_cmd_t s_http_def = {
-    "http", "HTTP GET test [url]", NULL, NULL,
-    s_http_args, 1U, cmd_http, NULL, NULL, NULL, NULL
-};
-
-static const rs_cmd_t s_net_def = {
-    "net", "TCP connect/send/recv test [host] [port]", NULL, NULL,
-    s_net_args, 2U, cmd_net, NULL, NULL, NULL, NULL
-};
-
-static const rs_cmd_t s_mqtt_def = {
-    "mqtt", "MQTT connect/sub/pub test [host] [port]", NULL, NULL,
-    s_host_port_args, 2U, cmd_mqtt, NULL, NULL, NULL, NULL
-};
-
-static const rs_cmd_t s_ntp_def = {
-    "ntp", "sync time via NTP and save to RTC [server]", NULL, NULL,
-    s_ntp_args, 1U, cmd_ntp, NULL, NULL, NULL, NULL
-};
-
-/* 注册全部演示命令；重复调用由 roshell 处理 */
+/* 注册全部演示命令；重复调用由 cmd_register 覆盖处理 */
 void app_ml307_register(void)
 {
-    (void)rs_cmd_register(&s_all_def);
-    (void)rs_cmd_register(&s_sim_def);
-    (void)rs_cmd_register(&s_http_def);
-    (void)rs_cmd_register(&s_net_def);
-    (void)rs_cmd_register(&s_mqtt_def);
-    (void)rs_cmd_register(&s_ntp_def);
+    (void)cmd_register(&s_all_def);
+    (void)cmd_register(&s_sim_def);
+    (void)cmd_register(&s_http_def);
+    (void)cmd_register(&s_net_def);
+    (void)cmd_register(&s_mqtt_def);
+    (void)cmd_register(&s_ntp_def);
 }

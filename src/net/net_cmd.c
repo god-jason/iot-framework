@@ -9,7 +9,9 @@
 #include "net.h"
 #include "ros.h"
 #include "common.h"
-#include "roshell.h"
+#include "command.h"
+
+#include <string.h>
 
 typedef struct {
     const char *addr;       /* 已解析的 IP，用于逐包输出 */
@@ -28,13 +30,11 @@ static void net_ping_reply(uint32_t seq, uint32_t rtt, bool ok, void *user)
     }
 }
 
-static int net_ping_cmd(roshell_t *rs, int argc, char **argv,
-                    const rs_args_parsed_t *parsed, void *user)
+static int net_ping_cmd(cmd_ctx_t *ctx, const char *args)
 {
-    (void)rs;
-    (void)argc;
-    (void)argv;
-    (void)user;
+    char buf[128];
+    char *argv[10];
+    int argc = cmd_args_split(args, buf, sizeof(buf), argv, 10);
     const char *host = NULL;
     uint32_t count = 4U;
     uint32_t timeout = 1000U;
@@ -42,23 +42,40 @@ static int net_ping_cmd(roshell_t *rs, int argc, char **argv,
     net_ping_ctx_t pctx;
     net_ping_stat_t stat;
     char ip[32];
+    int i;
     int rc;
 
-    if (!rs_args_get_str(parsed, 0U, &host) || host == NULL) {
-        ros_puts("usage: ping <host> [--count|-c n] [--timeout|-t ms] "
-                 "[--interval|-i ms]");
+    for (i = 0; i < argc; i++) {
+        const char *a = argv[i];
+
+        if (strcmp(a, "--count") == 0 || strcmp(a, "-c") == 0) {
+            if (++i < argc) {
+                (void)cmd_arg_uint(argv[i], &count);
+            }
+        } else if (strcmp(a, "--timeout") == 0 || strcmp(a, "-t") == 0) {
+            if (++i < argc) {
+                (void)cmd_arg_uint(argv[i], &timeout);
+            }
+        } else if (strcmp(a, "--interval") == 0 || strcmp(a, "-i") == 0) {
+            if (++i < argc) {
+                (void)cmd_arg_uint(argv[i], &interval);
+            }
+        } else if (host == NULL) {
+            host = a;
+        }
+    }
+    if (host == NULL) {
+        cmd_printf(ctx, "usage: ping <host> [--count|-c n] [--timeout|-t ms] "
+                        "[--interval|-i ms]\n");
         return -1;
     }
-    (void)rs_args_get_uint(parsed, 1U, &count);
-    (void)rs_args_get_uint(parsed, 2U, &timeout);
-    (void)rs_args_get_uint(parsed, 3U, &interval);
     if (count == 0U) {
         count = 4U;
     }
 
     rc = net_dns_resolve(host, ip, sizeof(ip));
     if (rc != NET_OK) {
-        ros_puts("ping: cannot resolve host");
+        cmd_printf(ctx, "ping: cannot resolve host\n");
         return -1;
     }
     LOG_I("net", "PING %s (%s)", host, ip);
@@ -67,11 +84,11 @@ static int net_ping_cmd(roshell_t *rs, int argc, char **argv,
     memset(&stat, 0, sizeof(stat));
     rc = net_ping(ip, count, interval, timeout, net_ping_reply, &pctx, &stat);
     if (rc == NET_ERR_NOT_SUPPORTED) {
-        ros_puts("ping: not supported by network backend");
+        cmd_printf(ctx, "ping: not supported by network backend\n");
         return -1;
     }
     if (rc != NET_OK) {
-        ros_puts("ping: network unavailable");
+        cmd_printf(ctx, "ping: network unavailable\n");
         return -1;
     }
 
@@ -89,15 +106,8 @@ static int net_ping_cmd(roshell_t *rs, int argc, char **argv,
     return 0;
 }
 
-static const rs_args_t s_ping_args[] = {
-    { "host", 0, RS_ARGS_TYPE_STR, true, true, NULL, "host name or IPv4" },
-    { "count", 'c', RS_ARGS_TYPE_UINT, false, false, "4", "echo count" },
-    { "timeout", 't', RS_ARGS_TYPE_UINT, false, false, "1000", "timeout ms" },
-    { "interval", 'i', RS_ARGS_TYPE_UINT, false, false, "1000", "interval ms" }
-};
-
-static const rs_cmd_t s_ping_def = {
-    "ping", "ICMP echo via net_ping", NULL, NULL, s_ping_args, 4U, net_ping_cmd, NULL
+static const cmd_t s_ping_def = {
+    "ping", "ICMP echo via net_ping", net_ping_cmd, NULL, NULL, NULL, NULL
 };
 
 int net_cmd_register(void)
@@ -108,5 +118,5 @@ int net_cmd_register(void)
         return 0;                       /* 幂等：重复调用只注册一次 */
     }
     ready = true;
-    return (rs_cmd_register(&s_ping_def) == 0) ? 0 : -1;
+    return (cmd_register(&s_ping_def) == 0) ? 0 : -1;
 }

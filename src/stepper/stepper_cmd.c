@@ -10,7 +10,7 @@
 
 #include "ros.h"
 #include "common.h"
-#include "roshell.h"
+#include "command.h"
 
 #define STEPPER_CMD_MAX 8U
 
@@ -30,45 +30,44 @@ static int stepper_cmd_index(const stepper_t *st)
     return -1;
 }
 
-static int stepper_cmd_handler(roshell_t *rs, int argc, char **argv,
-                               const rs_args_parsed_t *parsed, void *user)
+static int stepper_cmd_handler(cmd_ctx_t *ctx, const char *args)
 {
-    (void)rs;
-    (void)argc;
-    (void)argv;
-    (void)user;
+    char buf[96];
+    char *argv[4];
+    int argc = cmd_args_split(args, buf, sizeof(buf), argv, 4);
     uint32_t id;
-    const char *action = NULL;
-    const char *value = NULL;
+    const char *action;
+    const char *value;
     stepper_t *st;
     int32_t v = 0;
     int rc;
 
-    if (!rs_args_get_uint(parsed, 0U, &id) || !rs_args_get_str(parsed, 1U, &action)) {
-        ros_puts("usage: stepper <id> dir|move|moveto|pos|info [value]");
+    if (argc < 2 || !cmd_arg_uint(argv[0], &id)) {
+        cmd_printf(ctx, "usage: stepper <id> dir|move|moveto|pos|info [value]\n");
         return -1;
     }
     if (id >= s_stepper_count || s_steppers[id] == NULL) {
-        ros_printf("stepper %u not found\n", (unsigned)id);
+        cmd_printf(ctx, "stepper %u not found\n", (unsigned)id);
         return -1;
     }
     st = s_steppers[id];
-    (void)rs_args_get_str(parsed, 2U, &value);
+    action = argv[1];
+    value = (argc >= 3) ? argv[2] : NULL;
 
     if (str_icmp(action, "pos")) {
         int32_t pos = 0;
 
         (void)stepper_get_position(st, &pos);
-        ros_printf("stepper[%u] pos=%ld\n", (unsigned)id, (long)pos);
+        cmd_printf(ctx, "stepper[%u] pos=%ld\n", (unsigned)id, (long)pos);
         return 0;
     }
     if (str_icmp(action, "info")) {
-        ros_printf("stepper[%u] pos=%ld dir=%u\n", (unsigned)id,
+        cmd_printf(ctx, "stepper[%u] pos=%ld dir=%u\n", (unsigned)id,
                    (long)st->position, (unsigned)st->direction);
         return 0;
     }
     if (value == NULL || !str_parse_int(value, &v)) {
-        ros_puts("usage: stepper <id> dir|move|moveto <value>");
+        cmd_printf(ctx, "usage: stepper <id> dir|move|moveto <value>\n");
         return -1;
     }
     if (str_icmp(action, "dir")) {
@@ -78,27 +77,20 @@ static int stepper_cmd_handler(roshell_t *rs, int argc, char **argv,
     } else if (str_icmp(action, "moveto")) {
         rc = stepper_move_to(st, v);
     } else {
-        ros_printf("stepper: unknown action '%s'\n", action);
+        cmd_printf(ctx, "stepper: unknown action '%s'\n", action);
         return -1;
     }
 
     if (rc != 0) {
-        ros_printf("stepper[%u] %s failed\n", (unsigned)id, action);
+        cmd_printf(ctx, "stepper[%u] %s failed\n", (unsigned)id, action);
         return -1;
     }
     return 0;
 }
 
-static const rs_args_t s_stepper_args[] = {
-    { "id", 0, RS_ARGS_TYPE_UINT, true, true, NULL, "stepper instance id" },
-    { "action", 0, RS_ARGS_TYPE_STR, true, true, NULL,
-      "dir|move|moveto|pos|info" },
-    { "value", 0, RS_ARGS_TYPE_STR, true, false, NULL, "steps / direction" }
-};
-
-static const rs_cmd_t s_stepper_def = {
-    "stepper", "stepper motion control", NULL, NULL, s_stepper_args, 3U,
-    stepper_cmd_handler, NULL
+static const cmd_t s_stepper_def = {
+    "stepper", "stepper motion control", stepper_cmd_handler,
+    NULL, NULL, NULL, NULL
 };
 
 void stepper_cmd_register(void)
@@ -107,7 +99,7 @@ void stepper_cmd_register(void)
         return;                         /* 幂等：重复调用只注册一次 */
     }
     s_stepper_cmd_ready = true;
-    (void)rs_cmd_register(&s_stepper_def);
+    (void)cmd_register(&s_stepper_def);
 }
 
 void stepper_cmd_add(stepper_t *st)

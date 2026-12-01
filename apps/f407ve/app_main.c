@@ -6,8 +6,9 @@
  *   2. app_device_init()     LED / 风扇 / 步进 / 心跳任务
  *   3. app_cmd_register()    命令统一注册（cfg/gpio/fs/ml307/master）
  *   4. app_fs_init()         SPI Flash + MFS 文件系统
+ *   5. app_term_init()       UART1 极简终端（src/command terminal）
  *
- * 命令先于文件系统注册：FS 初始化可能较慢，先保证 Shell 命令可用。
+ * 命令先于文件系统注册：FS 初始化可能较慢，先保证命令可用。
  * 命令注册见 app_cmd.c；各功能实现见 app_config.c / app_device.c /
  * app_fs.c / app_ml307.c / app_master.c。
  *
@@ -17,15 +18,13 @@
 
 #include "app.h"
 #include "ros.h"
+#include "board.h"
 #include "version.h"
 #include "app_config.h"
 #include "app_device.h"
 #include "app_fs.h"
 #include "app_cmd.h"
-#include "app_stress.h"
-#include "app_memtest.h"
-#include "app_timing.h"
-#include "app_shelltest.h"
+#include "app_term.h"
 
 void app_main(void *arg)
 {
@@ -39,30 +38,15 @@ void app_main(void *arg)
     app_device_init();
 
     /* 命令统一注册：cfg / gpio / fs / ml307 / master 全在 app_cmd.c。
-     * 放在 FS 初始化之前，Shell 在文件系统就绪前即可用这些命令。 */
+     * 放在 FS 初始化之前，终端在文件系统就绪前即可用这些命令。 */
     app_cmd_register();
 
-    ros_puts("ml307 demo app ready: type 'ml307' to run all tests");
-
-#if APP_MEMTEST_ENABLE
-    /* 堆泄漏自检：在压测/文件系统启动前同步执行，避免并发分配干扰 */
-    app_memtest_run();
-#endif
-
-#if APP_TIMING_ENABLE
-    /* ros_sleep_ms 精度测试：压测启动前执行，减少抢占抖动 */
-    app_timing_run();
-#endif
-
-#if APP_SHELLTEST_ENABLE
-    /* roshell 长命令：异步 tick / wait / pause / resume 自检 */
-    app_shelltest_run();
-#endif
-
-#if APP_STRESS_ENABLE
-    /* 稳定性压测：放在文件系统之前，FS 初始化异常也不影响压测运行 */
-    app_stress_start();
-#endif
+    ros_puts("ml307 demo app ready: type 'help' for commands\r\n");
 
     (void)app_fs_init();
+
+    /* UART1 极简终端（board_trace_start 已初始化 115200 8N1） */
+    if (app_term_init(board_uart1()) != 0) {
+        ros_puts("app: term init failed\r\n");
+    }
 }

@@ -555,8 +555,6 @@ static int builtin_wait_start(cmd_ctx_t *ctx, const char *args)
  * cmd_builtin_register 只注册了 "exit"；"quit" 可以通过 app 层
  * cmd_register 别名覆盖，或者以后加进 s_builtin 表。
  */
-#define CMD_EXIT_RC   (-999)
-
 static int builtin_exit_start(cmd_ctx_t *ctx, const char *args)
 {
     (void)args; (void)ctx;

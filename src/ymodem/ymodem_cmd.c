@@ -14,7 +14,7 @@
 #include "ymodem.h"
 #include "roshell_io.h"
 #include "roshell_repl.h"
-#include "roshell_cmd.h"
+#include "command.h"
 #include "ros.h"
 #include "fs.h"
 #include "vfs.h"
@@ -160,30 +160,29 @@ static int ym_vfs_read(void *fh, void *buf, uint32_t len)
 
 /* ------------------------------ rz ------------------------------ */
 
-static int cmd_rz(roshell_t *rs, int argc, char **argv,
-                  const rs_args_parsed_t *parsed, void *user)
+static int cmd_rz(cmd_ctx_t *ctx, const char *args)
 {
-    const char *path = NULL;
+    char abuf[RS_CWD_MAX];
+    char *argv[2];
+    int argc = cmd_args_split(args, abuf, sizeof(abuf), argv, 2);
+    roshell_t *rs = (roshell_t *)ctx->user;
+    const char *path = (argc >= 1) ? argv[0] : NULL;
     ym_vfs_sink_t sink;
     ym_sink_t sink_ops;
     ym_io_t io;
     ym_stat_t st;
     int rc;
 
-    (void)argc;
-    (void)argv;
-    (void)user;
-
     if (rs == NULL) {
+        cmd_printf(ctx, "rz: no roshell session\n");
         return -1;
     }
-    (void)rs_args_get_str(parsed, 0U, &path);
     if (ym_lock_init() != 0) {
-        ros_puts("rz: mutex init failed");
+        cmd_printf(ctx, "rz: mutex init failed\n");
         return -1;
     }
     if (ros_mutex_lock(&s_ym_lock, ROS_TIMEOUT_NONE) != ROS_OK) {
-        ros_puts("rz: busy (another transfer in progress)");
+        cmd_printf(ctx, "rz: busy (another transfer in progress)\n");
         return -1;
     }
 
@@ -200,9 +199,9 @@ static int cmd_rz(roshell_t *rs, int argc, char **argv,
     io.ctx = rs;
 
     if (sink.fixed != NULL) {
-        ros_printf("rz: receiving to %s, start sender now\n", sink.fixed);
+        cmd_printf(ctx, "rz: receiving to %s, start sender now\n", sink.fixed);
     } else {
-        ros_puts("rz: receiving (name from sender), start sender now");
+        cmd_printf(ctx, "rz: receiving (name from sender), start sender now\n");
     }
 
     rs_repl_set_raw(rs, true);
@@ -211,11 +210,11 @@ static int cmd_rz(roshell_t *rs, int argc, char **argv,
     rs_repl_set_raw(rs, false);
     rs_repl_raw_purge(rs);                  /* 丢掉残留字节，避免污染命令行 */
     if (rc == YM_OK) {
-        ros_printf("\nrz: %s: %u bytes, %u blocks, %u retries\n",
+        cmd_printf(ctx, "\nrz: %s: %u bytes, %u blocks, %u retries\n",
                    sink.abs, (unsigned)st.bytes, (unsigned)st.blocks,
                    (unsigned)st.retries);
     } else {
-        ros_printf("\nrz: %s: %s\n",
+        cmd_printf(ctx, "\nrz: %s: %s\n",
                    (sink.abs[0] != '\0') ? sink.abs : "(no file)",
                    ym_strerror(rc));
     }
@@ -226,10 +225,13 @@ static int cmd_rz(roshell_t *rs, int argc, char **argv,
 
 /* ------------------------------ sz ------------------------------ */
 
-static int cmd_sz(roshell_t *rs, int argc, char **argv,
-                  const rs_args_parsed_t *parsed, void *user)
+static int cmd_sz(cmd_ctx_t *ctx, const char *args)
 {
-    const char *path = NULL;
+    char abuf[RS_CWD_MAX];
+    char *argv[2];
+    int argc = cmd_args_split(args, abuf, sizeof(abuf), argv, 2);
+    roshell_t *rs = (roshell_t *)ctx->user;
+    const char *path = (argc >= 1) ? argv[0] : NULL;
     char abs[RS_CWD_MAX];
     fs_stat_t stat;
     vfs_file_t f;
@@ -238,15 +240,12 @@ static int cmd_sz(roshell_t *rs, int argc, char **argv,
     const char *base;
     int rc;
 
-    (void)argc;
-    (void)argv;
-    (void)user;
-
     if (rs == NULL) {
+        cmd_printf(ctx, "sz: no roshell session\n");
         return -1;
     }
-    if (!rs_args_get_str(parsed, 0U, &path) || path == NULL) {
-        ros_puts("usage: sz <path>");
+    if (path == NULL) {
+        cmd_printf(ctx, "usage: sz <path>\n");
         return -1;
     }
     ym_join(rs_shell_cwd(rs), path, abs, sizeof(abs));
@@ -254,19 +253,19 @@ static int cmd_sz(roshell_t *rs, int argc, char **argv,
     memset(&stat, 0, sizeof(stat));
     rc = vfs_stat(abs, &stat);
     if (rc != FS_OK) {
-        ros_printf("sz: %s: %s\n", abs, fs_strerror(rc));
+        cmd_printf(ctx, "sz: %s: %s\n", abs, fs_strerror(rc));
         return -1;
     }
     if (stat.type == FS_TYPE_DIR) {
-        ros_printf("sz: %s: is a directory\n", abs);
+        cmd_printf(ctx, "sz: %s: is a directory\n", abs);
         return -1;
     }
     if (ym_lock_init() != 0) {
-        ros_puts("sz: mutex init failed");
+        cmd_printf(ctx, "sz: mutex init failed\n");
         return -1;
     }
     if (ros_mutex_lock(&s_ym_lock, ROS_TIMEOUT_NONE) != ROS_OK) {
-        ros_puts("sz: busy (another transfer in progress)");
+        cmd_printf(ctx, "sz: busy (another transfer in progress)\n");
         return -1;
     }
 
@@ -274,12 +273,12 @@ static int cmd_sz(roshell_t *rs, int argc, char **argv,
     rc = vfs_open(abs, FS_O_RDONLY, &f);
     if (rc != FS_OK) {
         (void)ros_mutex_unlock(&s_ym_lock);
-        ros_printf("sz: %s: %s\n", abs, fs_strerror(rc));
+        cmd_printf(ctx, "sz: %s: %s\n", abs, fs_strerror(rc));
         return -1;
     }
 
     base = ym_basename(abs);
-    ros_printf("sz: sending %s (%u bytes), start receiver now\n",
+    cmd_printf(ctx, "sz: sending %s (%u bytes), start receiver now\n",
                base, (unsigned)stat.size);
 
     io.read = ym_ctx_read;
@@ -293,11 +292,11 @@ static int cmd_sz(roshell_t *rs, int argc, char **argv,
     rs_repl_raw_purge(rs);
     (void)vfs_close(&f);
     if (rc == YM_OK) {
-        ros_printf("\nsz: %s: %u bytes, %u blocks, %u retries\n",
+        cmd_printf(ctx, "\nsz: %s: %u bytes, %u blocks, %u retries\n",
                    base, (unsigned)st.bytes, (unsigned)st.blocks,
                    (unsigned)st.retries);
     } else {
-        ros_printf("\nsz: %s: %s\n", base, ym_strerror(rc));
+        cmd_printf(ctx, "\nsz: %s: %s\n", base, ym_strerror(rc));
     }
 
     (void)ros_mutex_unlock(&s_ym_lock);
@@ -306,30 +305,21 @@ static int cmd_sz(roshell_t *rs, int argc, char **argv,
 
 /* ------------------------------ 注册 ------------------------------ */
 
-static const rs_args_t s_rz_args[] = {
-    { "path", 0, RS_ARGS_TYPE_STR, true, false, NULL,
-      "target path (default: sender's file name)" }
+static const cmd_t s_rz_def = {
+    "rz", "receive a file over YMODEM (rz [path])", cmd_rz,
+    NULL, NULL, NULL, NULL
 };
 
-static const rs_args_t s_sz_args[] = {
-    { "path", 0, RS_ARGS_TYPE_STR, true, false, NULL, "file to send" }
-};
-
-static const rs_cmd_t s_rz_def = {
-    "rz", "receive a file over YMODEM", "rz [path]", NULL,
-    s_rz_args, 1U, cmd_rz, NULL, NULL, NULL, NULL
-};
-
-static const rs_cmd_t s_sz_def = {
-    "sz", "send a file over YMODEM", "sz <path>", NULL,
-    s_sz_args, 1U, cmd_sz, NULL, NULL, NULL, NULL
+static const cmd_t s_sz_def = {
+    "sz", "send a file over YMODEM (sz <path>)", cmd_sz,
+    NULL, NULL, NULL, NULL
 };
 
 int ymodem_cmd_register(void)
 {
     int rc = 0;
 
-    rc |= rs_cmd_register(&s_rz_def);
-    rc |= rs_cmd_register(&s_sz_def);
+    rc |= cmd_register(&s_rz_def);
+    rc |= cmd_register(&s_sz_def);
     return (rc == 0) ? 0 : -1;
 }

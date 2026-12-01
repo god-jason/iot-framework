@@ -20,7 +20,7 @@
 #include "master.h"
 #include "net.h"
 #include "ros.h"
-#include "roshell.h"
+#include "command.h"
 #include "var_json.h"
 
 #include <stdio.h>
@@ -157,12 +157,14 @@ static const master_callbacks_t s_master_cbs = {
 
 /* --------------------------------------------------------------- 命令实现 */
 
-static int cmd_master(roshell_t *rs, int argc, char **argv,
-                      const rs_args_parsed_t *parsed, void *user)
+static int cmd_master(cmd_ctx_t *ctx, const char *args)
 {
+    char abuf[96];
+    char *argv[4];
+    int argc = cmd_args_split(args, abuf, sizeof(abuf), argv, 4);
     master_config_t cfg;
     const app_config_t *cc = app_config_get();
-    const char *host = NULL;
+    const char *host = (argc >= 1) ? argv[0] : NULL;
     uint32_t port = 0U;
     uint32_t seconds = 0U;
     uint32_t i;
@@ -171,17 +173,11 @@ static int cmd_master(roshell_t *rs, int argc, char **argv,
     var_t status;
     int rc;
 
-    (void)rs;
-    (void)argc;
-    (void)argv;
-    (void)user;
-
-    (void)rs_args_get_str(parsed, 0U, &host);
-    (void)rs_args_get_uint(parsed, 1U, &port);
-    (void)rs_args_get_uint(parsed, 2U, &seconds);
+    (void)cmd_arg_uint((argc >= 2) ? argv[1] : NULL, &port);
+    (void)cmd_arg_uint((argc >= 3) ? argv[2] : NULL, &seconds);
 
     if (app_ml307_ensure() != 0) {
-        ros_puts("master: network init failed");
+        cmd_printf(ctx, "master: network init failed\n");
         return -1;
     }
 
@@ -195,44 +191,44 @@ static int cmd_master(roshell_t *rs, int argc, char **argv,
     cfg.clean_session = cc->mqtt_clean_session;
 
     if (master_init(&cfg, &s_master_cbs) != 0) {
-        ros_puts("master: init failed");
+        cmd_printf(ctx, "master: init failed\n");
         return -1;
     }
 
-    ros_printf("master: cfg host=%s port=%u id=%s model=%s keepalive=%u\n",
+    cmd_printf(ctx, "master: cfg host=%s port=%u id=%s model=%s keepalive=%u\n",
                cfg.host, (unsigned)cfg.port, cfg.device_id, cfg.model_id,
                (unsigned)cfg.keepalive_s);
-    ros_printf("master: connect %s:%u id=%s\n", cfg.host, (unsigned)cfg.port,
+    cmd_printf(ctx, "master: connect %s:%u id=%s\n", cfg.host, (unsigned)cfg.port,
                cfg.device_id);
     rc = master_start();
     if (rc != NET_OK) {
-        ros_printf("master: connect/subscribe failed (%d)\n", rc);
-        ros_puts("master: check model_id/model_secret (CONNACK=5 = auth fail)");
+        cmd_printf(ctx, "master: connect/subscribe failed (%d)\n", rc);
+        cmd_printf(ctx, "master: check model_id/model_secret (CONNACK=5 = auth fail)\n");
         return -1;
     }
-    ros_puts("master: connected, 7 topics subscribed");
+    cmd_printf(ctx, "master: connected, 7 topics subscribed\n");
 
     make_status(&status, ros_tick_get() / 1000U);
     make_property(&props);
-    ros_printf("master: status/report -> %d\n",
+    cmd_printf(ctx, "master: status/report -> %d\n",
                master_report_status(&status));
-    ros_printf("master: property/report -> %d\n",
+    cmd_printf(ctx, "master: property/report -> %d\n",
                master_report_property(&props));
     var_free(&status);
     var_free(&props);
 
     loops = ((seconds != 0U) ? seconds : DEMO_MASTER_SECONDS) * 5U;
-    ros_printf("master: polling %lu s\n", (unsigned long)(loops / 5U));
+    cmd_printf(ctx, "master: polling %lu s\n", (unsigned long)(loops / 5U));
     for (i = 0U; i < loops; i++) {
         rc = master_tick(200U);
         if (rc == NET_ERR_CLOSED && (i % 5U) == 0U) {
-            ros_puts("master: offline, retrying...");
+            cmd_printf(ctx, "master: offline, retrying...\n");
         }
         ros_sleep_ms(50U);
     }
 
     master_stop();
-    ros_puts("master: done");
+    cmd_printf(ctx, "master: done\n");
     return 0;
 }
 
@@ -247,11 +243,13 @@ static char s_big_buf[BIG_PUB_BUF_SIZE];
  *   构造一个 size 字节的 params.blob 字符串，发布到 property/report。
  *   超过 ML307 单条上限（1024）时由驱动直接返回错误。
  */
-static int cmd_bigpub(roshell_t *rs, int argc, char **argv,
-                      const rs_args_parsed_t *parsed, void *user)
+static int cmd_bigpub(cmd_ctx_t *ctx, const char *args)
 {
     static const char head[] = "{\"id\":\"big-test\",\"params\":{\"blob\":\"";
     static const char tail[] = "\"},\"time\":0}";
+    char abuf[48];
+    char *argv[2];
+    int argc = cmd_args_split(args, abuf, sizeof(abuf), argv, 2);
     master_config_t cfg;
     const app_config_t *cc = app_config_get();
     uint32_t head_len = (uint32_t)(sizeof(head) - 1U);
@@ -261,12 +259,7 @@ static int cmd_bigpub(roshell_t *rs, int argc, char **argv,
     uint32_t i;
     int rc;
 
-    (void)rs;
-    (void)argc;
-    (void)argv;
-    (void)user;
-
-    (void)rs_args_get_uint(parsed, 0U, &size);
+    (void)cmd_arg_uint((argc >= 1) ? argv[0] : NULL, &size);
     if (size == 0U) {
         size = 900U;
     }
@@ -275,7 +268,7 @@ static int cmd_bigpub(roshell_t *rs, int argc, char **argv,
     }
 
     if (app_ml307_ensure() != 0) {
-        ros_puts("bigpub: network init failed");
+        cmd_printf(ctx, "bigpub: network init failed\n");
         return -1;
     }
 
@@ -294,19 +287,19 @@ static int cmd_bigpub(roshell_t *rs, int argc, char **argv,
     s_big_buf[total] = '\0';
 
     if (master_init(&cfg, &s_master_cbs) != 0) {
-        ros_puts("bigpub: init failed");
+        cmd_printf(ctx, "bigpub: init failed\n");
         return -1;
     }
     rc = master_start();
     if (rc != NET_OK) {
-        ros_printf("bigpub: connect failed (%d)\n", rc);
+        cmd_printf(ctx, "bigpub: connect failed (%d)\n", rc);
         return -1;
     }
 
-    ros_printf("bigpub: payload=%u bytes -> property/report\n",
+    cmd_printf(ctx, "bigpub: payload=%u bytes -> property/report\n",
                (unsigned)total);
     rc = master_publish_suffix("property/report", s_big_buf, total);
-    ros_printf("bigpub: publish -> %d\n", rc);
+    cmd_printf(ctx, "bigpub: publish -> %d\n", rc);
 
     for (i = 0U; i < 25U; i++) {
         (void)master_tick(200U);
@@ -316,34 +309,18 @@ static int cmd_bigpub(roshell_t *rs, int argc, char **argv,
     return (rc == 0) ? 0 : -1;
 }
 
-static const rs_args_t s_master_args[] = {
-    { "host", 0, RS_ARGS_TYPE_STR, true, false, NULL, "broker host (default: config)" },
-    { "port", 0, RS_ARGS_TYPE_UINT, true, false, "0", "broker port (default: config)" },
-    { "seconds", 0, RS_ARGS_TYPE_UINT, true, false, "60", "poll seconds" }
+static const cmd_t s_master_def = {
+    "master", "connect IoT-DMP platform and poll downlinks",
+    cmd_master, NULL, NULL, NULL, NULL
 };
 
-static const rs_cmd_t s_master_def = {
-    .name = "master",
-    .desc = "connect IoT-DMP platform and poll downlinks",
-    .args = s_master_args,
-    .arg_count = 3U,
-    .on_start = cmd_master,
-};
-
-static const rs_args_t s_bigpub_args[] = {
-    { "size", 0, RS_ARGS_TYPE_UINT, true, false, "900", "blob bytes" }
-};
-
-static const rs_cmd_t s_bigpub_def = {
-    .name = "bigpub",
-    .desc = "publish a large payload (200..1024) to platform",
-    .args = s_bigpub_args,
-    .arg_count = 1U,
-    .on_start = cmd_bigpub,
+static const cmd_t s_bigpub_def = {
+    "bigpub", "publish a large payload (200..1024) to platform",
+    cmd_bigpub, NULL, NULL, NULL, NULL
 };
 
 void app_master_register(void)
 {
-    (void)rs_cmd_register(&s_master_def);
-    (void)rs_cmd_register(&s_bigpub_def);
+    (void)cmd_register(&s_master_def);
+    (void)cmd_register(&s_bigpub_def);
 }
