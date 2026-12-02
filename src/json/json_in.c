@@ -33,8 +33,7 @@ enum {
     STR_PH_NORMAL = 0U,
     STR_PH_ESC,
     STR_PH_UNI,
-    STR_PH_LOW_BSLASH,
-    STR_PH_LOW_U
+    STR_PH_LOW           /* 高位代理之后：期待 "\u" 开头 */
 };
 
 static inline bool in_is_ws(uint8_t c)
@@ -48,6 +47,7 @@ static inline bool in_is_num(uint8_t c)
            c == '.' || c == 'e' || c == 'E';
 }
 
+#if !JSON_IN_NO_UNICODE
 static inline int in_hex(uint8_t c)
 {
     if (c >= '0' && c <= '9') {
@@ -61,6 +61,7 @@ static inline int in_hex(uint8_t c)
     }
     return -1;
 }
+#endif
 
 static inline bool in_str_put(json_in_t *s, uint8_t c)
 {
@@ -71,6 +72,7 @@ static inline bool in_str_put(json_in_t *s, uint8_t c)
     return true;
 }
 
+#if !JSON_IN_NO_UNICODE
 static bool in_str_utf8(json_in_t *s, uint32_t cp)
 {
     if (cp < 0x80U) {
@@ -90,6 +92,7 @@ static bool in_str_utf8(json_in_t *s, uint32_t cp)
            in_str_put(s, (uint8_t)(0x80U | ((cp >> 6) & 0x3FU))) &&
            in_str_put(s, (uint8_t)(0x80U | (cp & 0x3FU)));
 }
+#endif
 
 static void in_str_begin(json_in_t *s, uint8_t role)
 {
@@ -173,12 +176,12 @@ static bool in_lit_feed(json_in_t *s, uint8_t c)
         s->lit_next = NULL;
         s->lit_kind = 0U;
         if (s->cb != NULL) {
-            if (kind == 1U && s->cb->on_boolean != NULL) {
-                s->cb->on_boolean(s->ctx, true);
-            } else if (kind == 2U && s->cb->on_boolean != NULL) {
-                s->cb->on_boolean(s->ctx, false);
-            } else if (kind == 3U && s->cb->on_null != NULL) {
-                s->cb->on_null(s->ctx);
+            if (kind == 3U) {
+                if (s->cb->on_null != NULL) {
+                    s->cb->on_null(s->ctx);
+                }
+            } else if (s->cb->on_boolean != NULL) {
+                s->cb->on_boolean(s->ctx, kind == 1U);
             }
         }
         in_value_done(s);
@@ -228,14 +231,19 @@ static bool in_string_feed(json_in_t *s, uint8_t c)
         case 'r':  s->str_phase = STR_PH_NORMAL; return in_str_put(s, '\r');
         case 't':  s->str_phase = STR_PH_NORMAL; return in_str_put(s, '\t');
         case 'u':
+#if JSON_IN_NO_UNICODE
+            return false;
+#else
             s->uni_cp = 0U;
             s->uni_left = 4U;
             s->str_phase = STR_PH_UNI;
             return true;
+#endif
         default:
             return false;
         }
 
+#if !JSON_IN_NO_UNICODE
     case STR_PH_UNI: {
         int h = in_hex(c);
 
@@ -263,7 +271,8 @@ static bool in_string_feed(json_in_t *s, uint8_t c)
             if (cp >= 0xD800U && cp <= 0xDBFFU) {
                 s->uni_high = cp;
                 s->uni_combine = true;
-                s->str_phase = STR_PH_LOW_BSLASH;
+                s->uni_left = 2U;       /* 先 '\'，再 'u' */
+                s->str_phase = STR_PH_LOW;
                 return true;
             }
             if (cp >= 0xDC00U && cp <= 0xDFFFU) {
@@ -274,14 +283,14 @@ static bool in_string_feed(json_in_t *s, uint8_t c)
         }
     }
 
-    case STR_PH_LOW_BSLASH:
-        if (c != '\\') {
-            return false;
+    case STR_PH_LOW:
+        if (s->uni_left == 2U) {
+            if (c != '\\') {
+                return false;
+            }
+            s->uni_left = 1U;
+            return true;
         }
-        s->str_phase = STR_PH_LOW_U;
-        return true;
-
-    case STR_PH_LOW_U:
         if (c != 'u') {
             return false;
         }
@@ -289,6 +298,7 @@ static bool in_string_feed(json_in_t *s, uint8_t c)
         s->uni_left = 4U;
         s->str_phase = STR_PH_UNI;
         return true;
+#endif
 
     default:
         return false;
@@ -301,10 +311,11 @@ static bool in_close(json_in_t *s, uint8_t type)
         return false;
     }
     if (s->cb != NULL) {
-        if (type == 0U && s->cb->on_object_end != NULL) {
-            s->cb->on_object_end(s->ctx);
-        } else if (type == 1U && s->cb->on_array_end != NULL) {
-            s->cb->on_array_end(s->ctx);
+        void (*end)(void *) = (type == 0U) ? s->cb->on_object_end
+                                           : s->cb->on_array_end;
+
+        if (end != NULL) {
+            end(s->ctx);
         }
     }
     s->depth--;
@@ -317,14 +328,10 @@ static bool in_value_char(json_in_t *s, uint8_t c)
     bool in_array = (s->depth > 0U &&
                      s->stack_type[s->depth - 1U] == 1U);
 
-    if (s->state == IN_S_ARR_FIRST) {
-        if (c == ']') {
+    if (in_array) {
+        if (s->state == IN_S_ARR_FIRST && c == ']') {
             return in_close(s, 1U);
         }
-        if (s->cb != NULL && s->cb->on_item != NULL) {
-            s->cb->on_item(s->ctx, s->stack_index[s->depth - 1U]++);
-        }
-    } else if (s->state == IN_S_VALUE && in_array) {
         if (s->cb != NULL && s->cb->on_item != NULL) {
             s->cb->on_item(s->ctx, s->stack_index[s->depth - 1U]++);
         }
@@ -470,21 +477,7 @@ void json_in_reset(json_in_t *s)
     if (s == NULL) {
         return;
     }
-    s->strlen = 0U;
-    s->numlen = 0U;
-    s->state = IN_S_ROOT;
-    s->str_role = STR_NONE;
-    s->str_phase = STR_PH_NORMAL;
-    s->uni_left = 0U;
-    s->uni_cp = 0U;
-    s->uni_high = 0U;
-    s->uni_combine = false;
-    s->lit_next = NULL;
-    s->lit_kind = 0U;
-    s->depth = 0U;
-    s->started = false;
-    s->done = false;
-    s->err = false;
+    (void)json_in_init(s, s->io, s->cb, s->ctx, s->strbuf, s->strcap);
 }
 
 int json_in_read(json_in_t *s, uint32_t timeout_ms)

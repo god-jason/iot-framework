@@ -32,6 +32,92 @@ static bool text_head_ok(const char *s, bool allow_neg)
     return (s[0] >= '0' && s[0] <= '9');
 }
 
+/* 十进制浮点解析结果：尾数 + 十进制指数 */
+typedef struct {
+    uint64_t mant;
+    uint32_t sig;
+    int32_t  exp10;
+    bool     neg;
+} fp_parts_t;
+
+/*
+ * 解析浮点语法（不含指数范围校验）：
+ *   可选符号、整数/小数（至少一位数字）、可选 e/E 指数。
+ * maxsig 限制累计的有效数字位数（float 9、double 17）。
+ */
+static bool parse_parts(const char *s, uint32_t maxsig, fp_parts_t *p)
+{
+    const char *q;
+    bool digits = false;
+
+    if (s == NULL || s[0] == '\0' || p == NULL) {
+        return false;
+    }
+    p->mant = 0U;
+    p->sig = 0U;
+    p->exp10 = 0;
+    p->neg = false;
+
+    q = s;
+    if (*q == '+' || *q == '-') {
+        p->neg = (*q == '-');
+        q++;
+    }
+    /* 整数部分：前导 0 不计入有效位；超出 maxsig 的整数位补偿到指数 */
+    while (*q >= '0' && *q <= '9') {
+        digits = true;
+        if (p->sig < maxsig) {
+            if (p->sig > 0U || *q != '0') {
+                p->mant = p->mant * 10U + (uint64_t)(*q - '0');
+                p->sig++;
+            }
+        } else {
+            p->exp10++;
+        }
+        q++;
+    }
+    if (*q == '.') {
+        q++;
+        /* 小数位全部计入指数；仅累计前 maxsig 位有效数字 */
+        while (*q >= '0' && *q <= '9') {
+            digits = true;
+            if (p->sig < maxsig) {
+                if (p->sig > 0U || *q != '0') {
+                    p->mant = p->mant * 10U + (uint64_t)(*q - '0');
+                    p->sig++;
+                }
+                p->exp10--;
+            }
+            q++;
+        }
+    }
+    if (!digits) {
+        return false;
+    }
+    if (*q == 'e' || *q == 'E') {
+        const char *r = q + 1;
+        int32_t e = 0;
+        bool eneg = false;
+
+        if (*r == '+' || *r == '-') {
+            eneg = (*r == '-');
+            r++;
+        }
+        if (*r < '0' || *r > '9') {
+            return false;
+        }
+        while (*r >= '0' && *r <= '9') {
+            if (e < 1000) {
+                e = e * 10 + (*r - '0');
+            }
+            r++;
+        }
+        p->exp10 += eneg ? -e : e;
+        q = r;
+    }
+    return (*q == '\0');
+}
+
 bool strconv_to_bool(const char *s, bool *out)
 {
     if (s == NULL || out == NULL) {
@@ -126,196 +212,65 @@ bool strconv_to_uint64(const char *s, uint64_t *out)
 
 bool strconv_to_float(const char *s, float *out)
 {
-    const char *p;
-    uint64_t mant = 0U;
-    uint32_t sig = 0U;                 /* 已累计的有效数字位数（至多 9） */
-    int32_t exp10 = 0;
-    bool neg = false;
-    bool digits = false;
+    fp_parts_t p;
     float v;
 
-    if (s == NULL || out == NULL || s[0] == '\0') {
+    if (out == NULL || !parse_parts(s, 9U, &p)) {
         return false;
     }
-    p = s;
-    if (*p == '+' || *p == '-') {
-        neg = (*p == '-');
-        p++;
-    }
-    /* 整数部分：前导 0 不计入有效位；超出 9 位的整数位补偿到指数 */
-    while (*p >= '0' && *p <= '9') {
-        digits = true;
-        if (sig < 9U) {
-            if (sig > 0U || *p != '0') {
-                mant = mant * 10U + (uint64_t)(*p - '0');
-                sig++;
-            }
-        } else {
-            exp10++;
-        }
-        p++;
-    }
-    if (*p == '.') {
-        p++;
-        /* 小数位全部计入指数；仅累计前 9 位有效数字 */
-        while (*p >= '0' && *p <= '9') {
-            digits = true;
-            if (sig < 9U) {
-                if (sig > 0U || *p != '0') {
-                    mant = mant * 10U + (uint64_t)(*p - '0');
-                    sig++;
-                }
-                exp10--;
-            }
-            p++;
-        }
-    }
-    if (!digits) {
-        return false;
-    }
-    if (*p == 'e' || *p == 'E') {
-        const char *q = p + 1;
-        int32_t e = 0;
-        bool eneg = false;
-
-        if (*q == '+' || *q == '-') {
-            eneg = (*q == '-');
-            q++;
-        }
-        if (*q < '0' || *q > '9') {
-            return false;
-        }
-        while (*q >= '0' && *q <= '9') {
-            if (e < 1000) {
-                e = e * 10 + (*q - '0');
-            }
-            q++;
-        }
-        exp10 += eneg ? -e : e;
-        p = q;
-    }
-    if (*p != '\0') {
-        return false;
-    }
-    if (mant == 0U) {
-        *out = neg ? -0.0f : 0.0f;
+    if (p.mant == 0U) {
+        *out = p.neg ? -0.0f : 0.0f;
         return true;
     }
     /* 数量级明显越界时提前失败，避免长循环 */
-    if (exp10 > 40 || exp10 < -50) {
+    if (p.exp10 > 40 || p.exp10 < -50) {
         return false;
     }
-    v = (float)mant;
-    while (exp10 > 0) {
+    v = (float)p.mant;
+    while (p.exp10 > 0) {
         v *= 10.0f;
-        exp10--;
+        p.exp10--;
     }
-    while (exp10 < 0) {
+    while (p.exp10 < 0) {
         v *= 0.1f;
-        exp10++;
+        p.exp10++;
     }
     if (v > FLT_MAX) {
         return false;
     }
     /* 下溢到 0 是合法的极小值（如 1e-45），不是语法错误 */
-    *out = neg ? -v : v;
+    *out = p.neg ? -v : v;
     return true;
 }
 
 bool strconv_to_double(const char *s, double *out)
 {
-    const char *p;
-    uint64_t mant = 0U;
-    uint32_t sig = 0U;                 /* 已累计的有效数字位数（至多 17） */
-    int32_t exp10 = 0;
-    bool neg = false;
-    bool digits = false;
+    fp_parts_t p;
     double v;
 
-    if (s == NULL || out == NULL || s[0] == '\0') {
+    if (out == NULL || !parse_parts(s, 17U, &p)) {
         return false;
     }
-    p = s;
-    if (*p == '+' || *p == '-') {
-        neg = (*p == '-');
-        p++;
-    }
-    /* 整数部分：前导 0 不计入有效位；超出 17 位的整数位补偿到指数 */
-    while (*p >= '0' && *p <= '9') {
-        digits = true;
-        if (sig < 17U) {
-            if (sig > 0U || *p != '0') {
-                mant = mant * 10U + (uint64_t)(*p - '0');
-                sig++;
-            }
-        } else {
-            exp10++;
-        }
-        p++;
-    }
-    if (*p == '.') {
-        p++;
-        /* 小数位全部计入指数；仅累计前 17 位有效数字 */
-        while (*p >= '0' && *p <= '9') {
-            digits = true;
-            if (sig < 17U) {
-                if (sig > 0U || *p != '0') {
-                    mant = mant * 10U + (uint64_t)(*p - '0');
-                    sig++;
-                }
-                exp10--;
-            }
-            p++;
-        }
-    }
-    if (!digits) {
-        return false;
-    }
-    if (*p == 'e' || *p == 'E') {
-        const char *q = p + 1;
-        int32_t e = 0;
-        bool eneg = false;
-
-        if (*q == '+' || *q == '-') {
-            eneg = (*q == '-');
-            q++;
-        }
-        if (*q < '0' || *q > '9') {
-            return false;
-        }
-        while (*q >= '0' && *q <= '9') {
-            if (e < 1000) {
-                e = e * 10 + (*q - '0');
-            }
-            q++;
-        }
-        exp10 += eneg ? -e : e;
-        p = q;
-    }
-    if (*p != '\0') {
-        return false;
-    }
-    if (mant == 0U) {
-        *out = neg ? -0.0 : 0.0;
+    if (p.mant == 0U) {
+        *out = p.neg ? -0.0 : 0.0;
         return true;
     }
-    /* 数量级明显越界时提前失败，避免长循环 */
-    if (exp10 > 350 || exp10 < -350) {
+    if (p.exp10 > 350 || p.exp10 < -350) {
         return false;
     }
-    v = (double)mant;
-    while (exp10 > 0) {
+    v = (double)p.mant;
+    while (p.exp10 > 0) {
         v *= 10.0;
-        exp10--;
+        p.exp10--;
     }
-    while (exp10 < 0) {
+    while (p.exp10 < 0) {
         v *= 0.1;
-        exp10++;
+        p.exp10++;
     }
     if (v > DBL_MAX) {
         return false;
     }
-    *out = neg ? -v : v;
+    *out = p.neg ? -v : v;
     return true;
 }
 

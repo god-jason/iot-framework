@@ -38,6 +38,14 @@ enum {
 #define JSON_IN_MAX_DEPTH 16U
 #endif
 
+/*
+ * 1 = 不支持 "\uXXXX" 转义（只接受 UTF-8 直写），可省约 250 B Flash；
+ * 0 = 完整支持（含代理对）。
+ */
+#ifndef JSON_IN_NO_UNICODE
+#define JSON_IN_NO_UNICODE 0
+#endif
+
 typedef enum {
     JSON_IN_ERROR = -1,  /* 语法/参数/缓冲错误 */
     JSON_IN_NONE  = 0,   /* 暂无数据 */
