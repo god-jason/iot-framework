@@ -10,6 +10,7 @@
 
 #include "ros.h"
 #include "common.h"
+#include "strconv.h"
 #include "command.h"
 
 #define STEPPER_CMD_MAX 8U
@@ -66,7 +67,7 @@ static int stepper_cmd_handler(cmd_ctx_t *ctx, const char *args)
                    (long)st->position, (unsigned)st->direction);
         return 0;
     }
-    if (value == NULL || !str_parse_int(value, &v)) {
+    if (value == NULL || !strconv_to_int(value, &v)) {
         cmd_printf(ctx, "usage: stepper <id> dir|move|moveto <value>\n");
         return -1;
     }

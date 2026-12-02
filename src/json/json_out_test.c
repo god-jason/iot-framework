@@ -65,7 +65,6 @@ static void test_out(void)
     mem_out_t m;
     stream_t io;
     json_out_t o;
-    char stage[7];
 
     tf_begin("json_out/输出");
     memset(&m, 0, sizeof(m));
@@ -73,14 +72,7 @@ static void test_out(void)
     io.write = mem_write;
     io.user = &m;
 
-    TF_CHECK_INT(json_out_init(&o, &io, stage, sizeof(stage)), JSON_OUT_OK);
-    build_doc(&o);
-    TF_CHECK_INT(json_out_deinit(&o), JSON_OUT_OK);
-    TF_CHECK_STR(m.buf, expect);
-
-    /* 无暂存区（直接写流） */
-    memset(&m, 0, sizeof(m));
-    TF_CHECK_INT(json_out_init(&o, &io, NULL, 0U), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_init(&o, &io), JSON_OUT_OK);
     build_doc(&o);
     TF_CHECK_INT(json_out_deinit(&o), JSON_OUT_OK);
     TF_CHECK_STR(m.buf, expect);
@@ -99,14 +91,14 @@ static void test_out_errors(void)
     io.write = mem_write;
     io.user = &m;
 
-    TF_CHECK_INT(json_out_init(NULL, &io, NULL, 0U), JSON_OUT_ERR_PARAM);
+    TF_CHECK_INT(json_out_init(NULL, &io), JSON_OUT_ERR_PARAM);
 
-    TF_CHECK_INT(json_out_init(&o, &io, NULL, 0U), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_init(&o, &io), JSON_OUT_OK);
     TF_CHECK_INT(json_out_put_int(&o, 1), JSON_OUT_OK);
     TF_CHECK_INT(json_out_put_int(&o, 2), JSON_OUT_ERR_PARAM);
     TF_CHECK_INT(json_out_deinit(&o), JSON_OUT_OK);
 
-    TF_CHECK_INT(json_out_init(&o, &io, NULL, 0U), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_init(&o, &io), JSON_OUT_OK);
     TF_CHECK_INT(json_out_put_key(&o, "x"), JSON_OUT_ERR_PARAM);
     TF_CHECK_INT(json_out_array_begin(&o), JSON_OUT_OK);
     TF_CHECK_INT(json_out_put_key(&o, "x"), JSON_OUT_ERR_PARAM);
@@ -115,7 +107,7 @@ static void test_out_errors(void)
     TF_CHECK_INT(json_out_array_end(&o), JSON_OUT_OK);
     TF_CHECK_INT(json_out_deinit(&o), JSON_OUT_OK);
 
-    TF_CHECK_INT(json_out_init(&o, &io, NULL, 0U), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_init(&o, &io), JSON_OUT_OK);
     TF_CHECK_INT(json_out_object_begin(&o), JSON_OUT_OK);
     TF_CHECK_INT(json_out_put_int(&o, 1), JSON_OUT_ERR_PARAM);
     TF_CHECK_INT(json_out_put_key(&o, "a"), JSON_OUT_OK);
@@ -124,7 +116,7 @@ static void test_out_errors(void)
     TF_CHECK_INT(json_out_object_end(&o), JSON_OUT_OK);
     TF_CHECK_INT(json_out_deinit(&o), JSON_OUT_OK);
 
-    TF_CHECK_INT(json_out_init(&o, &io, NULL, 0U), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_init(&o, &io), JSON_OUT_OK);
     TF_CHECK_INT(json_out_array_end(&o), JSON_OUT_ERR_PARAM);
     TF_CHECK_INT(json_out_deinit(&o), JSON_OUT_OK);
     tf_end();

@@ -7,6 +7,7 @@
  */
 
 #include "params.h"
+#include "strconv.h"
 #include "strings.h"
 
 #include <stddef.h>
@@ -257,7 +258,7 @@ int params_deserialize(param_store_t *store, const char *text)
                         float v;
 
                         *eq = '\0';
-                        if (str_parse_float(eq + 1, &v) &&
+                        if (strconv_to_float(eq + 1, &v) &&
                             params_set(store, line, v) == 0) {
                             applied++;
                         }

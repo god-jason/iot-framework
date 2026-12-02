@@ -23,6 +23,7 @@
 #include "ros_mem.h"
 #include "ros_stats.h"
 #include "ros_task.h"
+#include "strconv.h"
 #include "strings.h"
 
 #include <string.h>
@@ -501,7 +502,7 @@ static int builtin_sleep_start(cmd_ctx_t *ctx, const char *args)
 {
     uint32_t ms = 0U;
 
-    if (args == NULL || args[0] == '\0' || !str_parse_uint(args, &ms)) {
+    if (args == NULL || args[0] == '\0' || !strconv_to_uint(args, &ms)) {
         cmd_printf(ctx, "usage: sleep <ms>\n");
         return -1;
     }

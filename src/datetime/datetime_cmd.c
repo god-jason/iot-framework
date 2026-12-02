@@ -12,6 +12,7 @@
 #include "command.h"
 #include "ros_rtc.h"
 #include "common.h"
+#include "strconv.h"
 
 static const char *const s_weekday_name[] = {
     "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"
@@ -63,7 +64,7 @@ static int date_cmd_handler(cmd_ctx_t *ctx, const char *args)
         return -1;
     }
 
-    if (!str_parse_uint(v1, &ts)) {
+    if (!strconv_to_uint(v1, &ts)) {
         cmd_printf(ctx, "ERR: invalid unix time '%s'\n", v1);
         return -1;
     }

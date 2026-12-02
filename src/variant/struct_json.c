@@ -12,6 +12,7 @@
 
 #include "ros_mem.h"
 #include "string_stream.h"
+#include "strconv.h"
 #include "strings.h"
 
 #include <stdlib.h>
@@ -229,7 +230,7 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj,
     if (desc == NULL || obj == NULL || out == NULL) {
         return ST_ERR_PARAM;
     }
-    if (json_out_init(&o, out, NULL, 0U) != JSON_OUT_OK) {
+    if (json_out_init(&o, out) != JSON_OUT_OK) {
         return ST_ERR_PARAM;
     }
     rc = st_write_object(&o, desc, obj);
@@ -252,7 +253,7 @@ int struct_json_to_buf(const st_desc_t *desc, const void *obj,
     if (string_stream_open_write(&ss, buf, cap) != 0) {
         return ST_ERR_PARAM;
     }
-    if (json_out_init(&o, (stream_t *)&ss, NULL, 0U) != JSON_OUT_OK) {
+    if (json_out_init(&o, (stream_t *)&ss) != JSON_OUT_OK) {
         return ST_ERR_PARAM;
     }
     rc = st_write_object(&o, desc, obj);
@@ -282,7 +283,7 @@ char *struct_json_to_text(const st_desc_t *desc, const void *obj)
     io.write = json_count_write;
     io.close = NULL;
     io.user = &need;
-    if (json_out_init(&o, &io, NULL, 0U) != JSON_OUT_OK) {
+    if (json_out_init(&o, &io) != JSON_OUT_OK) {
         return NULL;
     }
     rc = st_write_object(&o, desc, obj);
@@ -296,7 +297,7 @@ char *struct_json_to_text(const st_desc_t *desc, const void *obj)
         return NULL;
     }
     if (string_stream_open_write(&ss, text, need + 1U) != 0 ||
-        json_out_init(&o, (stream_t *)&ss, NULL, 0U) != JSON_OUT_OK ||
+        json_out_init(&o, (stream_t *)&ss) != JSON_OUT_OK ||
         st_write_object(&o, desc, obj) != ST_OK ||
         json_out_deinit(&o) != JSON_OUT_OK) {
         ros_mem_free(text);
@@ -709,41 +710,41 @@ static int sp_store_number(var_e type, char *dst, const char *raw)
     switch (type) {
     case VAR_INT8: {
         int32_t v;
-        if (!str_parse_int(raw, &v)) return ST_ERR_TYPE;
+        if (!strconv_to_int(raw, &v)) return ST_ERR_TYPE;
         if (v < INT8_MIN || v > INT8_MAX) return ST_ERR_RANGE;
         *(int8_t *)dst = (int8_t)v;
         break;
     }
     case VAR_UINT8: {
         uint32_t v;
-        if (!str_parse_uint(raw, &v)) return ST_ERR_TYPE;
+        if (!strconv_to_uint(raw, &v)) return ST_ERR_TYPE;
         if (v > UINT8_MAX) return ST_ERR_RANGE;
         *(uint8_t *)dst = (uint8_t)v;
         break;
     }
     case VAR_INT16: {
         int32_t v;
-        if (!str_parse_int(raw, &v)) return ST_ERR_TYPE;
+        if (!strconv_to_int(raw, &v)) return ST_ERR_TYPE;
         if (v < INT16_MIN || v > INT16_MAX) return ST_ERR_RANGE;
         *(int16_t *)dst = (int16_t)v;
         break;
     }
     case VAR_UINT16: {
         uint32_t v;
-        if (!str_parse_uint(raw, &v)) return ST_ERR_TYPE;
+        if (!strconv_to_uint(raw, &v)) return ST_ERR_TYPE;
         if (v > UINT16_MAX) return ST_ERR_RANGE;
         *(uint16_t *)dst = (uint16_t)v;
         break;
     }
     case VAR_INT32: {
         int32_t v;
-        if (!str_parse_int(raw, &v)) return ST_ERR_TYPE;
+        if (!strconv_to_int(raw, &v)) return ST_ERR_TYPE;
         *(int32_t *)dst = v;
         break;
     }
     case VAR_UINT32: {
         uint32_t v;
-        if (!str_parse_uint(raw, &v)) return ST_ERR_TYPE;
+        if (!strconv_to_uint(raw, &v)) return ST_ERR_TYPE;
         *(uint32_t *)dst = v;
         break;
     }
@@ -767,13 +768,13 @@ static int sp_store_number(var_e type, char *dst, const char *raw)
     }
     case VAR_FLOAT32: {
         float v;
-        if (!str_parse_float(raw, &v)) return ST_ERR_TYPE;
+        if (!strconv_to_float(raw, &v)) return ST_ERR_TYPE;
         *(float *)dst = v;
         break;
     }
     case VAR_FLOAT64: {
         double v;
-        if (!str_parse_double(raw, &v)) return ST_ERR_TYPE;
+        if (!strconv_to_double(raw, &v)) return ST_ERR_TYPE;
         *(double *)dst = v;
         break;
     }

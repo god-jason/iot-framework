@@ -19,6 +19,7 @@
 #include "command.h"
 
 #include "ros.h"
+#include "strconv.h"
 #include "strings.h"
 
 #include <string.h>
@@ -459,7 +460,7 @@ bool cmd_arg_int(const char *s, int *out)
 {
     int32_t v;
 
-    if (s == NULL || out == NULL || !str_parse_int(s, &v)) {
+    if (s == NULL || out == NULL || !strconv_to_int(s, &v)) {
         return false;
     }
     *out = (int)v;
@@ -468,10 +469,10 @@ bool cmd_arg_int(const char *s, int *out)
 
 bool cmd_arg_uint(const char *s, uint32_t *out)
 {
-    return (s != NULL && out != NULL && str_parse_uint(s, out));
+    return (s != NULL && out != NULL && strconv_to_uint(s, out));
 }
 
 bool cmd_arg_float(const char *s, float *out)
 {
-    return (s != NULL && out != NULL && str_parse_float(s, out));
+    return (s != NULL && out != NULL && strconv_to_float(s, out));
 }

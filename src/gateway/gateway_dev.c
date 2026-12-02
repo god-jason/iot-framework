@@ -10,6 +10,7 @@
 #include "gateway.h"
 
 #include "ros.h"
+#include "strconv.h"
 #include "strings.h"
 #include "var.h"
 
@@ -91,7 +92,7 @@ static uint8_t parse_addr(const char *s)
         }
         return (uint8_t)acc;
     }
-    if (!str_parse_uint(s, &v)) {
+    if (!strconv_to_uint(s, &v)) {
         return 1U;
     }
     return (uint8_t)v;

@@ -16,6 +16,7 @@
 
 #include "ros_mem.h"
 #include "string_stream.h"
+#include "strconv.h"
 #include "strings.h"
 
 #include <string.h>
@@ -135,7 +136,7 @@ char *var_to_json(const var_t *v)
     io.write = json_count_write;
     io.close = NULL;
     io.user = &need;
-    if (json_out_init(&o, &io, NULL, 0U) != JSON_OUT_OK) {
+    if (json_out_init(&o, &io) != JSON_OUT_OK) {
         return NULL;
     }
     if (!var_json_write(v, &o, 0U) ||
@@ -149,7 +150,7 @@ char *var_to_json(const var_t *v)
         return NULL;
     }
     if (string_stream_open_write(&ss, text, need + 1U) != 0 ||
-        json_out_init(&o, (stream_t *)&ss, NULL, 0U) != JSON_OUT_OK ||
+        json_out_init(&o, (stream_t *)&ss) != JSON_OUT_OK ||
         !var_json_write(v, &o, 0U) ||
         json_out_deinit(&o) != JSON_OUT_OK) {
         ros_mem_free(text);
@@ -406,7 +407,7 @@ static bool vj_set_number(vj_ctx_t *c, const char *raw, var_t *v)
     {
         float f;
 
-        if (!str_parse_float(raw, &f)) {
+        if (!strconv_to_float(raw, &f)) {
             return false;
         }
         var_set_float32(v, f);
@@ -584,7 +585,6 @@ int var_to_json_stream(const var_t *v, stream_t *out)
     json_out_t o;
     stream_t io;
     vjs_count_t c;
-    char stage[128];
     bool ok;
 
     if (out == NULL) {
@@ -597,7 +597,7 @@ int var_to_json_stream(const var_t *v, stream_t *out)
     io.close = NULL;
     io.user = &c;
 
-    if (json_out_init(&o, &io, stage, sizeof(stage)) != JSON_OUT_OK) {
+    if (json_out_init(&o, &io) != JSON_OUT_OK) {
         return -1;
     }
     ok = var_json_write(v, &o, 0U) &&

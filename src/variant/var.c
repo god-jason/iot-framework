@@ -13,6 +13,7 @@
 #include "var.h"
 
 #include "ros_mem.h"
+#include "strconv.h"
 #include "strings.h"
 #include "var_json.h"
 
@@ -296,7 +297,7 @@ static bool var_read_f64(const var_t *v, double *out)
     case VAR_STRING: {
         float f;
 
-        if (!str_parse_float(v->value.s, &f)) {
+        if (!strconv_to_float(v->value.s, &f)) {
             return false;
         }
         d = (double)f;
@@ -352,7 +353,7 @@ bool var_to_bool(const var_t *v, bool *out)
         *out = (v->value.f64 != 0.0);
         return true;
     case VAR_STRING:
-        if (str_parse_bool(v->value.s, out)) {
+        if (strconv_to_bool(v->value.s, out)) {
             return true;
         }
         *out = (v->value.s != NULL && v->value.s[0] != '\0');

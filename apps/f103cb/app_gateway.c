@@ -16,6 +16,7 @@
 #include "config.h"
 #include "var.h"
 #include "ros.h"
+#include "strconv.h"
 #include "strings.h"
 
 #include <string.h>
@@ -207,7 +208,7 @@ static gateway_model_t *gw_model_loader(const char *product_id, void *user)
     }
 
     /* product_id -> KV key 映射：m1->CFG6, m2->CFG7, m3->CFG8, ... */
-    if (!str_parse_uint(product_id, &key) || key > 3U) {
+    if (!strconv_to_uint(product_id, &key) || key > 3U) {
         return NULL;
     }
     key = APP_CFG_KEY_GW_MODEL + key - 1U;

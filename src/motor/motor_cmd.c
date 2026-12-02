@@ -9,6 +9,7 @@
 
 #include "ros.h"
 #include "common.h"
+#include "strconv.h"
 #include "command.h"
 
 #define MOTOR_CMD_MAX 8U
@@ -54,13 +55,13 @@ static int motor_cmd_handler(cmd_ctx_t *ctx, const char *args)
     value = (argc >= 3) ? argv[2] : NULL;
 
     if (str_icmp(action, "speed")) {
-        if (value == NULL || !str_parse_int(value, &v)) {
+        if (value == NULL || !strconv_to_int(value, &v)) {
             cmd_printf(ctx, "usage: motor <id> speed <n>\n");
             return -1;
         }
         rc = motor_set_speed(motor, v);
     } else if (str_icmp(action, "dir")) {
-        if (value == NULL || !str_parse_int(value, &v) ||
+        if (value == NULL || !strconv_to_int(value, &v) ||
             v < MOTOR_STOPPED || v > MOTOR_BRAKING) {
             cmd_printf(ctx, "usage: motor <id> dir <0-3>\n");
             return -1;

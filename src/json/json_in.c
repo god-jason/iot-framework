@@ -6,6 +6,7 @@
  */
 
 #include "json_in.h"
+#include "strconv.h"
 #include "strings.h"
 
 #include <string.h>
@@ -36,18 +37,18 @@ enum {
     STR_PH_LOW_U
 };
 
-static bool in_is_ws(uint8_t c)
+static inline bool in_is_ws(uint8_t c)
 {
     return (c == ' ' || c == '\t' || c == '\r' || c == '\n');
 }
 
-static bool in_is_num(uint8_t c)
+static inline bool in_is_num(uint8_t c)
 {
     return (c >= '0' && c <= '9') || c == '-' || c == '+' ||
            c == '.' || c == 'e' || c == 'E';
 }
 
-static int in_hex(uint8_t c)
+static inline int in_hex(uint8_t c)
 {
     if (c >= '0' && c <= '9') {
         return c - '0';
@@ -61,7 +62,7 @@ static int in_hex(uint8_t c)
     return -1;
 }
 
-static bool in_str_put(json_in_t *s, uint8_t c)
+static inline bool in_str_put(json_in_t *s, uint8_t c)
 {
     if (s->strlen + 1U >= s->strcap) {
         return false;                       /* 预留结尾 '\0' */
@@ -101,7 +102,7 @@ static void in_str_begin(json_in_t *s, uint8_t role)
     s->uni_combine = false;
 }
 
-static void in_value_done(json_in_t *s)
+static inline void in_value_done(json_in_t *s)
 {
     if (s->depth == 0U) {
         s->state = IN_S_DONE;
@@ -111,7 +112,7 @@ static void in_value_done(json_in_t *s)
     }
 }
 
-static bool in_push(json_in_t *s, uint8_t type)
+static inline bool in_push(json_in_t *s, uint8_t type)
 {
     if (s->depth >= JSON_IN_MAX_DEPTH) {
         return false;
@@ -129,7 +130,7 @@ static bool in_num_finish(json_in_t *s)
     double v;
 
     s->num[s->numlen] = '\0';
-    if (!str_parse_double(s->num, &v)) {
+    if (!strconv_to_double(s->num, &v)) {
         return false;
     }
     if (s->cb != NULL && s->cb->on_number != NULL) {

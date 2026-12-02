@@ -6,7 +6,7 @@
  *   - object_begin/end、array_begin/end 管理嵌套；
  *   - put_key 设置对象成员键；
  *   - put_* / push_* 写入标量值（push_* 是数组元素语义的等价接口）；
- *   - 可经暂存区批量刷入 stream_t，也可 cap=0 直接逐段写。
+ *   - 直接逐段写入 stream_t，不构造整串文本。
  *
  * 浮点：定点输出，最多 6 位小数；NaN/Inf/超大值输出 null。
  */
@@ -46,9 +46,6 @@ typedef struct {
 
 typedef struct {
     stream_t *io;       /* 目标流 */
-    char     *buf;      /* 暂存区，可为 NULL（直接写流） */
-    uint32_t  cap;
-    uint32_t  len;      /* 暂存区已用字节 */
     json_out_frame_t stack[JSON_OUT_MAX_DEPTH];
     uint32_t  depth;    /* 已进入的容器个数 */
     bool      key_pending; /* 对象中已写键，等待值 */
@@ -58,16 +55,12 @@ typedef struct {
 } json_out_t;
 
 /*
- * 初始化输出。
- * buf/cap 为可选暂存区（用于减少 stream_write 次数）；buf 为 NULL 或 cap=0
- * 时每次直接写流。成功返回 JSON_OUT_OK。
+ * 初始化输出，所有内容直接写入 io。
+ * 成功返回 JSON_OUT_OK。
  */
-int json_out_init(json_out_t *s, stream_t *io, char *buf, uint32_t cap);
+int json_out_init(json_out_t *s, stream_t *io);
 
-/* 把暂存区刷入流；返回 JSON_OUT_OK 或 JSON_OUT_ERR_IO */
-int json_out_flush(json_out_t *s);
-
-/* 刷出剩余数据；返回 JSON_OUT_OK 或负错误码 */
+/* 结束输出；返回 JSON_OUT_OK 或负错误码 */
 int json_out_deinit(json_out_t *s);
 
 /* 容器 */
@@ -104,13 +97,31 @@ int json_out_put_uint(json_out_t *s, uint64_t v);
 int json_out_put_boolean(json_out_t *s, bool v);
 int json_out_put_null(json_out_t *s);
 
-/* push_*：数组元素语义，行为与对应 put_* 相同 */
-int json_out_push_string(json_out_t *s, const char *str);
-int json_out_push_number(json_out_t *s, double v);
-int json_out_push_int(json_out_t *s, int64_t v);
-int json_out_push_uint(json_out_t *s, uint64_t v);
-int json_out_push_boolean(json_out_t *s, bool v);
-int json_out_push_null(json_out_t *s);
+/* push_*：数组元素语义，与对应 put_* 完全等价（内联别名） */
+static inline int json_out_push_string(json_out_t *s, const char *str)
+{
+    return json_out_put_string(s, str);
+}
+static inline int json_out_push_number(json_out_t *s, double v)
+{
+    return json_out_put_number(s, v);
+}
+static inline int json_out_push_int(json_out_t *s, int64_t v)
+{
+    return json_out_put_int(s, v);
+}
+static inline int json_out_push_uint(json_out_t *s, uint64_t v)
+{
+    return json_out_put_uint(s, v);
+}
+static inline int json_out_push_boolean(json_out_t *s, bool v)
+{
+    return json_out_put_boolean(s, v);
+}
+static inline int json_out_push_null(json_out_t *s)
+{
+    return json_out_put_null(s);
+}
 
 #ifdef __cplusplus
 }
