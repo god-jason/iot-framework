@@ -15,7 +15,6 @@
 #include "strconv.h"
 #include "strings.h"
 
-#include <stdlib.h>
 #include <string.h>
 
 #ifndef ST_MAX_DEPTH
@@ -749,21 +748,15 @@ static int sp_store_number(var_e type, char *dst, const char *raw)
         break;
     }
     case VAR_INT64: {
-        char *ep = NULL;
-        long long v = strtoll(raw, &ep, 10);
-
-        if (ep == raw || *ep != '\0') return ST_ERR_TYPE;
-        *(int64_t *)dst = (int64_t)v;
+        int64_t v;
+        if (!strconv_to_int64(raw, &v)) return ST_ERR_TYPE;
+        *(int64_t *)dst = v;
         break;
     }
     case VAR_UINT64: {
-        char *ep = NULL;
-        unsigned long long v = strtoull(raw, &ep, 10);
-
-        if (ep == raw || *ep != '\0' || raw[0] == '-') {
-            return ST_ERR_TYPE;
-        }
-        *(uint64_t *)dst = (uint64_t)v;
+        uint64_t v;
+        if (!strconv_to_uint64(raw, &v)) return ST_ERR_TYPE;
+        *(uint64_t *)dst = v;
         break;
     }
     case VAR_FLOAT32: {

@@ -324,95 +324,31 @@ static void vj_on_string(void *p, const char *str)
 /* 数字文本 -> var：scalar 模式 int32 -> float32；ex 模式 int32 -> int64 -> uint64 -> float32 */
 static bool vj_set_number(vj_ctx_t *c, const char *raw, var_t *v)
 {
-    const char *p = raw;
-    uint64_t mag = 0U;
-    bool neg = false;
-    bool is_float = false;
-    bool overflow = false;
+    int32_t i32;
+    float f;
 
-    if (*p == '-') {
-        neg = true;
-        p++;
-    }
-    if (*p < '0' || *p > '9') {
-        return false;
-    }
-    while (*p >= '0' && *p <= '9') {
-        uint32_t d = (uint32_t)(*p - '0');
-
-        if (mag > (UINT64_MAX - d) / 10U) {
-            overflow = true;
-        } else {
-            mag = mag * 10U + d;
-        }
-        p++;
-    }
-    if (*p == '.') {
-        is_float = true;
-        p++;
-        if (*p < '0' || *p > '9') {
-            return false;
-        }
-        while (*p >= '0' && *p <= '9') {
-            p++;
-        }
-    }
-    if (*p == 'e' || *p == 'E') {
-        is_float = true;
-        p++;
-        if (*p == '+' || *p == '-') {
-            p++;
-        }
-        if (*p < '0' || *p > '9') {
-            return false;
-        }
-        while (*p >= '0' && *p <= '9') {
-            p++;
-        }
-    }
-    if (*p != '\0') {
-        return false;
-    }
-
-    if (!is_float && !overflow) {
-        if (neg) {
-            if (mag <= 2147483648ULL) {
-                var_set_int32(v, (mag == 2147483648ULL)
-                                     ? INT32_MIN
-                                     : -(int32_t)mag);
-                return true;
-            }
-            if (c->ex && mag <= 9223372036854775808ULL) {
-                var_set_int64(v, (mag == 9223372036854775808ULL)
-                                     ? INT64_MIN
-                                     : (int64_t)(0U - mag));
-                return true;
-            }
-        } else {
-            if (mag <= 2147483647ULL) {
-                var_set_int32(v, (int32_t)mag);
-                return true;
-            }
-            if (c->ex) {
-                if (mag <= 9223372036854775807ULL) {
-                    var_set_int64(v, (int64_t)mag);
-                    return true;
-                }
-                var_set_uint64(v, mag);
-                return true;
-            }
-        }
-    }
-
-    {
-        float f;
-
-        if (!strconv_to_float(raw, &f)) {
-            return false;
-        }
-        var_set_float32(v, f);
+    if (strconv_to_int(raw, &i32)) {
+        var_set_int32(v, i32);
         return true;
     }
+    if (c->ex) {
+        int64_t i64;
+        uint64_t u64;
+
+        if (strconv_to_int64(raw, &i64)) {
+            var_set_int64(v, i64);
+            return true;
+        }
+        if (strconv_to_uint64(raw, &u64)) {
+            var_set_uint64(v, u64);
+            return true;
+        }
+    }
+    if (!strconv_to_float(raw, &f)) {
+        return false;
+    }
+    var_set_float32(v, f);
+    return true;
 }
 
 static void vj_on_number(void *p, const char *raw, double value)
