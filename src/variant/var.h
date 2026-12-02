@@ -73,45 +73,146 @@ typedef struct {
     } value;
 } var_t;
 
-/* 置为空值；v 可为 NULL */
-void var_init(var_t *v);
+/* 置为空值（内联）：仅改类型标记，不清理 value 联合体 */
+static inline void var_init(var_t *v)
+{
+    v->type = VAR_NONE;
+}
 
-/* 设置值：写入对应成员并更新 type；v 为 NULL 时忽略 */
-void var_set_bool(var_t *v, bool value);
-void var_set_int8(var_t *v, int8_t value);
-void var_set_uint8(var_t *v, uint8_t value);
-void var_set_int16(var_t *v, int16_t value);
-void var_set_uint16(var_t *v, uint16_t value);
-void var_set_int32(var_t *v, int32_t value);
-void var_set_uint32(var_t *v, uint32_t value);
-void var_set_int64(var_t *v, int64_t value);
-void var_set_uint64(var_t *v, uint64_t value);
-void var_set_float32(var_t *v, float value);
-void var_set_float64(var_t *v, double value);
-void var_set_string(var_t *v, const char *value);   /* NULL 视为清空 */
-void var_set_array(var_t *v, vec_t *value);         /* NULL 视为清空 */
-void var_set_object(var_t *v, map_t *value);        /* NULL 视为清空 */
+/* 设置值（内联，不做空指针检查）：写入对应成员并更新 type */
+static inline void var_set_bool(var_t *v, bool value)
+{
+    v->type = VAR_BOOL;
+    v->value.b = value;
+}
+static inline void var_set_int8(var_t *v, int8_t value)
+{
+    v->type = VAR_INT8;
+    v->value.i8 = value;
+}
+static inline void var_set_uint8(var_t *v, uint8_t value)
+{
+    v->type = VAR_UINT8;
+    v->value.u8 = value;
+}
+static inline void var_set_int16(var_t *v, int16_t value)
+{
+    v->type = VAR_INT16;
+    v->value.i16 = value;
+}
+static inline void var_set_uint16(var_t *v, uint16_t value)
+{
+    v->type = VAR_UINT16;
+    v->value.u16 = value;
+}
+static inline void var_set_int32(var_t *v, int32_t value)
+{
+    v->type = VAR_INT32;
+    v->value.i32 = value;
+}
+static inline void var_set_uint32(var_t *v, uint32_t value)
+{
+    v->type = VAR_UINT32;
+    v->value.u32 = value;
+}
+static inline void var_set_int64(var_t *v, int64_t value)
+{
+    v->type = VAR_INT64;
+    v->value.i64 = value;
+}
+static inline void var_set_uint64(var_t *v, uint64_t value)
+{
+    v->type = VAR_UINT64;
+    v->value.u64 = value;
+}
+static inline void var_set_float32(var_t *v, float value)
+{
+    v->type = VAR_FLOAT32;
+    v->value.f32 = value;
+}
+static inline void var_set_float64(var_t *v, double value)
+{
+    v->type = VAR_FLOAT64;
+    v->value.f64 = value;
+}
+static inline void var_set_string(var_t *v, const char *value)
+{
+    v->type = VAR_STRING;
+    v->value.s = value;
+}
+static inline void var_set_array(var_t *v, vec_t *value)
+{
+    v->type = VAR_ARRAY;
+    v->value.arr = value;
+}
+static inline void var_set_object(var_t *v, map_t *value)
+{
+    v->type = VAR_OBJECT;
+    v->value.obj = value;
+}
 
 /* 是否为空值；v 为 NULL 时返回 true */
 bool var_is_none(const var_t *v);
 
-/* 严格读取：类型完全匹配且 out 非空时写入并返回 true，否则 false */
-bool var_get_bool(const var_t *v, bool *out);
-bool var_get_int8(const var_t *v, int8_t *out);
-bool var_get_uint8(const var_t *v, uint8_t *out);
-bool var_get_int16(const var_t *v, int16_t *out);
-bool var_get_uint16(const var_t *v, uint16_t *out);
-bool var_get_int32(const var_t *v, int32_t *out);
-bool var_get_uint32(const var_t *v, uint32_t *out);
-bool var_get_int64(const var_t *v, int64_t *out);
-bool var_get_uint64(const var_t *v, uint64_t *out);
-bool var_get_float32(const var_t *v, float *out);
-bool var_get_float64(const var_t *v, double *out);
+/* 严格读取（内联）：不检查空指针与类型，直接返回对应成员 */
+static inline bool var_get_bool(const var_t *v)
+{
+    return v->value.b;
+}
+static inline int8_t var_get_int8(const var_t *v)
+{
+    return v->value.i8;
+}
+static inline uint8_t var_get_uint8(const var_t *v)
+{
+    return v->value.u8;
+}
+static inline int16_t var_get_int16(const var_t *v)
+{
+    return v->value.i16;
+}
+static inline uint16_t var_get_uint16(const var_t *v)
+{
+    return v->value.u16;
+}
+static inline int32_t var_get_int32(const var_t *v)
+{
+    return v->value.i32;
+}
+static inline uint32_t var_get_uint32(const var_t *v)
+{
+    return v->value.u32;
+}
+static inline int64_t var_get_int64(const var_t *v)
+{
+    return v->value.i64;
+}
+static inline uint64_t var_get_uint64(const var_t *v)
+{
+    return v->value.u64;
+}
+static inline float var_get_float32(const var_t *v)
+{
+    return v->value.f32;
+}
+static inline double var_get_float64(const var_t *v)
+{
+    return v->value.f64;
+}
 
-/* 引用读取：类型不匹配返回 NULL */
-const char *var_get_string(const var_t *v);
-vec_t *var_get_array(const var_t *v);
-map_t *var_get_object(const var_t *v);
+/* 引用读取（内联）：不检查空指针与类型，直接返回对应成员 */
+static inline const char *var_get_string(const var_t *v)
+{
+    return v->value.s;
+}
+static inline vec_t *var_get_array(const var_t *v)
+{
+    return v->value.arr;
+}
+static inline map_t *var_get_object(const var_t *v)
+{
+    return v->value.obj;
+}
 
 /* ============================================================================
  * 类型转换
@@ -190,18 +291,51 @@ bool var_object_put_var(var_t *v, const char *key, const var_t *value);
 /* 读取成员；v 不是对象或键不存在返回 NULL */
 const var_t *var_object_get(const var_t *v, const char *key);
 
-/* 严格读取成员，类型不符或不存在返回 false */
-bool var_object_get_bool(const var_t *v, const char *key, bool *out);
-bool var_object_get_int8(const var_t *v, const char *key, int8_t *out);
-bool var_object_get_uint8(const var_t *v, const char *key, uint8_t *out);
-bool var_object_get_int16(const var_t *v, const char *key, int16_t *out);
-bool var_object_get_uint16(const var_t *v, const char *key, uint16_t *out);
-bool var_object_get_int32(const var_t *v, const char *key, int32_t *out);
-bool var_object_get_uint32(const var_t *v, const char *key, uint32_t *out);
-bool var_object_get_int64(const var_t *v, const char *key, int64_t *out);
-bool var_object_get_uint64(const var_t *v, const char *key, uint64_t *out);
-bool var_object_get_float32(const var_t *v, const char *key, float *out);
-bool var_object_get_float64(const var_t *v, const char *key, double *out);
+/* 严格读取成员（内联）：不检查 v/key，键不存在或类型不符时行为未定义 */
+static inline bool var_object_get_bool(const var_t *v, const char *key)
+{
+    return var_object_get(v, key)->value.b;
+}
+static inline int8_t var_object_get_int8(const var_t *v, const char *key)
+{
+    return var_object_get(v, key)->value.i8;
+}
+static inline uint8_t var_object_get_uint8(const var_t *v, const char *key)
+{
+    return var_object_get(v, key)->value.u8;
+}
+static inline int16_t var_object_get_int16(const var_t *v, const char *key)
+{
+    return var_object_get(v, key)->value.i16;
+}
+static inline uint16_t var_object_get_uint16(const var_t *v, const char *key)
+{
+    return var_object_get(v, key)->value.u16;
+}
+static inline int32_t var_object_get_int32(const var_t *v, const char *key)
+{
+    return var_object_get(v, key)->value.i32;
+}
+static inline uint32_t var_object_get_uint32(const var_t *v, const char *key)
+{
+    return var_object_get(v, key)->value.u32;
+}
+static inline int64_t var_object_get_int64(const var_t *v, const char *key)
+{
+    return var_object_get(v, key)->value.i64;
+}
+static inline uint64_t var_object_get_uint64(const var_t *v, const char *key)
+{
+    return var_object_get(v, key)->value.u64;
+}
+static inline float var_object_get_float32(const var_t *v, const char *key)
+{
+    return var_object_get(v, key)->value.f32;
+}
+static inline double var_object_get_float64(const var_t *v, const char *key)
+{
+    return var_object_get(v, key)->value.f64;
+}
 
 /* 读取字符串成员；类型不符返回 NULL */
 const char *var_object_get_str(const var_t *v, const char *key);
@@ -251,18 +385,51 @@ uint32_t var_array_size(const var_t *v);
 /* 按下标读取；越界或 v 不是数组返回 NULL */
 const var_t *var_array_get(const var_t *v, uint32_t index);
 
-/* 严格读取元素，类型不符或越界返回 false */
-bool var_array_get_bool(const var_t *v, uint32_t index, bool *out);
-bool var_array_get_int8(const var_t *v, uint32_t index, int8_t *out);
-bool var_array_get_uint8(const var_t *v, uint32_t index, uint8_t *out);
-bool var_array_get_int16(const var_t *v, uint32_t index, int16_t *out);
-bool var_array_get_uint16(const var_t *v, uint32_t index, uint16_t *out);
-bool var_array_get_int32(const var_t *v, uint32_t index, int32_t *out);
-bool var_array_get_uint32(const var_t *v, uint32_t index, uint32_t *out);
-bool var_array_get_int64(const var_t *v, uint32_t index, int64_t *out);
-bool var_array_get_uint64(const var_t *v, uint32_t index, uint64_t *out);
-bool var_array_get_float32(const var_t *v, uint32_t index, float *out);
-bool var_array_get_float64(const var_t *v, uint32_t index, double *out);
+/* 严格读取元素（内联）：不检查 v/index，越界或类型不符时行为未定义 */
+static inline bool var_array_get_bool(const var_t *v, uint32_t index)
+{
+    return var_array_get(v, index)->value.b;
+}
+static inline int8_t var_array_get_int8(const var_t *v, uint32_t index)
+{
+    return var_array_get(v, index)->value.i8;
+}
+static inline uint8_t var_array_get_uint8(const var_t *v, uint32_t index)
+{
+    return var_array_get(v, index)->value.u8;
+}
+static inline int16_t var_array_get_int16(const var_t *v, uint32_t index)
+{
+    return var_array_get(v, index)->value.i16;
+}
+static inline uint16_t var_array_get_uint16(const var_t *v, uint32_t index)
+{
+    return var_array_get(v, index)->value.u16;
+}
+static inline int32_t var_array_get_int32(const var_t *v, uint32_t index)
+{
+    return var_array_get(v, index)->value.i32;
+}
+static inline uint32_t var_array_get_uint32(const var_t *v, uint32_t index)
+{
+    return var_array_get(v, index)->value.u32;
+}
+static inline int64_t var_array_get_int64(const var_t *v, uint32_t index)
+{
+    return var_array_get(v, index)->value.i64;
+}
+static inline uint64_t var_array_get_uint64(const var_t *v, uint32_t index)
+{
+    return var_array_get(v, index)->value.u64;
+}
+static inline float var_array_get_float32(const var_t *v, uint32_t index)
+{
+    return var_array_get(v, index)->value.f32;
+}
+static inline double var_array_get_float64(const var_t *v, uint32_t index)
+{
+    return var_array_get(v, index)->value.f64;
+}
 
 /* 按下标读取字符串元素；类型不符返回 NULL */
 const char *var_array_get_str(const var_t *v, uint32_t index);

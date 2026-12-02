@@ -153,9 +153,9 @@ void ut_gateway(void)
 
     m1 = d1->model;
     TF_CHECK(m1 != NULL);
-    TF_CHECK_INT(vec_size(&m1->props), 4);
+    TF_CHECK_INT(vec_size(&m1->def.props), 4);
     TF_CHECK_INT(vec_size(&m1->pollers), 1);      /* 自动生成：0..3 合并为一个 */
-    TF_CHECK_INT(m1->refs, 1);
+    TF_CHECK_INT(m1->def.refs, 1);
 
     d2 = gateway_find_dev("dev-2");
     TF_CHECK(d2 != NULL);
@@ -190,26 +190,26 @@ void ut_gateway(void)
         regs[3] = (uint16_t)(u >> 16);
     }
 
-    pr = (const gateway_property_t *)vec_at(&m1->props, 0U);
+    pr = (const gateway_property_t *)vec_at(&m1->def.props, 0U);
     TF_CHECK_INT(gateway_point_decode(pr, &poller, regs, 4U, &v), 0);
     TF_CHECK((v > 25.4f) && (v < 25.6f));
 
-    pr = (const gateway_property_t *)vec_at(&m1->props, 1U);
+    pr = (const gateway_property_t *)vec_at(&m1->def.props, 1U);
     TF_CHECK_INT(gateway_point_decode(pr, &poller, regs, 4U, &v), 0);
     TF_CHECK((v > 62.2f) && (v < 62.4f));
 
-    pr = (const gateway_property_t *)vec_at(&m1->props, 2U);
+    pr = (const gateway_property_t *)vec_at(&m1->def.props, 2U);
     TF_CHECK_INT(gateway_point_decode(pr, &poller, regs, 4U, &v), 0);
     TF_CHECK((v > 220.4f) && (v < 220.6f));
 
-    pr = (const gateway_property_t *)vec_at(&m1->props, 3U);   /* bit2 */
+    pr = (const gateway_property_t *)vec_at(&m1->def.props, 3U);   /* bit2 */
     TF_CHECK_INT(gateway_point_decode(pr, &poller, regs, 4U, &v), 0);
     TF_CHECK_INT((int)v, 1);
     regs[0] = 0x0001U;
     TF_CHECK_INT(gateway_point_decode(pr, &poller, regs, 4U, &v), 0);
     TF_CHECK_INT((int)v, 0);
 
-    pr = (const gateway_property_t *)vec_at(&m2->props, 2U);   /* BCD */
+    pr = (const gateway_property_t *)vec_at(&m2->def.props, 2U);   /* BCD */
     poller.reg = GATEWAY_REG_HOLDING;
     poller.addr = 20U;
     poller.len = 1U;
@@ -231,7 +231,7 @@ void ut_gateway(void)
         TF_CHECK(val != NULL);
         TF_CHECK_INT(val->qual, GATEWAY_Q_NOT_INIT);
 
-        pr = (const gateway_property_t *)vec_at(&m1->props, 0U);
+        pr = (const gateway_property_t *)vec_at(&m1->def.props, 0U);
         gateway_dev_value_update(d1, pr, 25.5f, 1234U);
         val = gateway_dev_value(d1, "temperature");
         TF_CHECK_INT(val->qual, GATEWAY_Q_GOOD);
@@ -239,7 +239,7 @@ void ut_gateway(void)
         TF_CHECK(val->dirty);
         TF_CHECK_INT(val->value.type, VAR_FLOAT32);   /* precision=1 */
 
-        pr = (const gateway_property_t *)vec_at(&m1->props, 1U);
+        pr = (const gateway_property_t *)vec_at(&m1->def.props, 1U);
         gateway_dev_value_update(d1, pr, 62.4f, 1235U);
         val = gateway_dev_value(d1, "humidity");
         TF_CHECK_INT(val->value.type, VAR_INT32);
@@ -270,13 +270,13 @@ void ut_gateway(void)
             val->qual = GATEWAY_Q_GOOD;
             val->dirty = true;
         }
-        gateway_dev_value_update(d1, (const gateway_property_t *)vec_at(&m1->props, 0U),
+        gateway_dev_value_update(d1, (const gateway_property_t *)vec_at(&m1->def.props, 0U),
                             25.5f, 1U);
-        gateway_dev_value_update(d1, (const gateway_property_t *)vec_at(&m1->props, 1U),
+        gateway_dev_value_update(d1, (const gateway_property_t *)vec_at(&m1->def.props, 1U),
                             62.0f, 1U);
-        gateway_dev_value_update(d1, (const gateway_property_t *)vec_at(&m1->props, 2U),
+        gateway_dev_value_update(d1, (const gateway_property_t *)vec_at(&m1->def.props, 2U),
                             220.5f, 1U);
-        gateway_dev_value_update(d1, (const gateway_property_t *)vec_at(&m1->props, 3U),
+        gateway_dev_value_update(d1, (const gateway_property_t *)vec_at(&m1->def.props, 3U),
                             1.0f, 1U);
 
         gateway_set_report_max_points(4U);
@@ -299,6 +299,60 @@ void ut_gateway(void)
             ((gateway_value_t *)item.value)->dirty = false;
         }
         TF_CHECK_INT(gateway_uplink_build_json(d1, false, buf, sizeof(buf)), 0);
+    }
+
+    /* ------------------------------ 模型 IO ------------------------------ */
+    tf_begin("gateway/model-io");
+
+    {
+        gateway_model_t *mio;
+        gateway_model_t *mback;
+        uint8_t flat[1024];
+        uint32_t need = 0U;
+        const gateway_property_t *p;
+        int rc;
+
+        /* JSON 文本（旧 schema） */
+        mio = gateway_model_from_json_text("m-io", S_MODEL1);
+        TF_CHECK(mio != NULL);
+        TF_CHECK_STR(mio->def.protocol, "modbus");
+        TF_CHECK_INT(vec_size(&mio->def.props), 4);
+        TF_CHECK_INT(vec_size(&mio->pollers), 1);
+
+        /* 扁平化编码 */
+        TF_CHECK_INT(gateway_model_flatten_size(mio, &need), ST_OK);
+        TF_CHECK(need > 0U && need <= sizeof(flat));
+        rc = gateway_model_flatten(mio, flat, need);
+        TF_CHECK_INT(rc, (int)need);
+
+        /* 从扁平数据还原（新 id） */
+        mback = gateway_model_from_flatten("m-io-2", flat, need);
+        TF_CHECK(mback != NULL);
+        TF_CHECK_STR(mback->def.id, "m-io-2");
+        TF_CHECK_INT(vec_size(&mback->def.props), 4);
+        TF_CHECK_INT(vec_size(&mback->pollers), 1);
+        p = (const gateway_property_t *)vec_at(&mback->def.props, 0U);
+        TF_CHECK_STR(p->key, "temperature");
+        TF_CHECK_INT(p->reg, GATEWAY_REG_HOLDING);
+        TF_CHECK_INT(p->addr, 0);
+        TF_CHECK_INT(p->fmt, GATEWAY_FMT_I16);
+        TF_CHECK((p->rate > 0.09f) && (p->rate < 0.11f));
+        p = (const gateway_property_t *)vec_at(&mback->def.props, 2U);
+        TF_CHECK_INT(p->fmt, GATEWAY_FMT_F32);
+        TF_CHECK(p->le);
+        {
+            const gateway_poller_t *pl =
+                (const gateway_poller_t *)vec_at(&mback->pollers, 0U);
+
+            TF_CHECK_INT(pl->addr, 0);
+            TF_CHECK_INT(pl->len, 4);
+        }
+
+        /* 同 id 复用原对象，避免已绑定设备持有失效指针 */
+        TF_CHECK(gateway_model_from_flatten("m-io-2", flat, need) == mback);
+
+        gateway_model_release(mback);
+        gateway_model_release(mio);
     }
 
     tf_end();

@@ -303,12 +303,12 @@ static int gateway_dev_bind_impl(gateway_dev_t *dev, gateway_model_t *model)
         return GATEWAY_ERR_PARAM;
     }
     dev->model = model;
-    if (model->refs < 0xFFU) {
-        model->refs++;
+    if (model->def.refs < 0xFFU) {
+        model->def.refs++;
     }
-    for (i = 0U; i < vec_size(&model->props); i++) {
+    for (i = 0U; i < vec_size(&model->def.props); i++) {
         const gateway_property_t *pr =
-            (const gateway_property_t *)vec_at(&model->props, i);
+            (const gateway_property_t *)vec_at(&model->def.props, i);
 
         if (gateway_dev_value_ensure(dev, pr->key) == NULL) {
             return GATEWAY_ERR_LIMIT;

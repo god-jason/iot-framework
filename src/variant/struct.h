@@ -488,7 +488,9 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
 } while (0)
 
 #define ST_GET_string(v, s, m, d, ...) do { \
-    const char *_st_s = var_get_string(var_object_get((v), #m)); \
+    const var_t *_c = var_object_get((v), #m); \
+    const char *_st_s = (_c != NULL && _c->type == VAR_STRING) \
+                        ? _c->value.s : NULL; \
     (void)str_copy((s)->m, (uint32_t)sizeof((s)->m), \
                    (_st_s != NULL) ? _st_s : (d)); \
 } while (0)
@@ -507,9 +509,8 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
     const var_t *_a = var_object_get((v), #m); \
     uint32_t _i; \
     for (_i = 0U; _i < (uint32_t)(n); _i++) { \
-        if (!var_array_get_##T(_a, _i, &(s)->m[_i])) { \
-            (s)->m[_i] = (ST_CTYPE_##T)0; \
-        } \
+        (s)->m[_i] = (_i < var_array_size(_a)) \
+                     ? var_array_get_##T(_a, _i) : (ST_CTYPE_##T)0; \
     } \
 } while (0)
 
@@ -545,10 +546,8 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
     (void)vec_init(_vec, (uint32_t)sizeof(ST_CTYPE_##T), 0U); \
     if (_a != NULL) { \
         for (_i = 0U; _i < var_array_size(_a); _i++) { \
-            ST_CTYPE_##T _e = (ST_CTYPE_##T)0; \
-            if (var_array_get_##T(_a, _i, &_e)) { \
-                (void)vec_push(_vec, &_e); \
-            } \
+            ST_CTYPE_##T _e = var_array_get_##T(_a, _i); \
+            (void)vec_push(_vec, &_e); \
         } \
     } \
 } while (0)

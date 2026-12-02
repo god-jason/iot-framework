@@ -12,6 +12,12 @@
 #include "strings.h"
 #include "map.h"
 #include "var.h"
+#include "var_json.h"
+#include "struct_flatten.h"
+
+#ifdef FS_ENABLE
+#include "vfs.h"
+#endif
 
 #include <string.h>
 
@@ -185,7 +191,7 @@ typedef struct {
  */
 static int build_pollers(gateway_model_t *m)
 {
-    uint32_t n = vec_size(&m->props);
+    uint32_t n = vec_size(&m->def.props);
     uint32_t i;
     uint32_t j;
     poller_order_t *ord;
@@ -201,7 +207,7 @@ static int build_pollers(gateway_model_t *m)
     }
 
     for (i = 0U; i < n; i++) {
-        gateway_property_t *p = (gateway_property_t *)vec_at(&m->props, i);
+        gateway_property_t *p = (gateway_property_t *)vec_at(&m->def.props, i);
         uint8_t regs[8];
         uint8_t nreg = 0U;
         uint32_t k;
@@ -243,7 +249,7 @@ static int build_pollers(gateway_model_t *m)
     if (vec_size(&m->pollers) > 0U) {
         for (i = 0U; i < n; i++) {
             gateway_property_t *p =
-                (gateway_property_t *)vec_at(&m->props, ord[i].idx);
+                (gateway_property_t *)vec_at(&m->def.props, ord[i].idx);
             int pi = poller_cover(m, ord[i].reg, ord[i].addr, ord[i].span);
 
             if (pi >= 0) {
@@ -255,7 +261,7 @@ static int build_pollers(gateway_model_t *m)
     /* 贪心合并 / 新建 */
     for (i = 0U; i < n; i++) {
         gateway_property_t *p =
-            (gateway_property_t *)vec_at(&m->props, ord[i].idx);
+            (gateway_property_t *)vec_at(&m->def.props, ord[i].idx);
         gateway_poller_t *pl;
 
         if (p->poller != 0xFFFFU) {
@@ -339,8 +345,8 @@ static void model_free(void *p)
     if (m == NULL) {
         return;
     }
+    STRUCT_FREE(gateway_model_def_t, &m->def);
     vec_deinit(&m->pollers);
-    vec_deinit(&m->props);
     ros_mem_free(m);
 }
 
@@ -349,12 +355,12 @@ static void gateway_model_release_impl(gateway_model_t *model)
     if (model == NULL) {
         return;
     }
-    if (model->refs > 0U) {
-        model->refs--;
+    if (model->def.refs > 0U) {
+        model->def.refs--;
     }
-    if (model->refs == 0U) {
+    if (model->def.refs == 0U) {
         /* map_remove 只删节点，模型本体由这里释放 */
-        (void)map_remove(&s_models, model->id);
+        (void)map_remove(&s_models, model->def.id);
         model_free(model);
     }
 }
@@ -456,7 +462,6 @@ static const var_t *v_at(const var_t *arr, uint32_t i)
 static gateway_model_t *gateway_model_from_var_impl(const char *product_id, const var_t *root)
 {
     const var_t *props;
-    const var_t *pollers;
     gateway_model_t *m;
     uint32_t i;
 
@@ -471,9 +476,9 @@ static gateway_model_t *gateway_model_from_var_impl(const char *product_id, cons
         if (m == NULL) {
             return NULL;
         }
-        str_copy(m->id, sizeof(m->id), product_id);
+        str_copy(m->def.id, sizeof(m->def.id), product_id);
         if (vec_init(&m->pollers, sizeof(gateway_poller_t), 4U) != 0 ||
-            vec_init(&m->props, sizeof(gateway_property_t), 8U) != 0) {
+            vec_init(&m->def.props, sizeof(gateway_property_t), 8U) != 0) {
             model_free(m);
             return NULL;
         }
@@ -484,31 +489,14 @@ static gateway_model_t *gateway_model_from_var_impl(const char *product_id, cons
     } else {
         /* 重新解析：保留 refs，清空旧内容 */
         vec_clear(&m->pollers);
-        vec_clear(&m->props);
+        vec_clear(&m->def.props);
     }
 
     {
         const char *p = v_obj_str(root, "protocol");
 
-        str_copy(m->protocol, sizeof(m->protocol), (p != NULL) ? p : "modbus");
-    }
-
-    pollers = var_object_get(root, "pollers");
-    for (i = 0U; i < v_len(pollers); i++) {
-        const var_t *it = v_at(pollers, i);
-        gateway_poller_t np;
-        uint16_t addr = 0U;
-
-        np.reg = parse_reg(v_obj_str(it, "register"));
-        (void)parse_addr(v_obj_str(it, "address"), &addr);
-        np.addr = addr;
-        np.len = (uint16_t)v_obj_num(it, "length", 1);
-        if (np.len == 0U || np.len > GATEWAY_MAX_REGS) {
-            np.len = 1U;
-        }
-        if (vec_push(&m->pollers, &np) != 0) {
-            break;
-        }
+        str_copy(m->def.protocol, sizeof(m->def.protocol),
+                 (p != NULL) ? p : "modbus");
     }
 
     props = var_object_get(root, "properties");
@@ -546,7 +534,7 @@ static gateway_model_t *gateway_model_from_var_impl(const char *product_id, cons
         }
 
         pr.poller = 0xFFFFU;               /* build_pollers() 统一分配 */
-        if (vec_push(&m->props, &pr) != 0) {
+        if (vec_push(&m->def.props, &pr) != 0) {
             break;
         }
     }
@@ -665,4 +653,158 @@ int gateway_point_decode(const gateway_property_t *prop, const gateway_poller_t 
 
     *out = v * prop->rate + prop->correct;
     return 0;
+}
+
+/* ============================== JSON 文本 / 文件 ============================== */
+
+gateway_model_t *gateway_model_from_json_text(const char *product_id,
+                                              const char *text)
+{
+    char *arena;
+    var_t root;
+    gateway_model_t *m;
+
+    if (product_id == NULL || text == NULL) {
+        return NULL;
+    }
+    /* var_from_json_ex 的字符串全部落在 arena，模型建好后即可释放 */
+    arena = (char *)ros_mem_malloc(GATEWAY_JSON_MAX);
+    if (arena == NULL) {
+        return NULL;
+    }
+    var_init(&root);
+    if (!var_from_json_ex(text, &root, arena, GATEWAY_JSON_MAX)) {
+        ros_mem_free(arena);
+        return NULL;
+    }
+    m = gateway_model_from_var(product_id, &root);
+    var_free(&root);
+    ros_mem_free(arena);
+    return m;
+}
+
+gateway_model_t *gateway_model_from_json_file(const char *product_id,
+                                              const char *path)
+{
+#ifdef FS_ENABLE
+    char *buf;
+    vfs_file_t f;
+    uint32_t total = 0U;
+    gateway_model_t *m = NULL;
+
+    if (product_id == NULL || path == NULL) {
+        return NULL;
+    }
+    buf = (char *)ros_mem_malloc(GATEWAY_JSON_MAX);
+    if (buf == NULL) {
+        return NULL;
+    }
+    memset(&f, 0, sizeof(f));
+    if (vfs_open(path, FS_O_RDONLY, &f) != FS_OK) {
+        ros_mem_free(buf);
+        return NULL;
+    }
+    while (total + 1U < GATEWAY_JSON_MAX) {
+        int32_t n = vfs_read(&f, buf + total, GATEWAY_JSON_MAX - 1U - total);
+
+        if (n <= 0) {
+            break;
+        }
+        total += (uint32_t)n;
+    }
+    (void)vfs_close(&f);
+    /* 读满缓冲区视为文件过大（可能被截断），不尝试解析 */
+    if (total > 0U && total + 1U < GATEWAY_JSON_MAX) {
+        buf[total] = '\0';
+        m = gateway_model_from_json_text(product_id, buf);
+    }
+    ros_mem_free(buf);
+    return m;
+#else
+    (void)product_id;
+    (void)path;
+    return NULL;
+#endif
+}
+
+/* ============================== 二进制扁平数据 ============================== */
+
+int gateway_model_flatten_size(const gateway_model_t *model, uint32_t *size)
+{
+    if (model == NULL || size == NULL) {
+        return ST_ERR_PARAM;
+    }
+    return struct_flatten_size(gateway_model_def_t_desc(), &model->def, size);
+}
+
+int gateway_model_flatten(const gateway_model_t *model, void *buf, uint32_t cap)
+{
+    if (model == NULL || buf == NULL) {
+        return ST_ERR_PARAM;
+    }
+    return struct_flatten(gateway_model_def_t_desc(), &model->def, buf, cap);
+}
+
+gateway_model_t *gateway_model_from_flatten(const char *product_id,
+                                            const void *buf, uint32_t len)
+{
+    gateway_model_t tmp;
+    gateway_model_t *m;
+    uint8_t refs;
+    int rc;
+
+    if (product_id == NULL || product_id[0] == '\0' ||
+        buf == NULL || len == 0U) {
+        return NULL;
+    }
+    memset(&tmp, 0, sizeof(tmp));
+    rc = struct_unflatten(gateway_model_def_t_desc(), &tmp.def, buf, len);
+    if (rc != (int)len) {
+        STRUCT_FREE(gateway_model_def_t, &tmp.def);
+        return NULL;
+    }
+
+    /* 运行时字段不采用持久化数据：id 由调用方指定，refs 从池中继承 */
+    str_copy(tmp.def.id, sizeof(tmp.def.id), product_id);
+    tmp.def.refs = 0U;
+    if (tmp.def.protocol[0] == '\0') {
+        str_copy(tmp.def.protocol, sizeof(tmp.def.protocol), "modbus");
+    }
+
+    /* pollers 不持久化：按属性表重新计算 */
+    if (vec_init(&tmp.pollers, sizeof(gateway_poller_t), 4U) != 0) {
+        STRUCT_FREE(gateway_model_def_t, &tmp.def);
+        return NULL;
+    }
+    if (build_pollers(&tmp) != GATEWAY_OK) {
+        vec_deinit(&tmp.pollers);
+        STRUCT_FREE(gateway_model_def_t, &tmp.def);
+        return NULL;
+    }
+
+    m = gateway_model_find(product_id);
+    if (m != NULL) {
+        /* 复用原对象，避免已绑定设备持有失效指针 */
+        refs = m->def.refs;
+        STRUCT_FREE(gateway_model_def_t, &m->def);
+        vec_deinit(&m->pollers);
+        *m = tmp;
+        m->def.refs = refs;
+        return m;
+    }
+
+    m = (gateway_model_t *)ros_mem_malloc(sizeof(*m));
+    if (m == NULL) {
+        vec_deinit(&tmp.pollers);
+        STRUCT_FREE(gateway_model_def_t, &tmp.def);
+        return NULL;
+    }
+    *m = tmp;
+    if (!map_put(&s_models, m->def.id, m)) {
+        vec_deinit(&m->pollers);
+        STRUCT_FREE(gateway_model_def_t, &m->def);
+        ros_mem_free(m);
+        return NULL;
+    }
+    return m;
 }

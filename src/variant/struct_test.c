@@ -148,15 +148,12 @@ void ut_cfg(void)
         STRUCT_TO_VAR(t_dev, &d, &v);
         TF_CHECK_INT(v.type, VAR_OBJECT);
         {
-            int32_t id = 0;
-            bool enabled = true;
-            float temp = 0.0f;
             const char *name;
 
-            TF_CHECK(var_object_get_int32(&v, "id", &id) && id == 7);
-            TF_CHECK(var_object_get_bool(&v, "enabled", &enabled) && !enabled);
-            TF_CHECK(var_object_get_float32(&v, "temperature", &temp));
-            TF_CHECK_NEAR(temp, 36.5f, 1e-6);
+            TF_CHECK_INT(var_object_get_int32(&v, "id"), 7);
+            TF_CHECK(!var_object_get_bool(&v, "enabled"));
+            TF_CHECK_NEAR(var_object_get_float32(&v, "temperature"), 36.5f,
+                          1e-6);
             name = var_object_get_str(&v, "name");
             TF_CHECK_STR(name, "sensor");
         }
@@ -179,20 +176,18 @@ void ut_cfg(void)
             const var_t *freqs = var_object_get(&v, "freqs");
             const var_t *tags = var_object_get(&v, "tags");
             const var_t *pts = var_object_get(&v, "pts");
-            int32_t x = 0;
-            uint16_t f0 = 0;
             const var_t *p0;
 
             TF_CHECK(pos != NULL && pos->type == VAR_OBJECT);
-            TF_CHECK(var_object_get_int32(pos, "x", &x) && x == -3);
+            TF_CHECK_INT(var_object_get_int32(pos, "x"), -3);
             TF_CHECK(freqs != NULL && freqs->type == VAR_ARRAY);
             TF_CHECK_INT(var_array_size(freqs), 3);
-            TF_CHECK(var_array_get_uint16(freqs, 0, &f0) && f0 == 100);
+            TF_CHECK_INT(var_array_get_uint16(freqs, 0), 100);
             TF_CHECK_STR(var_array_get_str(tags, 0), "aa");
             TF_CHECK_INT(var_array_size(pts), 2);
             p0 = var_array_get(pts, 0);
             TF_CHECK(p0 != NULL && p0->type == VAR_OBJECT);
-            TF_CHECK(var_object_get_int32(p0, "y", &x) && x == 8);
+            TF_CHECK_INT(var_object_get_int32(p0, "y"), 8);
         }
         var_free(&v);
         STRUCT_FREE(t_cmp, &c);

@@ -2,11 +2,20 @@
  * gateway_thing.h - 物模型（全局共享池）与属性解码
  *
  * 物模型与运行值分离：
- *   gateway_model_t    模型定义：vec_t props（属性定义）+ vec_t pollers（读请求）；
- *                 全局 s_models（map: model_id -> gateway_model_t*）按 id 只存一份，
+ *   gateway_model_t    模型定义：def.props（属性定义）+ 运行期 pollers（读请求，
+ *                 由属性表计算生成，不参与持久化）；全局 s_models
+ *                 （map: model_id -> gateway_model_t*）按 id 只存一份，
  *                 同型号设备共用（引用计数）。
  *   gateway_value_t    运行值：时间戳 + var_t 值 + 质量 + 变化标记；
  *                 存在设备侧 map_t values（key = 属性名）。
+ *
+ * 物模型定义体（gateway_model_def_t）由 src/variant/struct.h 的 STRUCT_DEFINE 生成，
+ * 同一份描述表（*_desc）用于：
+ *   - 二进制扁平化 / 还原（struct_flatten）；
+ *   - 字段默认值与动态字段释放（STRUCT_DEFAULTS / STRUCT_FREE）。
+ * JSON 加载保持既有 schema（"properties" / "register" / "address" /
+ * "format" 等字符串写法），仍由本模块的手工解析器处理，保证已有
+ * 物模型文件（如 gw/demo-meter.json）不变。
  */
 
 #ifndef GATEWAY_THING_H
@@ -17,6 +26,7 @@
 
 #include "var.h"
 #include "vec.h"
+#include "struct.h"
 #include "gateway_config.h"
 
 #ifdef __cplusplus
@@ -52,36 +62,52 @@ typedef enum {
     GATEWAY_Q_NOT_INIT = 3
 } gateway_qual_t;
 
-/* 一次协议级读请求（物模型 pollers[]，或按属性自动合并生成） */
-typedef struct {
-    uint8_t  reg;             /* gateway_reg_t */
-    uint16_t addr;
-    uint16_t len;
-} gateway_poller_t;
+/*
+ * 一次协议级读请求（物模型 pollers[]，或按属性自动合并生成）。
+ * len 默认 1；addr/len 的字节序由 struct_flatten 决定（本机字节序）。
+ */
+#define GATEWAY_POLLER_FIELDS(X) \
+    X(uint8,  reg, 0) \
+    X(uint16, addr, 0) \
+    X(uint16, len, 1)
+STRUCT_DEFINE(gateway_poller_t, GATEWAY_POLLER_FIELDS)
+#undef GATEWAY_POLLER_FIELDS
 
-/* 属性定义（模型内，运行期只读；多设备共享） */
-typedef struct {
-    char     key[GATEWAY_KEY_MAX];
-    uint8_t  reg;
-    uint16_t addr;
-    uint8_t  fmt;
-    bool     le;
-    float    rate;
-    float    correct;
-    uint8_t  bit;
-    uint8_t  precision;
-    float    min, max;
-    bool     has_range;
-    uint16_t poller;          /* 归属 poller 下标 */
-} gateway_property_t;
+/*
+ * 属性定义（模型内，运行期只读；多设备共享）。
+ * 默认值与旧手工解析保持一致：rate=1、precision=0、poller=0xFFFF（未分配）。
+ */
+#define GATEWAY_PROPERTY_FIELDS(X) \
+    X(string,  key, "", GATEWAY_KEY_MAX) \
+    X(uint8,   reg, 0) \
+    X(uint16,  addr, 0) \
+    X(uint8,   fmt, 0) \
+    X(bool,    le, false) \
+    X(float32, rate, 1.0f) \
+    X(float32, correct, 0.0f) \
+    X(uint8,   bit, 0) \
+    X(uint8,   precision, 0) \
+    X(float32, min, 0.0f) \
+    X(float32, max, 0.0f) \
+    X(bool,    has_range, false) \
+    X(uint16,  poller, 0xFFFF)
+STRUCT_DEFINE(gateway_property_t, GATEWAY_PROPERTY_FIELDS)
+#undef GATEWAY_PROPERTY_FIELDS
 
-/* 物模型：全局唯一，设备通过指针引用 */
+/* 物模型定义（可持久化部分）：不含读请求 pollers。
+ * pollers 完全由属性表计算生成，属于运行期数据，不参与 JSON / flatten。 */
+#define GATEWAY_MODEL_FIELDS(X) \
+    X(string,  id, "", GATEWAY_ID_MAX) \
+    X(string,  protocol, "modbus", 16) \
+    X(uint8,   refs, 0) \
+    X(vec_obj, props, gateway_property_t)
+STRUCT_DEFINE(gateway_model_def_t, GATEWAY_MODEL_FIELDS)
+#undef GATEWAY_MODEL_FIELDS
+
+/* 物模型：定义体 + 运行期计算出的读请求；设备通过指针引用 */
 typedef struct gateway_model {
-    char    id[GATEWAY_ID_MAX];
-    char    protocol[16];
-    uint8_t refs;             /* 引用设备数 */
-    vec_t   pollers;          /* gateway_poller_t */
-    vec_t   props;            /* gateway_property_t */
+    gateway_model_def_t def;
+    vec_t               pollers;   /* 由 build_pollers() 计算生成 */
 } gateway_model_t;
 
 /* 属性运行值（设备 map 的 value） */
@@ -113,6 +139,46 @@ void gateway_model_reset(void);
 
 /* 池中模型个数 */
 uint32_t gateway_model_count(void);
+
+/* ============================== JSON 文本 / 文件 ============================== */
+
+/*
+ * 从 JSON 文本建立模型（兼容旧 schema：properties/register/address/format）。
+ * 内部用 ros_mem 分配临时字符串区，返回后无需调用方保留文本。
+ * 失败返回 NULL。
+ */
+gateway_model_t *gateway_model_from_json_text(const char *product_id,
+                                              const char *text);
+
+/*
+ * 从文件读取 JSON 文本并建立模型（如 "/gw/m1.json"）。
+ * 仅在启用文件系统（FS_ENABLE）时可用，否则返回 NULL。
+ * 文件超过 GATEWAY_JSON_MAX-1 字节时按解析失败处理。
+ */
+gateway_model_t *gateway_model_from_json_file(const char *product_id,
+                                              const char *path);
+
+/* ============================== 二进制扁平数据 ============================== */
+
+/*
+ * 计算模型扁平化所需字节数。成功返回 ST_OK 并写 *size；
+ * 参数非法或字段配置错误返回负的 ST_ERR_*。
+ */
+int gateway_model_flatten_size(const gateway_model_t *model, uint32_t *size);
+
+/*
+ * 把模型扁平化为一段连续字节（struct_flatten，本机字节序）。
+ * 成功返回写入字节数；容量不足返回 ST_ERR_RANGE。
+ */
+int gateway_model_flatten(const gateway_model_t *model, void *buf, uint32_t cap);
+
+/*
+ * 从扁平数据还原模型并登记到模型池（同 id 复用原对象，保留 refs）。
+ * product_id 会覆盖数据里的 id；refs 不采用数据中的值。
+ * 成功返回模型指针；数据不完整/格式不符返回 NULL。
+ */
+gateway_model_t *gateway_model_from_flatten(const char *product_id,
+                                            const void *buf, uint32_t len);
 
 /* ============================== 解码 ============================== */
 

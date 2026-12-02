@@ -64,9 +64,9 @@ static void gateway_poll_device_impl(gateway_dev_t *dev)
         if (rc != 0) {
             master->errors++;
             dev->errors++;
-            for (k = 0U; k < vec_size(&m->props); k++) {
+            for (k = 0U; k < vec_size(&m->def.props); k++) {
                 const gateway_property_t *pr =
-                    (const gateway_property_t *)vec_at(&m->props, k);
+                    (const gateway_property_t *)vec_at(&m->def.props, k);
 
                 if (pr != NULL && pr->poller == i) {
                     gateway_dev_value_set_bad(dev, pr);
@@ -76,8 +76,8 @@ static void gateway_poll_device_impl(gateway_dev_t *dev)
         }
         any_ok = true;
 
-        for (k = 0U; k < vec_size(&m->props); k++) {
-            const gateway_property_t *pr = (const gateway_property_t *)vec_at(&m->props, k);
+        for (k = 0U; k < vec_size(&m->def.props); k++) {
+            const gateway_property_t *pr = (const gateway_property_t *)vec_at(&m->def.props, k);
             float v;
 
             if (pr == NULL || pr->poller != i) {
