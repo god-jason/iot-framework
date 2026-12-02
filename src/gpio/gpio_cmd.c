@@ -11,6 +11,7 @@
 #include "command.h"
 #include "ros.h"
 #include "common.h"
+#include "strconv.h"
 
 #include <stdio.h>
 
@@ -48,15 +49,8 @@ static bool gpio_parse_pin(const char *s, uint16_t *pin)
         return false;
     }
 
-    if (*p == '\0') {
+    if (p[0] < '0' || p[0] > '9' || !strconv_to_uint(p, &index)) {
         return false;
-    }
-    while (*p != '\0') {
-        if (*p < '0' || *p > '9') {
-            return false;
-        }
-        index = index * 10U + (uint32_t)(*p - '0');
-        p++;
     }
     *pin = HAL_PIN(port, index);
     return true;

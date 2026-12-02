@@ -42,20 +42,13 @@
 static ros_task_t *find_task(const char *arg)
 {
     ros_task_t *task;
-    const char *p;
     uint32_t v = 0U;
 
     if (arg == NULL || arg[0] == '\0') return NULL;
 
     /* "#tid" 形式：数字必须合法 */
     if (arg[0] == '#') {
-        p = arg + 1;
-        if (*p == '\0') return NULL;
-        while (*p != '\0') {
-            if (*p < '0' || *p > '9') return NULL;   /* 非数字 → 格式非法 */
-            v = v * 10U + (uint32_t)(*p - '0');
-            p++;
-        }
+        if (!strconv_to_uint(arg + 1, &v)) return NULL;
         for (task = ros_task_first(); task != NULL; task = ros_task_next(task)) {
             if (task->tid == (uint16_t)v) return task;
         }
@@ -81,37 +74,6 @@ static const char *task_state_name(ros_task_state_e s)
     case ROS_TASK_TERMINATED: return "DELETED";
     default:                  return "?";
     }
-}
-
-/* 参数是否全为十进制数字（无符号） */
-static bool arg_all_digits(const char *s)
-{
-    if (s == NULL || s[0] == '\0') {
-        return false;
-    }
-    while (*s != '\0') {
-        if (*s < '0' || *s > '9') {
-            return false;
-        }
-        s++;
-    }
-    return true;
-}
-
-/* 解析十进制数字参数；失败返回 false */
-static bool arg_to_uint(const char *s, uint32_t *out)
-{
-    uint32_t v = 0U;
-
-    if (!arg_all_digits(s)) {
-        return false;
-    }
-    while (*s != '\0') {
-        v = v * 10U + (uint32_t)(*s - '0');
-        s++;
-    }
-    *out = v;
-    return true;
 }
 
 /* ============================== help ============================== */
@@ -233,7 +195,7 @@ static int builtin_kill_start(cmd_ctx_t *ctx, const char *args)
         return -1;
     }
     /* 纯数字 → 终端异步任务 */
-    if (term != NULL && arg_to_uint(args, &id)) {
+    if (term != NULL && strconv_to_uint(args, &id)) {
         if (terminal_job_stop(term, (int)id) != 0) {
             cmd_printf(ctx, "no such job: %u\n", (unsigned)id);
             return -1;
@@ -277,7 +239,7 @@ static int builtin_pause_start(cmd_ctx_t *ctx, const char *args)
         cmd_printf(ctx, "usage: pause <job-id|name|#tid>\n");
         return -1;
     }
-    if (term != NULL && arg_to_uint(args, &id)) {
+    if (term != NULL && strconv_to_uint(args, &id)) {
         if (terminal_job_pause(term, (int)id) != 0) {
             cmd_printf(ctx, "no such job: %u (or not pausable)\n", (unsigned)id);
             return -1;
@@ -312,7 +274,7 @@ static int builtin_resume_start(cmd_ctx_t *ctx, const char *args)
         cmd_printf(ctx, "usage: resume <job-id|name|#tid>\n");
         return -1;
     }
-    if (term != NULL && arg_to_uint(args, &id)) {
+    if (term != NULL && strconv_to_uint(args, &id)) {
         if (terminal_job_resume(term, (int)id) != 0) {
             cmd_printf(ctx, "no such job: %u (or not paused)\n", (unsigned)id);
             return -1;

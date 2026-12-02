@@ -72,81 +72,6 @@ static bool double_to_u64(double d, uint64_t *out)
     return true;
 }
 
-/* 解析十进制有符号 64 位整数：必须整串匹配 */
-static bool parse_i64_text(const char *s, int64_t *out)
-{
-    const char *p = s;
-    uint64_t mag = 0U;
-    bool neg = false;
-
-    if (s == NULL || out == NULL) {
-        return false;
-    }
-    if (*p == '-' || *p == '+') {
-        neg = (*p == '-');
-        p++;
-    }
-    if (*p < '0' || *p > '9') {
-        return false;
-    }
-    while (*p >= '0' && *p <= '9') {
-        uint32_t d = (uint32_t)(*p - '0');
-
-        if (mag > (UINT64_MAX - d) / 10U) {
-            return false;
-        }
-        mag = mag * 10U + d;
-        p++;
-    }
-    if (*p != '\0') {
-        return false;
-    }
-    if (neg) {
-        if (mag > (uint64_t)INT64_MAX + 1U) {
-            return false;
-        }
-        *out = (mag == (uint64_t)INT64_MAX + 1U) ? INT64_MIN
-                                                 : -(int64_t)mag;
-    } else {
-        if (mag > (uint64_t)INT64_MAX) {
-            return false;
-        }
-        *out = (int64_t)mag;
-    }
-    return true;
-}
-
-/* 解析十进制无符号 64 位整数：必须整串匹配，不接受 '-' */
-static bool parse_u64_text(const char *s, uint64_t *out)
-{
-    const char *p = s;
-    uint64_t mag = 0U;
-
-    if (s == NULL || out == NULL) {
-        return false;
-    }
-    if (*p == '+') {
-        p++;
-    }
-    if (*p < '0' || *p > '9') {
-        return false;
-    }
-    while (*p >= '0' && *p <= '9') {
-        uint32_t d = (uint32_t)(*p - '0');
-
-        if (mag > (UINT64_MAX - d) / 10U) {
-            return false;
-        }
-        mag = mag * 10U + d;
-        p++;
-    }
-    if (*p != '\0') {
-        return false;
-    }
-    *out = mag;
-    return true;
-}
-
 /* 读取为有符号 64 位；失败返回 false */
 static bool var_read_i64(const var_t *v, int64_t *out)
 {
@@ -189,7 +114,7 @@ static bool var_read_i64(const var_t *v, int64_t *out)
     case VAR_FLOAT64:
         return double_to_i64(v->value.f64, out);
     case VAR_STRING:
-        return parse_i64_text(v->value.s, out);
+        return strconv_to_int64(v->value.s, out);
     default:
         return false;
     }
@@ -246,7 +171,7 @@ static bool var_read_u64(const var_t *v, uint64_t *out)
     case VAR_FLOAT64:
         return double_to_u64(v->value.f64, out);
     case VAR_STRING:
-        return parse_u64_text(v->value.s, out);
+        return strconv_to_uint64(v->value.s, out);
     default:
         return false;
     }

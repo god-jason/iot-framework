@@ -1,6 +1,7 @@
 #include "ml307.h"
 #include "ros.h"
 #include "common.h"
+#include "strconv.h"
 #include "at_urc.h"
 #include "hal_def.h"
 #include "datetime.h"
@@ -487,7 +488,7 @@ static int parse_wifi_line(const char *line, ml307_wifi_ap_t *ap)
 {
     const char *p;
     char num[8];
-    long value;
+    int32_t value;
 
     p = strstr(line, "+WIFISCAN:");
     if (p == NULL) {
@@ -511,15 +512,15 @@ static int parse_wifi_line(const char *line, ml307_wifi_ap_t *ap)
         return -1;
     }
     p = wifi_next_field(p, num, sizeof(num));
-    value = strtol(num, NULL, 10);
-    if (value < -120 || value > 0) {
+    (void)str_trim(num);
+    if (!strconv_to_int(num, &value) || value < -120 || value > 0) {
         return -1;
     }
     ap->rssi = (int16_t)value;
 
     p = wifi_next_field(p, num, sizeof(num));
-    value = strtol(num, NULL, 10);
-    if (value < 0 || value > 255) {
+    (void)str_trim(num);
+    if (!strconv_to_int(num, &value) || value < 0 || value > 255) {
         return -1;
     }
     ap->channel = (uint8_t)value;
