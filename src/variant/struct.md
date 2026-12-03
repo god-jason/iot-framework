@@ -238,8 +238,40 @@ vec_deinit(&b.children);                   /* 子结构体不含动态字段时�
 | 结构体数组 | `X(arr_obj, pts, geo_t, 2)` | `geo_t pts[2];` |
 | 变长数组 | `X(vec, samples, int32)` | `vec_t samples;` |
 | 变长结构体数组 | `X(vec_obj, items, geo_t)` | `vec_t items;` |
+| 枚举 | `X(enum, mode, &s_mode_enum)` | `int32_t mode;` |
+| 枚举（窄存储） | `X(enum8, level, &s_level_enum)` | `int8_t level;` |
+| 真实 C 枚举 | `X(enum_e, real, mode_e, &s_mode_enum)` | `mode_e real;` |
+| 枚举定长数组 | `X(arr_enum, modes, 3, &s_mode_enum)` | `int32_t modes[3];` |
+| 枚举变长数组 | `X(vec_enum, vmodes, &s_mode_enum)` | `vec_t vmodes;` |
 
 数组元素类型标记支持：`bool`、`int8`、`uint8`、`int16`、`uint16`、`int32`、`uint32`、`int64`、`uint64`、`float32`、`float64`。
+
+### 3.1.1 枚举字段
+
+枚举在结构体里按整数存储，JSON 可以写名字或数字；名字表要求静态生命周期：
+
+```c
+static const st_enum_item_t s_mode_items[] = {
+    { "off", 0 }, { "auto", 1 }, { "manual", 2 },
+};
+static const st_enum_t s_mode_enum = { s_mode_items, 3 };
+
+typedef enum { MODE_OFF = 0, MODE_AUTO = 1, MODE_MANUAL = 2 } mode_e;
+
+#define CFG_FIELDS(X) \
+    X(enum,     mode,  &s_mode_enum) \
+    X(enum8,    level, &s_mode_enum) \
+    X(enum_e,   real,  mode_e, &s_mode_enum) \
+    X(arr_enum, modes, 3, &s_mode_enum) \
+    X(vec_enum, vmodes, &s_mode_enum)
+STRUCT_DEFINE(cfg_t, CFG_FIELDS)
+```
+
+- JSON 输入：`"mode": "auto"` 或 `"mode": 1` 都接受；未知名字返回 `ST_ERR_RANGE`。
+- JSON 输出：表中存在的值输出名字，未定义的值回退输出数字。
+- 手工描述表可用 `STF_ENUM_I8/I16/I32/U8/U16/U32`、`STF_ARR_ENUM`、`STF_VEC_ENUM`。
+- 名字表是静态表，`var_t` 里仍是整数（`STRUCT_TO_VAR` 输出数字）。
+- 空间紧张目标可定义 `ST_ENABLE_ENUM=0`（f103cb 默认关闭），枚举按普通整数处理。
 
 ### 3.2 复杂字段
 
@@ -310,6 +342,11 @@ STRUCT_FREE(robot_cfg_t, &cfg);    /* 释放 vec 存储；vec_obj 递归释放�
 - **`null`**：表示“不修改该字段”；
 - **类型不匹配**：返回 `ST_ERR_TYPE`；
 - **数值越界**：返回 `ST_ERR_RANGE`（如把 300 写进 `uint8`）；
+- **整数字段接受字符串数值**：字段类型为整数、JSON 值是字符串时，会按整数文本解析
+  （与网关地址解析一致）：`"123"`、`"-12"`、`"0x7B"`、`"H0012"`、`"I3"`；
+  `H/I/C/D` 前缀只表示寄存器类型、解析时忽略，前缀后仍按十进制；
+  十六进制不接受正负号；解析失败返回 `ST_ERR_TYPE`，超出字段宽度返回 `ST_ERR_RANGE`；
+  浮点 / 布尔 / 字符串字段仍按原类型严格匹配；
 - **字符串超长**：默认返回 `ST_ERR_RANGE`；带 `ST_F_TRUNCATE_STR` 时按容量截断；
   `STRUCT_DEFINE` 生成的 `_from_json` 默认启用截断；
 - **数组元素多于容量（定长数组）**：跳过多余元素并返回 `ST_ERR_RANGE`；

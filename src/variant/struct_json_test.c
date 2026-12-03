@@ -81,6 +81,38 @@ static const st_field_t s_cfg_fields[] = {
 };
 static const st_desc_t s_cfg_desc = ST_DESC(st_cfg_t, s_cfg_fields);
 
+/* ============================== 枚举测试结构体 ============================== */
+
+typedef enum {
+    MODE_OFF = 0,
+    MODE_AUTO = 1,
+    MODE_MANUAL = 2
+} mode_e;
+
+static const st_enum_item_t s_mode_items[] = {
+    { "off",    0 },
+    { "auto",   1 },
+    { "manual", 2 },
+};
+static const st_enum_t s_mode_enum = { s_mode_items, 3 };
+
+static const st_enum_item_t s_level_items[] = {
+    { "low",  1 },
+    { "high", 5 },
+    { "bad",  200 },        /* 用于 int8 越界测试 */
+};
+static const st_enum_t s_level_enum = { s_level_items, 3 };
+
+#define ENUM_CFG_FIELDS(X) \
+    X(enum,     mode,      &s_mode_enum) \
+    X(enum8,    level,     &s_level_enum) \
+    X(enum16,   code,      &s_mode_enum) \
+    X(enum_e,   real_mode, mode_e, &s_mode_enum) \
+    X(arr_enum, modes, 3,  &s_mode_enum) \
+    X(vec_enum, vmodes,    &s_mode_enum)
+
+STRUCT_DEFINE(st_enum_cfg_t, ENUM_CFG_FIELDS)
+
 /* 释放 cfg 的动态字段（point 无动态字段，直接 deinit 即可） */
 static void cfg_free(st_cfg_t *c)
 {
@@ -441,6 +473,133 @@ static void test_stream(void)
     io.user = &m;
     TF_CHECK_INT(struct_json_to_stream(&s_cfg_desc, &c, &io), ST_ERR_IO);
 
+    /* STRUCT_DEFINE 生成的流接口：name##_to_json_stream / name##_from_json_stream */
+    {
+        st_enum_cfg_t ec;
+        st_enum_cfg_t ei;
+        string_stream_t ss;
+
+        memset(&ec, 0, sizeof(ec));
+        st_enum_cfg_t_defaults(&ec);
+        ec.mode = 1;
+
+        memset(&m, 0, sizeof(m));
+        m.cap = sizeof(m.buf);
+        memset(&io, 0, sizeof(io));
+        io.write = st_mem_write;
+        io.user = &m;
+        TF_CHECK_INT(st_enum_cfg_t_to_json_stream(&ec, &io), ST_OK);
+
+        TF_CHECK_INT(string_stream_open_read(&ss, m.buf, (uint32_t)m.len), 0);
+        TF_CHECK(st_enum_cfg_t_from_json_stream(&ei, (stream_t *)&ss));
+        TF_CHECK_INT(ei.mode, 1);
+
+        st_enum_cfg_t_free(&ei);
+        st_enum_cfg_t_free(&ec);
+    }
+
+    cfg_free(&c);
+    tf_end();
+}
+
+static void test_enum(void)
+{
+    st_enum_cfg_t c;
+    char out[256];
+
+    tf_begin("struct/json 枚举名字映射");
+    st_enum_cfg_t_defaults(&c);
+
+    /* 名字解析：枚举标量、真实 C 枚举、定长数组、变长数组 */
+    TF_CHECK_INT(struct_json_from_text(st_enum_cfg_t_desc(), &c,
+        "{\"mode\":\"auto\",\"level\":\"high\",\"code\":\"manual\","
+        "\"real_mode\":\"off\",\"modes\":[\"manual\",2],"
+        "\"vmodes\":[\"auto\",\"off\"]}", 0U), ST_OK);
+    TF_CHECK_INT(c.mode, MODE_AUTO);
+    TF_CHECK_INT(c.level, 5);
+    TF_CHECK_INT(c.code, 2);
+    TF_CHECK_INT((int)c.real_mode, MODE_OFF);
+    TF_CHECK_INT(c.modes[0], 2);
+    TF_CHECK_INT(c.modes[1], 2);
+    TF_CHECK_INT(c.modes[2], 0);
+    TF_CHECK_INT((int)vec_size(&c.vmodes), 2);
+    TF_CHECK_INT(*(const int32_t *)vec_at(&c.vmodes, 0), 1);
+    TF_CHECK_INT(*(const int32_t *)vec_at(&c.vmodes, 1), 0);
+
+    /* 数字输入仍可直接写入 */
+    TF_CHECK_INT(struct_json_from_text(st_enum_cfg_t_desc(), &c,
+                                       "{\"mode\":2}", 0U), ST_OK);
+    TF_CHECK_INT(c.mode, MODE_MANUAL);
+
+    /* 未知名字 / int8 越界 */
+    TF_CHECK_INT(struct_json_from_text(st_enum_cfg_t_desc(), &c,
+                                       "{\"mode\":\"unknown\"}", 0U),
+                 ST_ERR_RANGE);
+    TF_CHECK_INT(struct_json_from_text(st_enum_cfg_t_desc(), &c,
+                                       "{\"level\":\"bad\"}", 0U),
+                 ST_ERR_RANGE);
+
+    /* 输出：已知值用名字，未定义值回退数字 */
+    c.mode = MODE_AUTO;
+    c.level = 5;
+    c.code = 2;
+    c.real_mode = MODE_MANUAL;
+    c.modes[0] = 0;
+    c.modes[1] = 2;
+    c.modes[2] = 7;
+    TF_CHECK(struct_json_to_buf(st_enum_cfg_t_desc(), &c, out, sizeof(out)) > 0);
+    TF_CHECK(strstr(out, "\"mode\":\"auto\"") != NULL);
+    TF_CHECK(strstr(out, "\"level\":\"high\"") != NULL);
+    TF_CHECK(strstr(out, "\"code\":\"manual\"") != NULL);
+    TF_CHECK(strstr(out, "\"real_mode\":\"manual\"") != NULL);
+    TF_CHECK(strstr(out, "\"modes\":[\"off\",\"manual\",7]") != NULL);
+
+    st_enum_cfg_t_free(&c);
+    tf_end();
+}
+
+static void test_int_string(void)
+{
+    st_cfg_t c;
+
+    tf_begin("struct/json 整数字符串解析");
+    memset(&c, 0, sizeof(c));
+
+    /* 十进制 / 十六进制 / 寄存器前缀 / 前后空白 */
+    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c,
+        "{\"i32\":\"0x7B\",\"u16\":\"H0012\",\"i8\":\"I3\","
+        "\"u8\":\"0xFF\",\"i16\":\"-12\",\"u32\":\" 0x10 \","
+        "\"i64\":\"-9223372036854775808\"}", 0U), ST_OK);
+    TF_CHECK_INT(c.i32, 123);
+    TF_CHECK_INT(c.u16, 12);
+    TF_CHECK_INT(c.i8, 3);
+    TF_CHECK_INT(c.u8, 255);
+    TF_CHECK_INT(c.i16, -12);
+    TF_CHECK(c.u32 == 16U);
+    TF_CHECK(c.i64 == INT64_MIN);
+
+    /* 越界 */
+    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c,
+                                       "{\"u8\":\"0x1FF\"}", 0U),
+                 ST_ERR_RANGE);
+    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c,
+                                       "{\"i8\":\"200\"}", 0U),
+                 ST_ERR_RANGE);
+    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c,
+                                       "{\"u32\":\"-1\"}", 0U),
+                 ST_ERR_RANGE);
+
+    /* 非法文本 / 浮点字段仍拒绝字符串 */
+    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c,
+                                       "{\"i32\":\"12abc\"}", 0U),
+                 ST_ERR_TYPE);
+    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c,
+                                       "{\"i32\":\"0x\"}", 0U),
+                 ST_ERR_TYPE);
+    TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c,
+                                       "{\"f32\":\"1.5\"}", 0U),
+                 ST_ERR_TYPE);
+
     cfg_free(&c);
     tf_end();
 }
@@ -455,4 +614,6 @@ void ut_struct(void)
     test_unicode();
     test_write();
     test_stream();
+    test_enum();
+    test_int_string();
 }

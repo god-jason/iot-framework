@@ -309,6 +309,9 @@ end
 
 function ros_host_defines()
     add_defines("ROS_PLATFORM_PC")
+    -- 主机示例/测试启用完整物模型（元数据、事件、服务）
+    add_defines("THING_ENABLE_META=1", "THING_ENABLE_EVENT=1",
+                "THING_ENABLE_SERVICE=1")
     if is_plat("windows", "mingw") then
         add_defines("_WIN32_WINNT=0x0600")
     else

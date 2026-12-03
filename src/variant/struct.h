@@ -85,12 +85,18 @@
 #include <stddef.h>
 
 #include "stream.h"
+#include "string_stream.h"
 #include "var.h"
 #include "var_json.h"
 #include "strings.h"
 
 #ifdef __cplusplus
 extern "C" {
+#endif
+
+/* 是否编译枚举名字映射；空间紧张目标可置 0（枚举按普通整数处理） */
+#ifndef ST_ENABLE_ENUM
+#define ST_ENABLE_ENUM 1
 #endif
 
 /* ============================== 返回码 ============================== */
@@ -114,6 +120,20 @@ enum {
  */
 struct st_desc;
 
+/*
+ * 枚举名字表：结构体里仍按整数存储，JSON 序列化/解析时按表转换。
+ * 表本身要求静态生命周期（名字为静态字符串）。
+ */
+typedef struct {
+    const char *name;       /* JSON 中的枚举名 */
+    int32_t     value;      /* 对应整数值 */
+} st_enum_item_t;
+
+typedef struct {
+    const st_enum_item_t *items;
+    uint16_t              count;
+} st_enum_t;
+
 typedef struct st_field {
     const char          *name;      /* JSON key */
     var_e                type;      /* 字段类型 */
@@ -129,6 +149,8 @@ typedef struct st_field {
 
 /* 字段标志：VAR_ARRAY 存储在 vec_t 中（变长数组，解析时按需分配） */
 #define ST_FIELD_VEC   0x0001U
+/* 字段标志：整数标量/数组使用枚举名字表（child 指向 st_enum_t） */
+#define ST_FIELD_ENUM  0x0002U
 
 typedef struct st_desc {
     const st_field_t *fields;
@@ -165,6 +187,13 @@ char *struct_json_to_text(const st_desc_t *desc, const void *obj);
 
 /* 结构体 -> JSON（直接写 stream）。返回 ST_OK 或 ST_ERR_IO。 */
 int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out);
+
+/*
+ * JSON -> 结构体（从 stream 读取；读到完整 JSON 对象即成功，忽略后续字节）。
+ * flags 见 ST_F_TRUNCATE_STR；成功返回 ST_OK，失败返回负的 ST_ERR_*。
+ */
+int struct_json_from_stream(const st_desc_t *desc, void *obj, stream_t *in,
+                            uint32_t flags);
 
 /* ============================== 描述表字段宏 ============================== */
 
@@ -221,6 +250,28 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
 #define STF_VEC_OBJ_FN(T, m, fn) \
     STF_FIELD(#m, VAR_ARRAY, VAR_OBJECT, T, m, 0, 0, ST_FIELD_VEC, NULL, (fn))
 
+/* 枚举标量：成员仍是整数，child 复用为 st_enum_t 表指针 */
+#define STF_ENUM(T, ty, m, et) \
+    STF_FIELD(#m, (ty), VAR_NONE, T, m, 0, sizeof(((T *)0)->m), \
+              ST_FIELD_ENUM, (const struct st_desc *)(et), NULL)
+#define STF_ENUM_I8(T, m, et)   STF_ENUM(T, VAR_INT8, m, et)
+#define STF_ENUM_I16(T, m, et)  STF_ENUM(T, VAR_INT16, m, et)
+#define STF_ENUM_I32(T, m, et)  STF_ENUM(T, VAR_INT32, m, et)
+#define STF_ENUM_U8(T, m, et)   STF_ENUM(T, VAR_UINT8, m, et)
+#define STF_ENUM_U16(T, m, et)  STF_ENUM(T, VAR_UINT16, m, et)
+#define STF_ENUM_U32(T, m, et)  STF_ENUM(T, VAR_UINT32, m, et)
+
+/* 枚举定长数组 / 变长数组（元素按 int32 存储） */
+#define STF_ARR_ENUM(T, m, et) \
+    STF_FIELD(#m, VAR_ARRAY, VAR_INT32, T, m, \
+              (sizeof(((T *)0)->m) / sizeof(((T *)0)->m[0])), \
+              sizeof(int32_t), ST_FIELD_ENUM, \
+              (const struct st_desc *)(et), NULL)
+#define STF_VEC_ENUM(T, m, et) \
+    STF_FIELD(#m, VAR_ARRAY, VAR_INT32, T, m, 0, 0, \
+              ST_FIELD_VEC | ST_FIELD_ENUM, \
+              (const struct st_desc *)(et), NULL)
+
 #define ST_DESC(T, f) \
     { (f), (uint16_t)(sizeof(f) / sizeof((f)[0])), (uint16_t)sizeof(T) }
 
@@ -259,6 +310,17 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
 #define ST_DECL_float32(m, d)   float m;
 #define ST_DECL_float64(m, d)   double m;
 #define ST_DECL_string(m, ...)  char m[ST_STR_CAP(__VA_ARGS__)];
+
+/* 枚举字段：默认 int32；enum8/16 可指定窄存储；enum_e 保留真实 C 枚举类型 */
+#define ST_DECL_enum(m, et)       int32_t m;
+#define ST_DECL_enum8(m, et)      int8_t m;
+#define ST_DECL_enum16(m, et)     int16_t m;
+#define ST_DECL_enum_u8(m, et)    uint8_t m;
+#define ST_DECL_enum_u16(m, et)   uint16_t m;
+#define ST_DECL_enum_u32(m, et)   uint32_t m;
+#define ST_DECL_enum_e(m, T, et)  T m;
+#define ST_DECL_arr_enum(m, n, et) int32_t m[n];
+#define ST_DECL_vec_enum(m, et)   vec_t m;
 
 /* 复杂字段声明 */
 #define ST_DECL_obj(m, T)          T m;
@@ -329,6 +391,24 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
     (void)var_object_put_float64((v), #m, (s)->m)
 #define ST_SET_string(v, s, m, ...) \
     (void)var_object_put_str((v), #m, (s)->m)
+
+/* 枚举字段按底层整数写入 var（名字仅用于 JSON 边界） */
+#define ST_SET_enum(v, s, m, et) \
+    (void)var_object_put_int32((v), #m, (s)->m)
+#define ST_SET_enum8(v, s, m, et) \
+    (void)var_object_put_int8((v), #m, (s)->m)
+#define ST_SET_enum16(v, s, m, et) \
+    (void)var_object_put_int16((v), #m, (s)->m)
+#define ST_SET_enum_u8(v, s, m, et) \
+    (void)var_object_put_uint8((v), #m, (s)->m)
+#define ST_SET_enum_u16(v, s, m, et) \
+    (void)var_object_put_uint16((v), #m, (s)->m)
+#define ST_SET_enum_u32(v, s, m, et) \
+    (void)var_object_put_uint32((v), #m, (s)->m)
+#define ST_SET_enum_e(v, s, m, T, et) \
+    (void)var_object_put_int32((v), #m, (int32_t)(s)->m)
+#define ST_SET_arr_enum(v, s, m, n, et)  ST_SET_arr(v, s, m, int32, n)
+#define ST_SET_vec_enum(v, s, m, et)     ST_SET_vec(v, s, m, int32)
 
 /* 复杂字段：借用子类型 _to_var 构造临时值，深拷贝进父对象后释放 */
 #define ST_SET_obj(v, s, m, T) do { \
@@ -495,6 +575,31 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
                    (_st_s != NULL) ? _st_s : (d)); \
 } while (0)
 
+/* 枚举字段从 var 读取底层整数（缺失时置 0） */
+#define ST_GET_enum(v, s, m, et) do { \
+    int32_t _t; \
+    if (var_to_int32(var_object_get((v), #m), &_t)) { \
+        (s)->m = _t; \
+    } else { \
+        (s)->m = 0; \
+    } \
+} while (0)
+#define ST_GET_enum8(v, s, m, et)  ST_GET_enum(v, s, m, et)
+#define ST_GET_enum16(v, s, m, et) ST_GET_enum(v, s, m, et)
+#define ST_GET_enum_u8(v, s, m, et)  ST_GET_enum(v, s, m, et)
+#define ST_GET_enum_u16(v, s, m, et) ST_GET_enum(v, s, m, et)
+#define ST_GET_enum_u32(v, s, m, et) ST_GET_enum(v, s, m, et)
+#define ST_GET_enum_e(v, s, m, T, et) do { \
+    int32_t _t; \
+    if (var_to_int32(var_object_get((v), #m), &_t)) { \
+        (s)->m = (T)_t; \
+    } else { \
+        (s)->m = (T)0; \
+    } \
+} while (0)
+#define ST_GET_arr_enum(v, s, m, n, et)  ST_GET_arr(v, s, m, int32, n)
+#define ST_GET_vec_enum(v, s, m, et)     ST_GET_vec(v, s, m, int32)
+
 /* 复杂字段：缺失/类型不符时回落到默认值 */
 #define ST_GET_obj(v, s, m, T) do { \
     const var_t *_c = var_object_get((v), #m); \
@@ -593,6 +698,17 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
 #define ST_DEFAULT_string(s, m, d, ...) \
     (void)str_copy((s)->m, (uint32_t)sizeof((s)->m), (d));
 
+/* 枚举默认值 */
+#define ST_DEFAULT_enum(s, m, et)       (s)->m = 0;
+#define ST_DEFAULT_enum8(s, m, et)      (s)->m = 0;
+#define ST_DEFAULT_enum16(s, m, et)     (s)->m = 0;
+#define ST_DEFAULT_enum_u8(s, m, et)    (s)->m = 0;
+#define ST_DEFAULT_enum_u16(s, m, et)   (s)->m = 0;
+#define ST_DEFAULT_enum_u32(s, m, et)   (s)->m = 0;
+#define ST_DEFAULT_enum_e(s, m, T, et)  (s)->m = (T)0;
+#define ST_DEFAULT_arr_enum(s, m, n, et) ST_DEFAULT_arr(s, m, int32, n)
+#define ST_DEFAULT_vec_enum(s, m, et)   ST_DEFAULT_vec(s, m, int32)
+
 /* 复杂字段默认值 */
 #define ST_DEFAULT_obj(s, m, T) \
     T##_defaults(&(s)->m);
@@ -649,6 +765,17 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
 #define ST_DESC_float64(m, d) STF_F64(st_self_t, m)
 #define ST_DESC_string(m, d, ...) STF_STR(st_self_t, m)
 
+/* 枚举描述：child 复用为 st_enum_t 表指针 */
+#define ST_DESC_enum(m, et)       STF_ENUM_I32(st_self_t, m, et)
+#define ST_DESC_enum8(m, et)      STF_ENUM_I8(st_self_t, m, et)
+#define ST_DESC_enum16(m, et)     STF_ENUM_I16(st_self_t, m, et)
+#define ST_DESC_enum_u8(m, et)    STF_ENUM_U8(st_self_t, m, et)
+#define ST_DESC_enum_u16(m, et)   STF_ENUM_U16(st_self_t, m, et)
+#define ST_DESC_enum_u32(m, et)   STF_ENUM_U32(st_self_t, m, et)
+#define ST_DESC_enum_e(m, T, et)  STF_ENUM_I32(st_self_t, m, et)
+#define ST_DESC_arr_enum(m, n, et) STF_ARR_ENUM(st_self_t, m, et)
+#define ST_DESC_vec_enum(m, et)   STF_VEC_ENUM(st_self_t, m, et)
+
 /* 复杂字段：子类型通过 *_desc() 函数惰性获取，可安全用于静态初始化 */
 #define ST_DESC_obj(m, T)         STF_OBJ_FN(st_self_t, m, T##_desc)
 #define ST_DESC_arr(m, T, n)      STF_ARR(st_self_t, m, ST_VARTYPE_##T)
@@ -675,6 +802,17 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
 #define ST_FREE_string(s, m, ...)  do { } while (0);
 #define ST_FREE_arr(s, m, ...)     do { } while (0);
 #define ST_FREE_arr_str(s, m, ...)  do { } while (0);
+
+/* 枚举字段无动态资源 */
+#define ST_FREE_enum(s, m, ...)      do { } while (0);
+#define ST_FREE_enum8(s, m, ...)     do { } while (0);
+#define ST_FREE_enum16(s, m, ...)    do { } while (0);
+#define ST_FREE_enum_u8(s, m, ...)   do { } while (0);
+#define ST_FREE_enum_u16(s, m, ...)  do { } while (0);
+#define ST_FREE_enum_u32(s, m, ...)  do { } while (0);
+#define ST_FREE_enum_e(s, m, ...)    do { } while (0);
+#define ST_FREE_arr_enum(s, m, ...)  do { } while (0);
+#define ST_FREE_vec_enum(s, m, et)   vec_deinit(&(s)->m);
 
 #define ST_FREE_vec(s, m, T)       vec_deinit(&(s)->m);
 #define ST_FREE_obj(s, m, T)       T##_free(&(s)->m);
@@ -736,18 +874,31 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
         return &name##_d; \
     } \
     \
+    static inline int name##_to_json_stream(const void *p, stream_t *out) { \
+        return struct_json_to_stream(name##_desc(), p, out); \
+    } \
+    \
+    static inline bool name##_from_json_stream(void *p, stream_t *in) { \
+        name *s = (name *)p; \
+        name##_defaults(s); \
+        return struct_json_from_stream(name##_desc(), s, in, \
+                                       ST_F_TRUNCATE_STR) == ST_OK; \
+    } \
+    \
     static inline char *name##_to_json(const void *p) { \
         return struct_json_to_text(name##_desc(), p); \
     } \
     \
     static inline bool name##_from_json(void *p, const char *text, \
                                         char *buf, uint32_t cap) { \
-        name *s = (name *)p; \
+        string_stream_t ss; \
         (void)buf; \
         (void)cap; \
-        name##_defaults(s); \
-        return struct_json_from_text_ex(name##_desc(), s, text, 0U, \
-                                        ST_F_TRUNCATE_STR) == ST_OK; \
+        if (text == NULL || \
+            string_stream_open_read(&ss, text, (uint32_t)strlen(text)) != 0) { \
+            return false; \
+        } \
+        return name##_from_json_stream(p, (stream_t *)&ss); \
     }
 
 /* ============================== 调用入口 ============================== */
@@ -764,6 +915,14 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj, stream_t *out)
 
 #define STRUCT_FROM_VAR(name, s, v) \
     name##_from_var((v), (s))
+
+/* 结构体 -> JSON（写 stream_t） */
+#define STRUCT_TO_JSON_STREAM(name, s, out) \
+    name##_to_json_stream((s), (out))
+
+/* JSON stream -> 结构体（先填默认值；成功返回 bool） */
+#define STRUCT_FROM_JSON_STREAM(name, s, in) \
+    name##_from_json_stream((s), (in))
 
 #define STRUCT_TO_JSON(name, s) \
     name##_to_json((s))

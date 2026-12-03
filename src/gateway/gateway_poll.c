@@ -64,9 +64,9 @@ static void gateway_poll_device_impl(gateway_dev_t *dev)
         if (rc != 0) {
             master->errors++;
             dev->errors++;
-            for (k = 0U; k < vec_size(&m->def.props); k++) {
-                const gateway_property_t *pr =
-                    (const gateway_property_t *)vec_at(&m->def.props, k);
+            for (k = 0U; k < vec_size(&m->def.properties); k++) {
+                const thing_property_t *pr =
+                    (const thing_property_t *)vec_at(&m->def.properties, k);
 
                 if (pr != NULL && pr->poller == i) {
                     gateway_dev_value_set_bad(dev, pr);
@@ -76,29 +76,18 @@ static void gateway_poll_device_impl(gateway_dev_t *dev)
         }
         any_ok = true;
 
-        for (k = 0U; k < vec_size(&m->def.props); k++) {
-            const gateway_property_t *pr = (const gateway_property_t *)vec_at(&m->def.props, k);
+        for (k = 0U; k < vec_size(&m->def.properties); k++) {
+            const thing_property_t *pr = (const thing_property_t *)vec_at(&m->def.properties, k);
             float v;
 
             if (pr == NULL || pr->poller != i) {
                 continue;
             }
-            if (pr->reg == GATEWAY_REG_COIL || pr->reg == GATEWAY_REG_DISCRETE) {
-                uint16_t bit = (uint16_t)(pr->addr - p->addr);
-
-                if ((bit >> 3) >= sizeof(bits)) {
-                    gateway_dev_value_set_bad(dev, pr);
-                    continue;
-                }
-                v = (float)((bits[bit >> 3] >> (bit & 7U)) & 1U);
-                gateway_dev_value_update(dev, pr, v, ts);
-                continue;
-            }
-            if (gateway_point_decode(pr, p, regs, p->len, &v) != 0) {
+            if (thing_property_decode(pr, p->addr, regs, p->len, bits, p->len, &v) != 0) {
                 gateway_dev_value_set_bad(dev, pr);
                 continue;
             }
-            if (pr->has_range && (v < pr->min || v > pr->max)) {
+            if (pr->min < pr->max && (v < pr->min || v > pr->max)) {
                 gateway_dev_value_update(dev, pr, v, ts);
                 gateway_dev_value_set_bad(dev, pr);
                 continue;

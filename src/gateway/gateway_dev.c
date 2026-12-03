@@ -172,7 +172,7 @@ static bool value_equals(const gateway_value_t *val, float v)
     }
 }
 
-static void gateway_dev_value_update_impl(gateway_dev_t *dev, const gateway_property_t *prop, float v,
+static void gateway_dev_value_update_impl(gateway_dev_t *dev, const thing_property_t *prop, float v,
                          uint32_t ts)
 {
     gateway_value_t *val;
@@ -202,13 +202,13 @@ static void gateway_dev_value_update_impl(gateway_dev_t *dev, const gateway_prop
     }
 }
 
-void gateway_dev_value_update(gateway_dev_t *dev, const gateway_property_t *prop, float v,
+void gateway_dev_value_update(gateway_dev_t *dev, const thing_property_t *prop, float v,
                          uint32_t ts)
 {
     gateway_dev_value_update_impl(dev, prop, v, ts);
 }
 
-static void gateway_dev_value_set_bad_impl(gateway_dev_t *dev, const gateway_property_t *prop)
+static void gateway_dev_value_set_bad_impl(gateway_dev_t *dev, const thing_property_t *prop)
 {
     gateway_value_t *val;
 
@@ -221,7 +221,7 @@ static void gateway_dev_value_set_bad_impl(gateway_dev_t *dev, const gateway_pro
     }
 }
 
-void gateway_dev_value_set_bad(gateway_dev_t *dev, const gateway_property_t *prop)
+void gateway_dev_value_set_bad(gateway_dev_t *dev, const thing_property_t *prop)
 {
     gateway_dev_value_set_bad_impl(dev, prop);
 }
@@ -307,9 +307,9 @@ static int gateway_dev_bind_impl(gateway_dev_t *dev, gateway_model_t *model)
     if (model->def.refs < 0xFFU) {
         model->def.refs++;
     }
-    for (i = 0U; i < vec_size(&model->def.props); i++) {
-        const gateway_property_t *pr =
-            (const gateway_property_t *)vec_at(&model->def.props, i);
+    for (i = 0U; i < vec_size(&model->def.properties); i++) {
+        const thing_property_t *pr =
+            (const thing_property_t *)vec_at(&model->def.properties, i);
 
         if (gateway_dev_value_ensure(dev, pr->key) == NULL) {
             return GATEWAY_ERR_LIMIT;

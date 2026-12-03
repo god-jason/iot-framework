@@ -54,14 +54,122 @@ static uint16_t st_type_size(var_e type)
     }
 }
 
+/* ============================== 枚举辅助 ============================== */
+
+#if ST_ENABLE_ENUM
+
+/* 按值查名字；未命中返回 NULL */
+static const char *st_enum_name_find(const st_enum_t *tab, int32_t value)
+{
+    uint16_t i;
+
+    if (tab == NULL) {
+        return NULL;
+    }
+    for (i = 0U; i < tab->count; i++) {
+        if (tab->items[i].value == value) {
+            return tab->items[i].name;
+        }
+    }
+    return NULL;
+}
+
+/* 按名字查值；未命中返回 false */
+static bool st_enum_value_find(const st_enum_t *tab, const char *name,
+                               int32_t *out)
+{
+    uint16_t i;
+
+    if (tab == NULL || name == NULL) {
+        return false;
+    }
+    for (i = 0U; i < tab->count; i++) {
+        if (strcmp(tab->items[i].name, name) == 0) {
+            *out = tab->items[i].value;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* 按字段类型从内存读出整数（仅枚举允许的宽度） */
+static int32_t st_load_int(var_e type, const char *p)
+{
+    switch (type) {
+    case VAR_INT8:   return *(const int8_t *)p;
+    case VAR_UINT8:  return *(const uint8_t *)p;
+    case VAR_INT16:  return *(const int16_t *)p;
+    case VAR_UINT16: return *(const uint16_t *)p;
+    case VAR_INT32:  return *(const int32_t *)p;
+    case VAR_UINT32: return (int32_t)*(const uint32_t *)p;
+    default:         return 0;
+    }
+}
+
+/* 按字段类型写入整数（仅供枚举名字解析；带范围检查） */
+static int sp_store_int(var_e type, char *dst, int32_t v)
+{
+    switch (type) {
+    case VAR_INT8:
+        if (v < INT8_MIN || v > INT8_MAX) return ST_ERR_RANGE;
+        *(int8_t *)dst = (int8_t)v;
+        break;
+    case VAR_UINT8:
+        if (v < 0 || v > UINT8_MAX) return ST_ERR_RANGE;
+        *(uint8_t *)dst = (uint8_t)v;
+        break;
+    case VAR_INT16:
+        if (v < INT16_MIN || v > INT16_MAX) return ST_ERR_RANGE;
+        *(int16_t *)dst = (int16_t)v;
+        break;
+    case VAR_UINT16:
+        if (v < 0 || v > UINT16_MAX) return ST_ERR_RANGE;
+        *(uint16_t *)dst = (uint16_t)v;
+        break;
+    case VAR_INT32:
+        *(int32_t *)dst = v;
+        break;
+    case VAR_UINT32:
+        if (v < 0) return ST_ERR_RANGE;
+        *(uint32_t *)dst = (uint32_t)v;
+        break;
+    default:
+        return ST_ERR_TYPE;
+    }
+    return ST_OK;
+}
+
+#define ST_ENUM_TAB(f, ty) \
+    ((((f)->flags & ST_FIELD_ENUM) != 0U && (ty) != VAR_OBJECT) \
+         ? (const st_enum_t *)(f)->child : NULL)
+
+#else /* !ST_ENABLE_ENUM */
+
+#define ST_ENUM_TAB(f, ty) NULL
+
+#endif /* ST_ENABLE_ENUM */
+
 /* ============================== 序列化 ============================== */
 
 static int st_write_object(json_out_t *o, const st_desc_t *desc,
                            const void *obj);
 
-static int st_write_scalar(json_out_t *o, var_e type, const char *base,
-                           uint16_t cap)
+static int st_write_scalar(json_out_t *o, const st_enum_t *tab, var_e type,
+                           const char *base, uint16_t cap)
 {
+    /* 枚举：优先输出名字；未命中回退数字 */
+#if ST_ENABLE_ENUM
+    if (tab != NULL) {
+        const char *name = st_enum_name_find(tab, st_load_int(type, base));
+
+        if (name != NULL) {
+            return json_out_put_string(o, name) == JSON_OUT_OK
+                       ? ST_OK : ST_ERR_IO;
+        }
+    }
+#else
+    (void)tab;
+#endif
     switch (type) {
     case VAR_BOOL:
         return json_out_put_boolean(o, *(const bool *)base)
@@ -114,6 +222,7 @@ static int st_write_field(json_out_t *o, const st_field_t *f,
 
     case VAR_ARRAY: {
         const st_desc_t *child = NULL;
+        const st_enum_t *etab = ST_ENUM_TAB(f, f->elem_type);
         const char *elem;
         uint32_t n;
         uint32_t stride;
@@ -172,7 +281,7 @@ static int st_write_field(json_out_t *o, const st_field_t *f,
         for (i = 0U; i < n; i++, elem += stride) {
             rc = (f->elem_type == VAR_OBJECT)
                      ? st_write_object(o, child, elem)
-                     : st_write_scalar(o, f->elem_type, elem, cap);
+                     : st_write_scalar(o, etab, f->elem_type, elem, cap);
             if (rc != ST_OK) {
                 return rc;
             }
@@ -181,7 +290,8 @@ static int st_write_field(json_out_t *o, const st_field_t *f,
     }
 
     default:
-        return st_write_scalar(o, f->type, base, f->elem_size);
+        return st_write_scalar(o, ST_ENUM_TAB(f, f->type),
+                               f->type, base, f->elem_size);
     }
 }
 
@@ -285,9 +395,7 @@ char *struct_json_to_text(const st_desc_t *desc, const void *obj)
         return NULL;
     }
     if (string_stream_open_write(&ss, text, need + 1U) != 0 ||
-        json_out_init(&o, (stream_t *)&ss) != JSON_OUT_OK ||
-        st_write_object(&o, desc, obj) != ST_OK ||
-        json_out_deinit(&o) != JSON_OUT_OK) {
+        struct_json_to_stream(desc, obj, (stream_t *)&ss) != ST_OK) {
         ros_mem_free(text);
         return NULL;
     }
@@ -599,6 +707,7 @@ typedef struct {
     var_e   type;
     char   *ptr;
     uint16_t cap;
+    const st_enum_t *tab;   /* 非 NULL：按枚举名字解析 */
 } sp_target_t;
 
 /* 取出当前值应写入的位置；返回 false 表示忽略（未知字段/多余元素） */
@@ -625,6 +734,7 @@ static bool sp_target(sp_ctx_t *c, sp_target_t *t)
         t->type = f->type;
         t->ptr = top->base + f->offset;
         t->cap = f->elem_size;
+        t->tab = ST_ENUM_TAB(f, f->type);
         return true;
     }
     if (!c->elem_valid) {
@@ -634,7 +744,173 @@ static bool sp_target(sp_ctx_t *c, sp_target_t *t)
     t->type = top->field->elem_type;
     t->ptr = c->elem;
     t->cap = (t->type == VAR_STRING) ? top->field->elem_size : 0U;
+    t->tab = ST_ENUM_TAB(top->field, top->field->elem_type);
     return true;
+}
+
+/* ============================== 整数文本解析 ============================== */
+
+static bool st_text_ws(char c)
+{
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+/*
+ * 解析整数文本：十进制 / 0x 十六进制 / 可选寄存器前缀 H,I,C,D。
+ * 与 gateway_thing 的地址解析保持一致：
+ *   "123" / "0x7B" / "H0012"（H 前缀后仍是十进制） / "I3"
+ * 十六进制不接受正负号；十进制允许 +/-。
+ */
+static bool st_parse_uint_text(const char *str, bool *neg, uint64_t *mag)
+{
+    const char *s = str;
+    const char *end;
+    uint64_t v = 0U;
+    bool minus = false;
+
+    if (str == NULL) {
+        return false;
+    }
+    while (st_text_ws(*s)) {
+        s++;
+    }
+    end = s + strlen(s);
+    while (end > s && st_text_ws(end[-1])) {
+        end--;
+    }
+    if (s >= end) {
+        return false;
+    }
+
+    /* 寄存器类型前缀只表示类型，这里忽略 */
+    if (*s == 'H' || *s == 'h' || *s == 'I' || *s == 'i' ||
+        *s == 'C' || *s == 'c' || *s == 'D' || *s == 'd') {
+        s++;
+        if (s >= end) {
+            return false;
+        }
+    }
+    if (*s == '-' || *s == '+') {
+        minus = (*s == '-');
+        s++;
+        if (s >= end) {
+            return false;
+        }
+    }
+    if ((end - s) >= 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+        if (minus) {
+            return false;               /* 十六进制不接受符号 */
+        }
+        s += 2;
+        if (s >= end) {
+            return false;
+        }
+        while (s < end) {
+            char c = *s++;
+            uint32_t d;
+
+            if (c >= '0' && c <= '9') {
+                d = (uint32_t)(c - '0');
+            } else if (c >= 'a' && c <= 'f') {
+                d = (uint32_t)(c - 'a') + 10U;
+            } else if (c >= 'A' && c <= 'F') {
+                d = (uint32_t)(c - 'A') + 10U;
+            } else {
+                return false;
+            }
+            /* 等价于 (UINT64_MAX - d) / 16：d <= 15 时上界恒为 2^60-1 */
+            if (v > (UINT64_MAX >> 4)) {
+                return false;
+            }
+            v = (v << 4) + d;
+        }
+    } else {
+        while (s < end) {
+            uint32_t d;
+
+            if (*s < '0' || *s > '9') {
+                return false;
+            }
+            d = (uint32_t)(*s++ - '0');
+            /* 常量除法在编译期求值，避免 64 位除法辅助函数 */
+            if (v > (UINT64_MAX / 10U) ||
+                (v == (UINT64_MAX / 10U) && d > (UINT64_MAX % 10U))) {
+                return false;
+            }
+            v = v * 10U + d;
+        }
+    }
+    *neg = minus;
+    *mag = v;
+    return true;
+}
+
+/* 将整数字符串按目标字段类型写入（带宽度/符号检查） */
+static int st_store_text_int(var_e type, char *dst, const char *str)
+{
+    bool neg;
+    uint64_t mag;
+    int64_t sv;
+
+    if (!st_parse_uint_text(str, &neg, &mag)) {
+        return ST_ERR_TYPE;
+    }
+
+    /* 无符号类型直接按数值检查（INT64 转换会丢高位） */
+    switch (type) {
+    case VAR_UINT8:
+        if ((neg && mag != 0U) || mag > UINT8_MAX) return ST_ERR_RANGE;
+        *(uint8_t *)dst = (uint8_t)mag;
+        return ST_OK;
+    case VAR_UINT16:
+        if ((neg && mag != 0U) || mag > UINT16_MAX) return ST_ERR_RANGE;
+        *(uint16_t *)dst = (uint16_t)mag;
+        return ST_OK;
+    case VAR_UINT32:
+        if ((neg && mag != 0U) || mag > UINT32_MAX) return ST_ERR_RANGE;
+        *(uint32_t *)dst = (uint32_t)mag;
+        return ST_OK;
+    case VAR_UINT64:
+        if (neg && mag != 0U) return ST_ERR_RANGE;
+        *(uint64_t *)dst = mag;
+        return ST_OK;
+    default:
+        break;
+    }
+
+    /* 有符号类型：先合成为 int64（含 INT64_MIN） */
+    if (neg) {
+        if (mag > (uint64_t)INT64_MAX + 1U) {
+            return ST_ERR_RANGE;
+        }
+        sv = (mag == (uint64_t)INT64_MAX + 1U) ? INT64_MIN : -(int64_t)mag;
+    } else {
+        if (mag > (uint64_t)INT64_MAX) {
+            return ST_ERR_RANGE;
+        }
+        sv = (int64_t)mag;
+    }
+
+    switch (type) {
+    case VAR_INT8:
+        if (sv < INT8_MIN || sv > INT8_MAX) return ST_ERR_RANGE;
+        *(int8_t *)dst = (int8_t)sv;
+        break;
+    case VAR_INT16:
+        if (sv < INT16_MIN || sv > INT16_MAX) return ST_ERR_RANGE;
+        *(int16_t *)dst = (int16_t)sv;
+        break;
+    case VAR_INT32:
+        if (sv < INT32_MIN || sv > INT32_MAX) return ST_ERR_RANGE;
+        *(int32_t *)dst = (int32_t)sv;
+        break;
+    case VAR_INT64:
+        *(int64_t *)dst = sv;
+        break;
+    default:
+        return ST_ERR_TYPE;
+    }
+    return ST_OK;
 }
 
 static void sp_on_string(void *p, const char *str)
@@ -646,8 +922,30 @@ static void sp_on_string(void *p, const char *str)
     if (c->err != 0 || !sp_target(c, &t)) {
         return;
     }
+#if ST_ENABLE_ENUM
+    /* 枚举：字符串按名字查表，写入底层整数 */
+    if (t.tab != NULL && t.type != VAR_STRING) {
+        int32_t v;
+        int rc;
+
+        if (!st_enum_value_find(t.tab, str, &v)) {
+            sp_set_err(c, ST_ERR_RANGE);
+            return;
+        }
+        rc = sp_store_int(t.type, t.ptr, v);
+        if (rc != ST_OK) {
+            sp_set_err(c, rc);
+        }
+        return;
+    }
+#endif
     if (t.type != VAR_STRING) {
-        sp_set_err(c, ST_ERR_TYPE);
+        int rc = st_store_text_int(t.type, t.ptr, str);
+
+        if (rc == ST_OK) {
+            return;                     /* 整数目标：支持十进制/十六进制字符串 */
+        }
+        sp_set_err(c, rc);
         return;
     }
     n = (uint32_t)strlen(str);
@@ -788,29 +1086,20 @@ static const json_in_cb_t s_sp_cb = {
     sp_on_boolean, sp_on_null
 };
 
-int struct_json_from_text_ex(const st_desc_t *desc, void *obj,
-                             const char *text, uint32_t len, uint32_t flags)
+static int st_parse_stream(const st_desc_t *desc, void *obj, stream_t *in,
+                           uint32_t flags)
 {
     sp_ctx_t c;
-    string_stream_t ss;
     json_in_t ji;
     char sbuf[ST_STR_SCRATCH];
     int st;
-
-    if (desc == NULL || obj == NULL || text == NULL) {
-        return ST_ERR_PARAM;
-    }
-    if (string_stream_open_read(&ss, text,
-                                (len == 0U) ? (uint32_t)strlen(text) : len) != 0) {
-        return ST_ERR_PARAM;
-    }
 
     memset(&c, 0, sizeof(c));
     c.root = desc;
     c.obj = obj;
     c.truncate = ((flags & ST_F_TRUNCATE_STR) != 0U);
 
-    if (json_in_init(&ji, (stream_t *)&ss, &s_sp_cb, &c, sbuf, sizeof(sbuf)) !=
+    if (json_in_init(&ji, in, &s_sp_cb, &c, sbuf, sizeof(sbuf)) !=
         JSON_IN_OK) {
         return ST_ERR_PARAM;
     }
@@ -823,6 +1112,38 @@ int struct_json_from_text_ex(const st_desc_t *desc, void *obj,
         return ST_ERR_TYPE;                 /* 空输入 / 顶层非 object */
     }
     if (st == JSON_IN_DONE) {
+        return ST_OK;
+    }
+    if (st == JSON_IN_ERROR) {
+        return (c.depth >= ST_MAX_DEPTH) ? ST_ERR_DEPTH : ST_ERR_PARSE;
+    }
+    return ST_ERR_PARSE;
+}
+
+int struct_json_from_stream(const st_desc_t *desc, void *obj, stream_t *in,
+                            uint32_t flags)
+{
+    if (desc == NULL || obj == NULL || in == NULL) {
+        return ST_ERR_PARAM;
+    }
+    return st_parse_stream(desc, obj, in, flags);
+}
+
+int struct_json_from_text_ex(const st_desc_t *desc, void *obj,
+                             const char *text, uint32_t len, uint32_t flags)
+{
+    string_stream_t ss;
+    int rc;
+
+    if (desc == NULL || obj == NULL || text == NULL) {
+        return ST_ERR_PARAM;
+    }
+    if (string_stream_open_read(&ss, text,
+                                (len == 0U) ? (uint32_t)strlen(text) : len) != 0) {
+        return ST_ERR_PARAM;
+    }
+    rc = st_parse_stream(desc, obj, (stream_t *)&ss, flags);
+    if (rc == ST_OK) {
         uint32_t i;
 
         for (i = ss.pos; i < ss.len; i++) {
@@ -832,12 +1153,8 @@ int struct_json_from_text_ex(const st_desc_t *desc, void *obj,
                 return ST_ERR_PARSE;
             }
         }
-        return ST_OK;
     }
-    if (st == JSON_IN_ERROR) {
-        return (c.depth >= ST_MAX_DEPTH) ? ST_ERR_DEPTH : ST_ERR_PARSE;
-    }
-    return ST_ERR_PARSE;
+    return rc;
 }
 
 int struct_json_from_text(const st_desc_t *desc, void *obj,

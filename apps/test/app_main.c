@@ -117,6 +117,7 @@ void ut_fan(void);
 void ut_roshell(void);
 void ut_roshell_io(void);
 void ut_ymodem(void);
+void ut_thing(void);
 void ut_gateway(void);
 void ut_modbus(void);
 void ut_net(void);
@@ -226,6 +227,7 @@ void app_main(void *arg)
     ut_roshell();
     ut_roshell_io();
     ut_ymodem();
+    ut_thing();
     ut_gateway();
     ut_modbus();
     ut_net();

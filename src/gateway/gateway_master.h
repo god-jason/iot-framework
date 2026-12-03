@@ -52,7 +52,7 @@ void gateway_master_close_all(void);
 void gateway_master_reset(void);
 
 /*
- * 读一段寄存器/线圈（reg 为 GATEWAY_REG_*）。
+ * 读一段寄存器/线圈（reg 为 THING_REG_*）。
  * 返回 0 成功；<0 传输/协议错误；>0 从站异常码。
  */
 int  gateway_master_read(gateway_master_t *m, uint8_t addr, uint8_t reg, uint16_t start,

@@ -208,13 +208,13 @@ static int gateway_master_read_impl(gateway_master_t *m, uint8_t addr, uint8_t r
     modbus_master_set_address(&m->mb, addr);
 
     switch (reg) {
-    case GATEWAY_REG_HOLDING:
+    case THING_REG_HOLDING:
         return modbus_master_read_holding(&m->mb, start, count, regs);
-    case GATEWAY_REG_INPUT:
+    case THING_REG_INPUT:
         return modbus_master_read_input(&m->mb, start, count, regs);
-    case GATEWAY_REG_COIL:
+    case THING_REG_COIL:
         return modbus_master_read_coils(&m->mb, start, count, bits);
-    case GATEWAY_REG_DISCRETE:
+    case THING_REG_DISCRETE:
         return modbus_master_read_discrete(&m->mb, start, count, bits);
     default:
         return GATEWAY_ERR_PARAM;

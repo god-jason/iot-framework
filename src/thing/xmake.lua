@@ -1,0 +1,6 @@
+-- src/thing/xmake.lua - 物模型定义与二进制寄存器编解码
+--
+-- 内容：
+--   thing.h / thing.c   物模型（properties/events/services）解析、寄存器/位图编解码
+--   thing_test.c        主机单元测试（由 app-test 汇总执行）
+ros_object("ros-thing", { scope = "both", files = { "*.c" } })

@@ -61,9 +61,9 @@ gateway_dev_t *gateway_dev_find(const char *id);
 /* 值表访问 */
 gateway_value_t *gateway_dev_value(gateway_dev_t *dev, const char *key);
 gateway_value_t *gateway_dev_value_ensure(gateway_dev_t *dev, const char *key);
-void gateway_dev_value_update(gateway_dev_t *dev, const gateway_property_t *prop, float v,
+void gateway_dev_value_update(gateway_dev_t *dev, const thing_property_t *prop, float v,
                          uint32_t ts);
-void gateway_dev_value_set_bad(gateway_dev_t *dev, const gateway_property_t *prop);
+void gateway_dev_value_set_bad(gateway_dev_t *dev, const thing_property_t *prop);
 void gateway_dev_values_mark_bad(gateway_dev_t *dev);
 
 /* 在线设备数（全局） */
