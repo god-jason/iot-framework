@@ -560,26 +560,7 @@ static bool var_clone_depth(const var_t *src, var_t *dst, uint32_t depth)
         return false;
     }
 
-    switch (src->type) {
-    case VAR_NONE:
-        return true;
-
-    case VAR_BOOL:
-    case VAR_INT8:
-    case VAR_UINT8:
-    case VAR_INT16:
-    case VAR_UINT16:
-    case VAR_INT32:
-    case VAR_UINT32:
-    case VAR_INT64:
-    case VAR_UINT64:
-    case VAR_FLOAT32:
-    case VAR_FLOAT64:
-    case VAR_STRING:
-        *dst = *src;                    /* 字符串仍为借用 */
-        return true;
-
-    case VAR_ARRAY: {
+    if (src->type == VAR_ARRAY) {
         const vec_t *arr = src->value.arr;
         vec_t *copy;
         uint32_t i;
@@ -614,7 +595,7 @@ static bool var_clone_depth(const var_t *src, var_t *dst, uint32_t depth)
         return true;
     }
 
-    case VAR_OBJECT: {
+    if (src->type == VAR_OBJECT) {
         const map_t *obj = src->value.obj;
         map_t *copy;
         map_iter_t it;
@@ -656,9 +637,11 @@ static bool var_clone_depth(const var_t *src, var_t *dst, uint32_t depth)
         return true;
     }
 
-    default:
-        return false;
+    if (src->type <= VAR_STRING) {
+        *dst = *src;                    /* 标量直接复制，字符串仍为借用 */
+        return true;
     }
+    return false;
 }
 
 bool var_clone(const var_t *src, var_t *dst)
@@ -724,27 +707,12 @@ static bool var_object_put_node(var_t *v, const char *key, var_t *elem)
     return true;
 }
 
-/*
- * 取得 elem 所有权并追加到数组。
- * vec 会拷贝 var_t 内容，因此成功后只释放临时外壳。
- * 失败时释放 elem。
- */
-static bool var_array_push_node(var_t *v, var_t *elem)
+/* 按值追加（vec 会复制元素，不需要临时堆节点） */
+static bool var_array_push_copy(var_t *v, const var_t *elem)
 {
     vec_t *arr = var_array_vec(v);
 
-    if (arr == NULL || elem == NULL) {
-        var_free(elem);
-        ros_mem_free(elem);
-        return false;
-    }
-    if (vec_push(arr, elem) != 0) {
-        var_free(elem);
-        ros_mem_free(elem);
-        return false;
-    }
-    ros_mem_free(elem);
-    return true;
+    return (arr != NULL && elem != NULL && vec_push(arr, elem) == 0);
 }
 
 /* ============================================================================
@@ -1020,148 +988,112 @@ vec_t *var_array_new(var_t *v)
 
 bool var_array_push_bool(var_t *v, bool value)
 {
-    var_t *elem = var_node_new();
+    var_t elem;
 
-    if (elem == NULL) {
-        return false;
-    }
-    var_set_bool(elem, value);
-    return var_array_push_node(v, elem);
+    var_set_bool(&elem, value);
+    return var_array_push_copy(v, &elem);
 }
 
 bool var_array_push_int8(var_t *v, int8_t value)
 {
-    var_t *elem = var_node_new();
+    var_t elem;
 
-    if (elem == NULL) {
-        return false;
-    }
-    var_set_int8(elem, value);
-    return var_array_push_node(v, elem);
+    var_set_int8(&elem, value);
+    return var_array_push_copy(v, &elem);
 }
 
 bool var_array_push_uint8(var_t *v, uint8_t value)
 {
-    var_t *elem = var_node_new();
+    var_t elem;
 
-    if (elem == NULL) {
-        return false;
-    }
-    var_set_uint8(elem, value);
-    return var_array_push_node(v, elem);
+    var_set_uint8(&elem, value);
+    return var_array_push_copy(v, &elem);
 }
 
 bool var_array_push_int16(var_t *v, int16_t value)
 {
-    var_t *elem = var_node_new();
+    var_t elem;
 
-    if (elem == NULL) {
-        return false;
-    }
-    var_set_int16(elem, value);
-    return var_array_push_node(v, elem);
+    var_set_int16(&elem, value);
+    return var_array_push_copy(v, &elem);
 }
 
 bool var_array_push_uint16(var_t *v, uint16_t value)
 {
-    var_t *elem = var_node_new();
+    var_t elem;
 
-    if (elem == NULL) {
-        return false;
-    }
-    var_set_uint16(elem, value);
-    return var_array_push_node(v, elem);
+    var_set_uint16(&elem, value);
+    return var_array_push_copy(v, &elem);
 }
 
 bool var_array_push_int32(var_t *v, int32_t value)
 {
-    var_t *elem = var_node_new();
+    var_t elem;
 
-    if (elem == NULL) {
-        return false;
-    }
-    var_set_int32(elem, value);
-    return var_array_push_node(v, elem);
+    var_set_int32(&elem, value);
+    return var_array_push_copy(v, &elem);
 }
 
 bool var_array_push_uint32(var_t *v, uint32_t value)
 {
-    var_t *elem = var_node_new();
+    var_t elem;
 
-    if (elem == NULL) {
-        return false;
-    }
-    var_set_uint32(elem, value);
-    return var_array_push_node(v, elem);
+    var_set_uint32(&elem, value);
+    return var_array_push_copy(v, &elem);
 }
 
 bool var_array_push_int64(var_t *v, int64_t value)
 {
-    var_t *elem = var_node_new();
+    var_t elem;
 
-    if (elem == NULL) {
-        return false;
-    }
-    var_set_int64(elem, value);
-    return var_array_push_node(v, elem);
+    var_set_int64(&elem, value);
+    return var_array_push_copy(v, &elem);
 }
 
 bool var_array_push_uint64(var_t *v, uint64_t value)
 {
-    var_t *elem = var_node_new();
+    var_t elem;
 
-    if (elem == NULL) {
-        return false;
-    }
-    var_set_uint64(elem, value);
-    return var_array_push_node(v, elem);
+    var_set_uint64(&elem, value);
+    return var_array_push_copy(v, &elem);
 }
 
 bool var_array_push_float32(var_t *v, float value)
 {
-    var_t *elem = var_node_new();
+    var_t elem;
 
-    if (elem == NULL) {
-        return false;
-    }
-    var_set_float32(elem, value);
-    return var_array_push_node(v, elem);
+    var_set_float32(&elem, value);
+    return var_array_push_copy(v, &elem);
 }
 
 bool var_array_push_float64(var_t *v, double value)
 {
-    var_t *elem = var_node_new();
+    var_t elem;
 
-    if (elem == NULL) {
-        return false;
-    }
-    var_set_float64(elem, value);
-    return var_array_push_node(v, elem);
+    var_set_float64(&elem, value);
+    return var_array_push_copy(v, &elem);
 }
 
 bool var_array_push_str(var_t *v, const char *value)
 {
-    var_t *elem = var_node_new();
+    var_t elem;
 
-    if (elem == NULL) {
-        return false;
-    }
-    var_set_string(elem, value);
-    return var_array_push_node(v, elem);
+    var_set_string(&elem, value);
+    return var_array_push_copy(v, &elem);
 }
 
 bool var_array_push_var(var_t *v, const var_t *value)
 {
-    var_t *elem = var_node_new();
+    var_t elem;
 
-    if (elem == NULL) {
+    if (!var_clone(value, &elem)) {
         return false;
     }
-    if (!var_clone(value, elem)) {
-        ros_mem_free(elem);
+    if (!var_array_push_copy(v, &elem)) {
+        var_free(&elem);
         return false;
     }
-    return var_array_push_node(v, elem);
+    return true;
 }
 
 uint32_t var_array_size(const var_t *v)

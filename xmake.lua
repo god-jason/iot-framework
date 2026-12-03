@@ -266,6 +266,8 @@ local function ros_cross_defines(extra)
         add_defines("NET_STREAM_TX_MAX=64", "NET_STREAM_RX_MAX=64")
         -- F1 堆紧张：调度器任务表只需 3 个槽位，减半降低堆占用
         add_defines("SCHEDULER_MAX_ENTRIES=4")
+        -- F1 栈紧张：var_json 中间解析按最小可用配置裁剪（键/字符串/嵌套深度）
+        add_defines("VAR_JSON_MAX_DEPTH=8", "VJ_KEY_MAX=32", "VJ_STR_MAX=128")
         -- F1 精简固件：组件初始化不自动注册 roshell 命令
         add_defines("ROS_NO_CMD_AUTO_REGISTER")
         add_cflags("-Os", { force = true })

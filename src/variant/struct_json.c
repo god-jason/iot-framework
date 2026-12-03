@@ -113,79 +113,68 @@ static int st_write_field(json_out_t *o, const st_field_t *f,
     }
 
     case VAR_ARRAY: {
-        if (json_out_array_begin(o) != JSON_OUT_OK) {
-            return ST_ERR_IO;
-        }
+        const st_desc_t *child = NULL;
+        const char *elem;
+        uint32_t n;
+        uint32_t stride;
+        uint32_t i;
+        uint16_t cap = 0U;
+
         if ((f->flags & ST_FIELD_VEC) != 0U) {
             const vec_t *v = (const vec_t *)base;
-            uint32_t n = vec_size(v);
-            uint32_t i;
 
+            n = vec_size(v);
             if (f->elem_type == VAR_OBJECT) {
-                const st_desc_t *child = st_child(f);
-
+                child = st_child(f);
                 if (child == NULL ||
                     (n > 0U && v->elem_size != child->size)) {
                     return ST_ERR_PARAM;
                 }
-                for (i = 0U; i < n; i++) {
-                    rc = st_write_object(o, child,
-                                         (const char *)vec_at(v, i));
-                    if (rc != ST_OK) {
-                        return rc;
-                    }
-                }
+                stride = child->size;
             } else {
-                uint16_t esz = st_type_size(f->elem_type);
-                uint16_t cap = (f->elem_type == VAR_STRING)
-                                   ? (uint16_t)v->elem_size : 0U;
-
-                if (esz == 0U && f->elem_type != VAR_STRING) {
+                stride = (f->elem_type == VAR_STRING)
+                             ? (uint32_t)v->elem_size
+                             : (uint32_t)st_type_size(f->elem_type);
+                if (stride == 0U ||
+                    (n > 0U && v->elem_size != stride)) {
                     return ST_ERR_PARAM;
                 }
-                if (esz != 0U && n > 0U && v->elem_size != esz) {
-                    return ST_ERR_PARAM;
-                }
-                for (i = 0U; i < n; i++) {
-                    rc = st_write_scalar(o, f->elem_type,
-                                         (const char *)vec_at(v, i), cap);
-                    if (rc != ST_OK) {
-                        return rc;
-                    }
+                if (f->elem_type == VAR_STRING) {
+                    cap = (uint16_t)v->elem_size;
                 }
             }
+            elem = (const char *)vec_data(v);
         } else {
-            uint32_t n = f->count;
-            uint32_t i;
-
+            n = f->count;
             if (f->elem_type == VAR_OBJECT) {
-                const st_desc_t *child = st_child(f);
-
+                child = st_child(f);
                 if (child == NULL || child->size == 0U) {
                     return ST_ERR_PARAM;
                 }
-                for (i = 0U; i < n; i++) {
-                    rc = st_write_object(o, child,
-                                         base + (uint32_t)i * child->size);
-                    if (rc != ST_OK) {
-                        return rc;
-                    }
-                }
+                stride = child->size;
             } else {
-                uint16_t esz = (f->elem_type == VAR_STRING)
-                                   ? f->elem_size
-                                   : st_type_size(f->elem_type);
-
-                if (esz == 0U) {
+                stride = (f->elem_type == VAR_STRING)
+                             ? f->elem_size
+                             : (uint32_t)st_type_size(f->elem_type);
+                if (stride == 0U) {
                     return ST_ERR_PARAM;
                 }
-                for (i = 0U; i < n; i++) {
-                    rc = st_write_scalar(o, f->elem_type,
-                                         base + (uint32_t)i * esz, esz);
-                    if (rc != ST_OK) {
-                        return rc;
-                    }
+                if (f->elem_type == VAR_STRING) {
+                    cap = f->elem_size;
                 }
+            }
+            elem = base;
+        }
+
+        if (json_out_array_begin(o) != JSON_OUT_OK) {
+            return ST_ERR_IO;
+        }
+        for (i = 0U; i < n; i++, elem += stride) {
+            rc = (f->elem_type == VAR_OBJECT)
+                     ? st_write_object(o, child, elem)
+                     : st_write_scalar(o, f->elem_type, elem, cap);
+            if (rc != ST_OK) {
+                return rc;
             }
         }
         return json_out_array_end(o) == JSON_OUT_OK ? ST_OK : ST_ERR_IO;
@@ -520,6 +509,7 @@ static void sp_on_item(void *p, uint32_t index)
     sp_ctx_t *c = (sp_ctx_t *)p;
     sp_frame_t *top;
     const st_field_t *f;
+    uint32_t stride;
 
     if (c->err != 0 || c->depth == 0U) {
         return;
@@ -558,29 +548,23 @@ static void sp_on_item(void *p, uint32_t index)
         return;
     }
     if (f->elem_type == VAR_OBJECT) {
-        const st_desc_t *child = st_child(f);
-
-        if (child == NULL || child->size == 0U) {
+        c->elem_desc = st_child(f);
+        if (c->elem_desc == NULL || c->elem_desc->size == 0U) {
             sp_set_err(c, ST_ERR_PARAM);
             return;
         }
-        c->elem = top->base + (uint32_t)index * child->size;
-        c->elem_desc = child;
-        c->elem_valid = true;
-        return;
-    }
-    {
-        uint16_t stride = (f->elem_type == VAR_STRING)
-                              ? f->elem_size
-                              : st_type_size(f->elem_type);
-
+        stride = c->elem_desc->size;
+    } else {
+        stride = (f->elem_type == VAR_STRING)
+                     ? f->elem_size
+                     : (uint32_t)st_type_size(f->elem_type);
         if (stride == 0U) {
             sp_set_err(c, ST_ERR_PARAM);
             return;
         }
-        c->elem = top->base + (uint32_t)index * stride;
-        c->elem_valid = true;
     }
+    c->elem = top->base + (uint32_t)index * stride;
+    c->elem_valid = true;
 }
 
 static void sp_on_end(sp_ctx_t *c, bool object)

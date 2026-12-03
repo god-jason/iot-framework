@@ -166,8 +166,12 @@ void var_free_json(char *text)
 
 /* ============================== 反序列化 ============================== */
 
+#ifndef VJ_STR_MAX
 #define VJ_STR_MAX   256U   /* json_in 字符串解码缓冲 */
+#endif
+#ifndef VJ_KEY_MAX
 #define VJ_KEY_MAX   64U    /* 对象键缓冲 */
+#endif
 
 typedef struct {
     var_t   *out;

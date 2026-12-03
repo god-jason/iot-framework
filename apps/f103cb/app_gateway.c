@@ -197,10 +197,13 @@ static int gw_devices_loader(void *user)
  */
 static gateway_model_t *gw_model_loader(const char *product_id, void *user)
 {
-    char json[GATEWAY_JSON_MAX];
+    char *json;
+    char *arena;
     uint32_t key;
+    uint32_t len;
     int rc;
     var_t root;
+    gateway_model_t *m;
 
     (void)user;
     if (product_id == NULL || product_id[0] == '\0') {
@@ -213,25 +216,39 @@ static gateway_model_t *gw_model_loader(const char *product_id, void *user)
     }
     key = APP_CFG_KEY_GW_MODEL + key - 1U;
 
-    memset(json, 0, sizeof(json));
-    rc = config_load(key, json, sizeof(json));
+    /* JSON 文本放堆上：GATEWAY_JSON_MAX 远超 app 任务栈（1KB） */
+    json = (char *)ros_mem_malloc(GATEWAY_JSON_MAX);
+    if (json == NULL) {
+        return NULL;
+    }
+    memset(json, 0, GATEWAY_JSON_MAX);
+    rc = config_load(key, json, GATEWAY_JSON_MAX);
     if (rc != CONFIG_OK || json[0] == '\0') {
         /* 无配置：无法加载模型 */
         LOG_W("gw", "model %s not in config", product_id);
+        ros_mem_free(json);
         return NULL;
     }
 
-    (void)var_init(&root);
-    if (!var_from_json_ex(json, &root,
-                          ros_mem_malloc(GATEWAY_JSON_MAX),
-                          GATEWAY_JSON_MAX)) {
+    /* 解析后的字符串都落在 arena，按实际文本长度分配即可 */
+    len = (uint32_t)strlen(json);
+    arena = (char *)ros_mem_malloc(len + 1U);
+    if (arena == NULL) {
+        ros_mem_free(json);
         return NULL;
     }
-    {
-        gateway_model_t *m = gateway_model_from_var(product_id, &root);
-        var_free(&root);
-        return m;
+    (void)var_init(&root);
+    if (!var_from_json_ex(json, &root, arena, len + 1U)) {
+        ros_mem_free(arena);
+        ros_mem_free(json);
+        return NULL;
     }
+    ros_mem_free(json);                 /* 文本只在解析期需要 */
+
+    m = gateway_model_from_var(product_id, &root);
+    var_free(&root);
+    ros_mem_free(arena);
+    return m;
 }
 
 /* ============================== 公开 API ============================== */
