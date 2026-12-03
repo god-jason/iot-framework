@@ -232,23 +232,20 @@ static uint32_t slave_pdu(const modbus_slave_if_t *iface,
  *       out/capacity 响应缓冲；out_len 输出响应长度。
  * 返回：0 成功；负值表示帧非法或地址不匹配（此时不应发送响应）。
  */
-int modbus_slave_process(modbus_mode_e mode, uint8_t slave,
-                         const modbus_slave_if_t *iface,
+int modbus_slave_process(uint8_t slave, const modbus_slave_if_t *iface,
                          const uint8_t *adu, uint32_t len,
                          uint8_t *out, uint32_t capacity, uint32_t *out_len)
 {
     uint8_t s;
     const uint8_t *pdu;
     uint32_t pdu_len;
-    uint32_t off;
-    uint32_t tail;
     uint32_t resp_len;
     int r;
 
     if (iface == NULL || adu == NULL || out == NULL || out_len == NULL) {
         return -1;
     }
-    r = modbus_unframe_adu(mode, &s, adu, len, &pdu, &pdu_len);
+    r = modbus_unframe_adu(&s, adu, len, &pdu, &pdu_len);
     if (r != 0) {
         return r;
     }
@@ -256,25 +253,16 @@ int modbus_slave_process(modbus_mode_e mode, uint8_t slave,
         return -1;   /* 不是本机地址，不回复 */
     }
 
-    /* PDU 直接写在最终输出帧的数据区：省掉 253B 临时缓冲与一次拷贝 */
-    off = (mode == MODBUS_TCP) ? MODBUS_TCP_MBAP_LEN : 1U;
-    tail = (mode == MODBUS_TCP) ? 0U : 2U;
-    if (capacity < off + tail + 2U) {
+    /* PDU 直接写在最终 RTU 帧的数据区：省掉临时缓冲与一次拷贝 */
+    if (capacity < 1U + 2U + 2U) {
         return -1;                      /* 至少容纳异常响应 */
     }
-    resp_len = slave_pdu(iface, pdu, pdu_len, out + off,
-                         capacity - off - tail);
+    resp_len = slave_pdu(iface, pdu, pdu_len, out + 1U, capacity - 3U);
     if (resp_len == 0) {
         return -1;
     }
 
-    if (mode == MODBUS_TCP) {
-        modbus_put_be16(&out[0], 0x0001);                   /* transaction id */
-        modbus_put_be16(&out[2], 0x0000);                   /* protocol id */
-        modbus_put_be16(&out[4], (uint16_t)(resp_len + 1U));/* unit + PDU */
-        out[6] = slave;                                     /* unit id */
-        *out_len = MODBUS_TCP_MBAP_LEN + resp_len;
-    } else {
+    {
         uint16_t crc;
 
         out[0] = slave;
@@ -296,14 +284,13 @@ int modbus_slave_process(modbus_mode_e mode, uint8_t slave,
  * 参数：slave 从站对象；address 本机地址（0 表示广播，只处理不回复）；
  *       mode RTU/TCP。
  */
-void modbus_slave_register_init(modbus_slave_t *slave, uint8_t address, modbus_mode_e mode)
+void modbus_slave_register_init(modbus_slave_t *slave, uint8_t address)
 {
     if (slave == NULL) {
         return;
     }
     memset(slave, 0, sizeof(*slave));
     slave->address = address;
-    slave->mode = mode;
     (void)vec_init(&slave->ranges, sizeof(modbus_reg_range_t),
                    MODBUS_SLAVE_MAX_RANGES);
 }
@@ -782,15 +769,13 @@ int modbus_slave_poll(modbus_slave_t *slave, const uint8_t *in, uint32_t in_len,
     uint8_t addr;
     const uint8_t *pdu;
     uint32_t pdu_len;
-    uint32_t off;
-    uint32_t tail;
     uint32_t resp_len;
     int r;
 
     if (slave == NULL || in == NULL || out == NULL || out_len == NULL) {
         return MODBUS_ERR_PARAM;
     }
-    r = modbus_unframe_adu(slave->mode, &addr, in, in_len, &pdu, &pdu_len);
+    r = modbus_unframe_adu(&addr, in, in_len, &pdu, &pdu_len);
     if (r != 0) {
         return MODBUS_ERR_FRAME;
     }
@@ -799,14 +784,11 @@ int modbus_slave_poll(modbus_slave_t *slave, const uint8_t *in, uint32_t in_len,
     }
 
     slave->request_count++;
-    off = (slave->mode == MODBUS_TCP) ? MODBUS_TCP_MBAP_LEN : 1U;
-    tail = (slave->mode == MODBUS_TCP) ? 0U : 2U;
-    if (out_capacity < off + tail + 2U) {
+    if (out_capacity < 1U + 2U + 2U) {
         return MODBUS_ERR_PARAM;
     }
-    /* PDU 直接写在最终输出帧的数据区，省掉临时缓冲与一次拷贝 */
-    resp_len = map_pdu(slave, pdu, pdu_len, out + off,
-                       out_capacity - off - tail);
+    /* PDU 直接写在最终 RTU 帧的数据区，省掉临时缓冲与一次拷贝 */
+    resp_len = map_pdu(slave, pdu, pdu_len, out + 1U, out_capacity - 3U);
     if (resp_len == 0) {
         return MODBUS_ERR_FRAME;
     }
@@ -816,13 +798,7 @@ int modbus_slave_poll(modbus_slave_t *slave, const uint8_t *in, uint32_t in_len,
         return 0;
     }
 
-    if (slave->mode == MODBUS_TCP) {
-        modbus_put_be16(&out[0], 0x0001);                   /* transaction id */
-        modbus_put_be16(&out[2], 0x0000);                   /* protocol id */
-        modbus_put_be16(&out[4], (uint16_t)(resp_len + 1U));/* unit + PDU */
-        out[6] = slave->address;                            /* unit id */
-        *out_len = MODBUS_TCP_MBAP_LEN + resp_len;
-    } else {
+    {
         uint16_t crc;
 
         out[0] = slave->address;
@@ -838,17 +814,17 @@ int modbus_slave_poll(modbus_slave_t *slave, const uint8_t *in, uint32_t in_len,
 
 /*
  * 流式从站：读一帧请求 -> modbus_slave_process -> 写回响应。
- * 参数：mode 传输模式；io 字节流；slave 从站地址；iface 数据访问接口；
+ * 参数：io 字节流；slave 从站地址；iface 数据访问接口；
  *       timeout_ms 等待请求的超时；gap_ms RTU 帧间隔（3.5T）。
  * 返回：0 成功（已回复）；MODBUS_ERR_PARAM 参数非法；
  *       MODBUS_ERR_TRANSPORT 收发失败；MODBUS_ERR_FRAME 请求帧非法（不回复）。
  */
-int modbus_slave_serve(modbus_mode_e mode, stream_t *io, uint8_t slave,
+int modbus_slave_serve(stream_t *io, uint8_t slave,
                        const modbus_slave_if_t *iface,
                        uint32_t timeout_ms, uint32_t gap_ms)
 {
-    uint8_t adu[MODBUS_TCP_MAX_ADU];
-    uint8_t rsp[MODBUS_TCP_MAX_ADU];
+    uint8_t adu[MODBUS_RTU_MAX_ADU];
+    uint8_t rsp[MODBUS_RTU_MAX_ADU];
     uint32_t adu_len = 0U;
     uint32_t rsp_len = 0U;
     int r;
@@ -858,14 +834,14 @@ int modbus_slave_serve(modbus_mode_e mode, stream_t *io, uint8_t slave,
     }
 
     /* 1) 读一帧请求 */
-    r = modbus_read_frame(mode, io, adu, sizeof(adu), &adu_len,
+    r = modbus_read_frame(io, adu, sizeof(adu), &adu_len,
                           timeout_ms, gap_ms);
     if (r != 0) {
         return r;
     }
 
     /* 2) 处理（非法帧不回复） */
-    r = modbus_slave_process(mode, slave, iface, adu, adu_len,
+    r = modbus_slave_process(slave, iface, adu, adu_len,
                              rsp, sizeof(rsp), &rsp_len);
     if (r != 0) {
         return MODBUS_ERR_FRAME;

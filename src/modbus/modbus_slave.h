@@ -43,19 +43,18 @@ typedef struct {
 
 /* 处理一条请求 ADU 并生成响应 ADU（含异常响应）。
  * 返回 0 成功（out_len 为响应长度）；返回负值表示输入帧非法（不应回复）。 */
-int modbus_slave_process(modbus_mode_e mode, uint8_t slave,
-                         const modbus_slave_if_t *iface,
+int modbus_slave_process(uint8_t slave, const modbus_slave_if_t *iface,
                          const uint8_t *adu, uint32_t len,
                          uint8_t *out, uint32_t capacity, uint32_t *out_len);
 
 /*
  * 流式从站：读一帧请求 -> 处理 -> 写回响应。
- * 参数：mode 传输模式；io 字节流（uart_stream / net_stream 等）；slave 从站地址；
+ * 参数：io 字节流（uart_stream / net_stream 等）；slave 从站地址；
  *       iface 数据访问接口；timeout_ms 等待请求的超时；gap_ms RTU 帧间隔（3.5T）。
  * 返回：0 成功（已回复）；MODBUS_ERR_PARAM 参数非法；
  *       MODBUS_ERR_TRANSPORT 收发失败；MODBUS_ERR_FRAME 请求帧非法（不回复）。
  */
-int modbus_slave_serve(modbus_mode_e mode, stream_t *io, uint8_t slave,
+int modbus_slave_serve(stream_t *io, uint8_t slave,
                        const modbus_slave_if_t *iface,
                        uint32_t timeout_ms, uint32_t gap_ms);
 
@@ -98,7 +97,6 @@ typedef struct {
 
 typedef struct {
     uint8_t address;            /* 本机地址；0 表示广播模式（只处理不回复） */
-    modbus_mode_e mode;         /* RTU / TCP */
 
     vec_t ranges;               /* 已注册区间表（变长数组，元素为 modbus_reg_range_t） */
 
@@ -108,7 +106,7 @@ typedef struct {
 } modbus_slave_t;
 
 /* 初始化从站（address 为 0 时按广播地址处理：处理请求但不回复） */
-void modbus_slave_register_init(modbus_slave_t *slave, uint8_t address, modbus_mode_e mode);
+void modbus_slave_register_init(modbus_slave_t *slave, uint8_t address);
 
 /*
  * 注册连续寄存器/线圈区间（结构体整体拷贝，内部不持有指针生命周期管理）。

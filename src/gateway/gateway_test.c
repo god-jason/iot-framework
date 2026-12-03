@@ -18,15 +18,15 @@
 #include <stdio.h>
 
 static const char S_LINKS[] =
-    "[{\"id\":\"tcp-1\",\"type\":\"tcp\",\"host\":\"127.0.0.1\","
-    "\"port\":502}]";
+    "[{\"id\":\"rtu-1\",\"type\":\"serial\",\"uart\":\"uart1\","
+    "\"baud\":9600}]";
 
 static const char S_DEVICES[] =
     "["
     "{\"id\":\"dev-1\",\"name\":\"电表\",\"product_id\":\"m1\","
-    "\"link_id\":\"tcp-1\",\"address\":\"1\",\"period_ms\":1000},"
+    "\"link_id\":\"rtu-1\",\"address\":\"1\",\"period_ms\":1000},"
     "{\"id\":\"dev-2\",\"name\":\"温控\",\"product_id\":\"m2\","
-    "\"link_id\":\"tcp-1\",\"address\":\"H2\"}"
+    "\"link_id\":\"rtu-1\",\"address\":\"H2\"}"
     "]";
 
 static const char S_MODEL1[] =
@@ -138,7 +138,7 @@ void ut_gateway(void)
     TF_CHECK_INT(gateway_master_count(), 1);
     m = gateway_master_at(0U);
     TF_CHECK(m != NULL);
-    TF_CHECK_INT(m->link.kind, GATEWAY_LINK_TCP);
+    TF_CHECK_INT(m->link.kind, GATEWAY_LINK_RTU);
     TF_CHECK_INT(vec_size(&m->devs), 2);
     TF_CHECK_INT(gateway_model_count(), 2);
     TF_CHECK_INT(gateway_report_period_ms(), 30000);

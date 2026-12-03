@@ -8,8 +8,8 @@
  * 一次事务流程：build_request -> modbus_write_frame -> modbus_read_frame
  *              -> parse_response -> 校验响应功能码 -> 提取数据区
  *              （见 modbus_master.c）。
- * 说明：本模块不感知串口/网络细节，RTU 与 TCP 仅由 mode 区分；
- *       字节流由应用提供（net_stream / uart_stream / file_stream 等）。
+ * 说明：本模块不感知串口/网络细节；字节流由应用提供
+ *       （uart_stream / net_stream / file_stream 等）。
  */
 
 #include "modbus.h"
@@ -19,17 +19,15 @@ extern "C" {
 #endif
 
 typedef struct {
-    modbus_mode_e mode;         /* 传输模式：RTU 或 TCP */
     uint8_t address;            /* 从站地址 */
-    uint16_t transaction_id;    /* TCP 事务号，自动递增 */
     uint32_t timeout_ms;        /* 单帧响应超时（毫秒） */
     uint32_t gap_ms;            /* RTU 帧间隔（3.5T），默认 MODBUS_RTU_GAP_MS */
 
-    stream_t *io;               /* 字节流（应用提供：net_stream / uart_stream…） */
+    stream_t *io;               /* 字节流（应用提供：uart_stream / net_stream…） */
 
-    /* 事务收发缓冲：放在实例里，避免占用调用方栈（各 260B） */
-    uint8_t req[MODBUS_TCP_MAX_ADU];
-    uint8_t rsp[MODBUS_TCP_MAX_ADU];
+    /* 事务收发缓冲：放在实例里，避免占用调用方栈 */
+    uint8_t req[MODBUS_RTU_MAX_ADU];
+    uint8_t rsp[MODBUS_RTU_MAX_ADU];
 
     /* 统计 */
     uint32_t request_count;     /* 已发起的请求总数 */
@@ -38,11 +36,11 @@ typedef struct {
 
 /*
  * 初始化主站。
- * 参数：master 主站对象；mode RTU/TCP；address 默认从站地址；io 字节流
+ * 参数：master 主站对象；address 默认从站地址；io 字节流
  *       （可传 NULL，稍后用 modbus_master_set_stream 设置）；timeout_ms 超时时间。
  * 返回：0 成功；MODBUS_ERR_PARAM 表示 master 为空。
  */
-int modbus_master_init(modbus_master_t *master, modbus_mode_e mode, uint8_t address,
+int modbus_master_init(modbus_master_t *master, uint8_t address,
                        stream_t *io, uint32_t timeout_ms);
 
 /* 运行时替换字节流（常用于链路切换）。 */

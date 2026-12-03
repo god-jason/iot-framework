@@ -4,11 +4,11 @@
 /*
  * app_gateway.h - PC Shell 的采集网关服务
  *
- * 组成：
- *   1) 本机模拟设备：Modbus TCP 从站（默认 127.0.0.1:15020），
- *      寄存器值完全在代码里模拟（温度/湿度/电压/电流随时间变化）；
- *   2) 网关服务：读取 <dir>/links.json、devices.json、{product_id}.json，
- *      建立连接、按周期轮询采集、并按配置上报。
+ * 网关服务读取 <dir>/links.json、devices.json、{product_id}.json，
+ * 建立连接、按周期轮询采集、并按配置上报。
+ *
+ * 注意：Modbus 库已改为 RTU-only，原本机 Modbus TCP 模拟设备已移除；
+ *       links.json 中的链路需配置为 RTU。
  *
  * 配置文件放在当前工作目录（由 app_fs.c 挂载到 VFS 根 "/"),例如：
  *   ./gw/links.json
@@ -19,7 +19,6 @@
  *   gws start [dir]   启动网关服务（默认目录 /gw）
  *   gws stop          停止网关服务
  *   gws status        网关状态概览
- *   gws sim           打印模拟设备的寄存器
  */
 
 #include <stdbool.h>
@@ -29,16 +28,13 @@
 extern "C" {
 #endif
 
-/* 模拟设备端口（与 gw/links.json 里的 port 保持一致） */
-#define APP_GW_SIM_PORT       15020U
-
 /* 网关配置目录（VFS 路径，对应当前目录下的 gw/） */
 #define APP_GW_DIR            "/gw"
 
-/* 启动模拟设备 + 网关服务 */
+/* 启动网关服务 */
 int  app_gateway_init(void);
 
-/* 停止网关服务与模拟设备 */
+/* 停止网关服务 */
 void app_gateway_deinit(void);
 
 

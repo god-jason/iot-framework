@@ -2,7 +2,6 @@
  * modbus_test.c - Modbus 流式定帧单元测试
  *
  * 用脚本化的内存流验证 modbus_read_frame / modbus_write_frame：
- *   - TCP：按 MBAP 长度域拼出一整帧；
  *   - RTU：读首字节后按字节间隔（读不到数据即帧尾）截断；
  *   - 写帧：字节原样落到流里。
  */
@@ -147,22 +146,6 @@ void ut_modbus(void)
 {
     tf_begin("modbus/流式定帧");
 
-    /* ---------------- TCP：按 MBAP 长度域组帧 ---------------- */
-    {
-        mock_io_t m;
-        stream_t io;
-        uint8_t frame[8] = { 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x01, 0x03 };
-        uint8_t rx[32];
-        uint32_t len = 0U;
-
-        mock_init(&m, &io, frame, sizeof(frame));
-        TF_CHECK_INT(modbus_read_frame(MODBUS_TCP, &io, rx, sizeof(rx), &len,
-                                       100U, 4U), 0);
-        TF_CHECK_INT(len, sizeof(frame));
-        TF_CHECK(memcmp(rx, frame, sizeof(frame)) == 0);
-        TF_CHECK_INT(m.last_timeout_ms, 100U);  /* 读帧用响应超时 */
-    }
-
     /* ---------------- RTU：读不到后续字节即帧尾 ---------------- */
     {
         mock_io_t m;
@@ -172,7 +155,7 @@ void ut_modbus(void)
         uint32_t len = 0U;
 
         mock_init(&m, &io, frame, sizeof(frame));
-        TF_CHECK_INT(modbus_read_frame(MODBUS_RTU, &io, rx, sizeof(rx), &len,
+        TF_CHECK_INT(modbus_read_frame(&io, rx, sizeof(rx), &len,
                                        100U, 4U), 0);
         TF_CHECK_INT(len, sizeof(frame));
         TF_CHECK(memcmp(rx, frame, sizeof(frame)) == 0);
@@ -188,7 +171,7 @@ void ut_modbus(void)
         uint32_t len = 0U;
 
         mock_init(&m, &io, frame, sizeof(frame));
-        TF_CHECK_INT(modbus_read_frame(MODBUS_RTU, &io, rx, sizeof(rx), &len,
+        TF_CHECK_INT(modbus_read_frame(&io, rx, sizeof(rx), &len,
                                        100U, 4U), MODBUS_ERR_FRAME);
     }
 
@@ -210,7 +193,7 @@ void ut_modbus(void)
         uint8_t rx[8];
         uint32_t len = 0U;
 
-        TF_CHECK_INT(modbus_read_frame(MODBUS_TCP, NULL, rx, sizeof(rx), &len,
+        TF_CHECK_INT(modbus_read_frame(NULL, rx, sizeof(rx), &len,
                                        100U, 4U), MODBUS_ERR_PARAM);
         TF_CHECK_INT(modbus_write_frame(NULL, rx, sizeof(rx)),
                      MODBUS_ERR_PARAM);
@@ -243,7 +226,7 @@ void ut_modbus(void)
 
         n = build_req(1U, MODBUS_FC_READ_HOLDING_REGS, 0x0000U, 2U,
                       NULL, 0U, req);
-        TF_CHECK_INT(modbus_slave_process(MODBUS_RTU, 1U, &iface, req, n,
+        TF_CHECK_INT(modbus_slave_process(1U, &iface, req, n,
                                           rsp, sizeof(rsp), &out_len), 0);
         TF_CHECK_INT((int)out_len, 9);
         TF_CHECK_INT(rsp[0], 1);
@@ -275,7 +258,7 @@ void ut_modbus(void)
         /* FC06：写单个寄存器 0x002A */
         n = build_req(1U, MODBUS_FC_WRITE_SINGLE_REG, 0x0010U, 0x002AU,
                       NULL, 0U, req);
-        TF_CHECK_INT(modbus_slave_process(MODBUS_RTU, 1U, &iface, req, n,
+        TF_CHECK_INT(modbus_slave_process(1U, &iface, req, n,
                                           rsp, sizeof(rsp), &out_len), 0);
         TF_CHECK_INT((int)out_len, 8);
         TF_CHECK_INT(m.w_addr, 0x0010);
@@ -285,7 +268,7 @@ void ut_modbus(void)
         /* FC10：写 2 个寄存器 */
         n = build_req(1U, MODBUS_FC_WRITE_MULTI_REGS, 0x0020U, 2U,
                       w2, sizeof(w2), req);
-        TF_CHECK_INT(modbus_slave_process(MODBUS_RTU, 1U, &iface, req, n,
+        TF_CHECK_INT(modbus_slave_process(1U, &iface, req, n,
                                           rsp, sizeof(rsp), &out_len), 0);
         TF_CHECK_INT((int)out_len, 8);
         TF_CHECK_INT(m.w_addr, 0x0020);
@@ -313,11 +296,11 @@ void ut_modbus(void)
 
         n = build_req(1U, MODBUS_FC_READ_HOLDING_REGS, 0U, 1U, NULL, 0U, req);
         req[n - 1U] ^= 0xFFU;
-        TF_CHECK_INT(modbus_slave_process(MODBUS_RTU, 1U, &iface, req, n,
+        TF_CHECK_INT(modbus_slave_process(1U, &iface, req, n,
                                           rsp, sizeof(rsp), &out_len), -1);
 
         n = build_req(2U, MODBUS_FC_READ_HOLDING_REGS, 0U, 1U, NULL, 0U, req);
-        TF_CHECK_INT(modbus_slave_process(MODBUS_RTU, 1U, &iface, req, n,
+        TF_CHECK_INT(modbus_slave_process(1U, &iface, req, n,
                                           rsp, sizeof(rsp), &out_len), -1);
     }
 
@@ -337,7 +320,7 @@ void ut_modbus(void)
         mock_init(&m, &io, rsp, sizeof(rsp));
 
         memset(&master, 0, sizeof(master));
-        TF_CHECK_INT(modbus_master_init(&master, MODBUS_RTU, 1U, &io, 100U), 0);
+        TF_CHECK_INT(modbus_master_init(&master, 1U, &io, 100U), 0);
         TF_CHECK_INT(modbus_master_read_holding(&master, 0U, 2U, regs), 0);
         TF_CHECK_INT(regs[0], 0x0001);
         TF_CHECK_INT(regs[1], 0x0002);
@@ -355,7 +338,7 @@ void ut_modbus(void)
         uint32_t n;
         uint32_t out_len = 0U;
 
-        modbus_slave_register_init(&s, 1U, MODBUS_RTU);
+        modbus_slave_register_init(&s, 1U);
         TF_CHECK_INT(modbus_slave_map_regs(&s, 0x0000U, data, 4U,
                                            MODBUS_REG_HOLDING), 0);
         n = build_req(1U, MODBUS_FC_READ_HOLDING_REGS, 0x0001U, 2U,

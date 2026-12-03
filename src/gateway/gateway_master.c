@@ -95,15 +95,16 @@ static gateway_master_t *gateway_master_add_impl(const var_t *obj)
         ros_mem_free(m);
         return NULL;
     }
+    if (m->link.kind != GATEWAY_LINK_RTU) {
+        ros_mem_free(m);                /* 已移除 Modbus TCP，仅支持 RTU 链路 */
+        return NULL;
+    }
     m->link.index = (uint8_t)vec_size(&s_masters);
     if (vec_init(&m->devs, sizeof(gateway_dev_t), 4U) != 0) {
         ros_mem_free(m);
         return NULL;
     }
-    (void)modbus_master_init(&m->mb,
-                             (m->link.kind == GATEWAY_LINK_RTU) ? MODBUS_RTU
-                                                           : MODBUS_TCP,
-                             1U, NULL, m->link.timeout_ms);
+    (void)modbus_master_init(&m->mb, 1U, NULL, m->link.timeout_ms);
     if (vec_push(&s_masters, &m) != 0) {
         vec_deinit(&m->devs);
         ros_mem_free(m);
@@ -136,10 +137,7 @@ static int gateway_master_open_all_impl(void)
         }
         opened++;
         /* 链路已就绪：把字节流交给 modbus 主站 */
-        (void)modbus_master_init(&m->mb,
-                                 (m->link.kind == GATEWAY_LINK_RTU) ? MODBUS_RTU
-                                                               : MODBUS_TCP,
-                                 1U, gateway_link_stream(&m->link),
+        (void)modbus_master_init(&m->mb, 1U, gateway_link_stream(&m->link),
                                  m->link.timeout_ms);
         modbus_master_set_gap(&m->mb, m->link.gap_ms);
     }

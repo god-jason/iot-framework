@@ -51,7 +51,7 @@ static hal_uart_t *s_uart;
 static ros_task_t s_task;
 static uint8_t s_stack[MB_TASK_STACK];
 static uint8_t s_rx[MB_RX_MAX];
-static uint8_t s_tx[MODBUS_TCP_MAX_ADU];
+static uint8_t s_tx[MODBUS_RTU_MAX_ADU];
 static uint8_t s_cfg_buf[MB_CFG_BUF_SIZE];
 static const config_item_t *s_cfg_item;     /* s_cfg_buf 当前对应的配置项 */
 
@@ -192,7 +192,7 @@ static void modbus_handle_frame(uint32_t len)
     uint32_t out_len = 0U;
     int rc;
 
-    rc = modbus_slave_process(MODBUS_RTU, s_slave_addr, &s_slave_if,
+    rc = modbus_slave_process(s_slave_addr, &s_slave_if,
                               s_rx, len, s_tx, sizeof(s_tx), &out_len);
     if (rc == 0 && out_len > 0U) {
         (void)hal_uart_transmit(s_uart, s_tx, (size_t)out_len, 1000U);
@@ -242,7 +242,6 @@ void app_modbus_init(void)
         s_slave_addr = 1U;
     }
     s_uart = app_uart_console();
-    (void)modbus_init();
 
     (void)ros_task_create(&s_task, "modbus", MB_TASK_PRIO, modbus_task,
                           s_uart, s_stack, sizeof(s_stack));

@@ -12,23 +12,21 @@
 
 /*
  * 初始化主站并清零统计。
- * 参数：master 主站对象；mode RTU/TCP；address 默认从站地址；io 字节流
+ * 参数：master 主站对象；address 默认从站地址；io 字节流
  *       （可传 NULL，稍后用 modbus_master_set_stream 设置）；timeout_ms 单帧超时。
  * 返回：0 成功；MODBUS_ERR_PARAM 表示 master 为空。
  */
-int modbus_master_init(modbus_master_t *master, modbus_mode_e mode, uint8_t address,
+int modbus_master_init(modbus_master_t *master, uint8_t address,
                        stream_t *io, uint32_t timeout_ms)
 {
     if (master == NULL) {
         return MODBUS_ERR_PARAM;
     }
     memset(master, 0, sizeof(*master));
-    master->mode = mode;
     master->address = address;
     master->io = io;
     master->timeout_ms = timeout_ms;
     master->gap_ms = MODBUS_RTU_GAP_MS;
-    master->transaction_id = 0;
     return 0;
 }
 
@@ -77,8 +75,7 @@ void modbus_master_set_address(modbus_master_t *master, uint8_t address)
  *       数据区长度（可为 NULL）。
  * 返回：0 成功；MODBUS_ERR_PARAM 参数/组帧错误；MODBUS_ERR_TRANSPORT
  *       链路失败；MODBUS_ERR_FRAME 帧非法或响应功能码不匹配；正值从站异常码。
- * 说明：TCP 模式下每次事务递增 transaction_id 并回填到 MBAP 头前两字节；
- *       无论成败都会更新 request_count / error_count。
+ * 说明：无论成败都会更新 request_count / error_count。
  */
 static int master_transact(modbus_master_t *master, uint8_t fc,
                            uint16_t addr, uint16_t qty,
@@ -94,27 +91,21 @@ static int master_transact(modbus_master_t *master, uint8_t fc,
     if (master == NULL || master->io == NULL || resp == NULL) {
         return MODBUS_ERR_PARAM;
     }
-    /* 1) 组帧：写入 RTU 地址/CRC 或 TCP MBAP 头 */
-    if (modbus_build_request(master->mode, master->address, fc, addr, qty,
+    /* 1) 组帧：写入 RTU 地址/CRC */
+    if (modbus_build_request(master->address, fc, addr, qty,
                              wdata, wlen, master->req, sizeof(master->req),
                              &req_len) != 0) {
         return MODBUS_ERR_PARAM;
     }
-    /* 2) TCP 事务号自增并回填 MBAP 前两字节（大端） */
-    if (master->mode == MODBUS_TCP) {
-        master->transaction_id++;
-        master->req[0] = (uint8_t)(master->transaction_id >> 8);
-        master->req[1] = (uint8_t)(master->transaction_id & 0xFF);
-    }
 
     master->request_count++;
-    /* 3) 写出请求帧 */
+    /* 2) 写出请求帧 */
     if (modbus_write_frame(master->io, master->req, req_len) < 0) {
         master->error_count++;
         return MODBUS_ERR_TRANSPORT;
     }
-    /* 4) 读回一帧响应（TCP 按 MBAP 长度域，RTU 按字节间隔） */
-    r = modbus_read_frame(master->mode, master->io, master->rsp,
+    /* 3) 读回一帧响应（RTU 按字节间隔） */
+    r = modbus_read_frame(master->io, master->rsp,
                           sizeof(master->rsp), &rsp_len,
                           master->timeout_ms, master->gap_ms);
     if (r != 0 || rsp_len == 0) {
@@ -122,18 +113,31 @@ static int master_transact(modbus_master_t *master, uint8_t fc,
         return (r != 0) ? r : MODBUS_ERR_TRANSPORT;
     }
 
-    /* 5) 解析响应：CRC/MBAP 校验 + 异常码识别 */
-    r = modbus_parse_response(master->mode, master->rsp, rsp_len, &rfc,
-                              resp, resp_cap, &data_len);
-    if (r > 0) {
-        master->error_count++;
-        return r;                       /* Modbus 异常码 */
+    /* 4) 解析响应：CRC 校验 + 异常码识别（原 parse_response 合入，省一次调用） */
+    {
+        const uint8_t *pdu;
+        uint32_t pdu_len;
+        uint32_t n;
+        uint8_t s;
+
+        if (modbus_unframe_adu(&s, master->rsp, rsp_len, &pdu, &pdu_len) != 0 ||
+            pdu_len < 2U) {
+            master->error_count++;
+            return MODBUS_ERR_FRAME;
+        }
+        rfc = (uint8_t)(pdu[0] & 0x7FU);
+        if ((pdu[0] & 0x80U) != 0U) {
+            master->error_count++;
+            return (int)pdu[1];         /* Modbus 异常码 */
+        }
+        n = pdu_len - 1U;
+        if (n > resp_cap) {
+            n = resp_cap;
+        }
+        memcpy(resp, &pdu[1], n);
+        data_len = n;
     }
-    if (r != 0) {
-        master->error_count++;
-        return MODBUS_ERR_FRAME;
-    }
-    /* 6) 响应功能码必须与请求一致，否则视为错帧 */
+    /* 5) 响应功能码必须与请求一致，否则视为错帧 */
     if (rfc != fc) {
         master->error_count++;
         return MODBUS_ERR_FRAME;
@@ -145,63 +149,46 @@ static int master_transact(modbus_master_t *master, uint8_t fc,
 }
 
 /*
- * 读线圈（FC01）。
- * 参数：master 主站；addr 起始地址；qty 数量（1..2000）；bits 输出打包位缓冲。
- * 返回：0 成功；负值本地错误；正值从站异常码。
- * 说明：响应数据区首字节为字节数，必须等于 ceil(qty/8)。
+ * 读线圈/离散输入通用实现（FC01 / FC02）。
+ * 响应数据区首字节为字节数，必须等于 ceil(qty/8)。
  */
-int modbus_master_read_coils(modbus_master_t *master, uint16_t addr, uint16_t qty,
-                             uint8_t *bits)
+static int master_read_bits(modbus_master_t *master, uint8_t fc,
+                            uint16_t addr, uint16_t qty, uint8_t *bits)
 {
     uint8_t *buf;
-    uint32_t len = 0;
+    uint32_t len = 0U;
     int r;
 
-    if (master == NULL || bits == NULL || qty == 0 || qty > 2000) {
+    if (master == NULL || bits == NULL || qty == 0U || qty > 2000U) {
         return MODBUS_ERR_PARAM;
     }
     buf = master->req;                  /* 请求已发出，复用其缓冲接收数据区 */
-    r = master_transact(master, MODBUS_FC_READ_COILS, addr, qty, NULL, 0,
-                        buf, MODBUS_TCP_MAX_ADU, &len);
+    r = master_transact(master, fc, addr, qty, NULL, 0U,
+                        buf, MODBUS_RTU_MAX_ADU, &len);
     if (r != 0) {
         return r;
     }
     /* 字节数字段与实际数据长度双重校验 */
-    if (len < 1 || buf[0] != (uint8_t)modbus_bits_to_bytes(qty) ||
-        len < 1u + buf[0]) {
+    if (len < 1U || buf[0] != (uint8_t)modbus_bits_to_bytes(qty) ||
+        len < 1U + buf[0]) {
         return MODBUS_ERR_FRAME;
     }
     memcpy(bits, &buf[1], buf[0]);
     return 0;
 }
 
-/*
- * 读离散输入（FC02）。
- * 参数：master 主站；addr 起始地址；qty 数量（1..2000）；bits 输出打包位缓冲。
- * 返回：0 成功；负值本地错误；正值从站异常码。
- */
+/* 读线圈（FC01）。 */
+int modbus_master_read_coils(modbus_master_t *master, uint16_t addr, uint16_t qty,
+                             uint8_t *bits)
+{
+    return master_read_bits(master, MODBUS_FC_READ_COILS, addr, qty, bits);
+}
+
+/* 读离散输入（FC02）。 */
 int modbus_master_read_discrete(modbus_master_t *master, uint16_t addr, uint16_t qty,
                                 uint8_t *bits)
 {
-    uint8_t *buf;
-    uint32_t len = 0;
-    int r;
-
-    if (master == NULL || bits == NULL || qty == 0 || qty > 2000) {
-        return MODBUS_ERR_PARAM;
-    }
-    buf = master->req;
-    r = master_transact(master, MODBUS_FC_READ_DISCRETE_INPUTS, addr, qty,
-                        NULL, 0, buf, MODBUS_TCP_MAX_ADU, &len);
-    if (r != 0) {
-        return r;
-    }
-    if (len < 1 || buf[0] != (uint8_t)modbus_bits_to_bytes(qty) ||
-        len < 1u + buf[0]) {
-        return MODBUS_ERR_FRAME;
-    }
-    memcpy(bits, &buf[1], buf[0]);
-    return 0;
+    return master_read_bits(master, MODBUS_FC_READ_DISCRETE_INPUTS, addr, qty, bits);
 }
 
 /*
@@ -223,7 +210,7 @@ static int master_read_regs(modbus_master_t *master, uint8_t fc,
     }
     buf = master->req;
     r = master_transact(master, fc, addr, qty, NULL, 0,
-                        buf, MODBUS_TCP_MAX_ADU, &len);
+                        buf, MODBUS_RTU_MAX_ADU, &len);
     if (r != 0) {
         return r;
     }
@@ -271,7 +258,7 @@ int modbus_master_write_coil(modbus_master_t *master, uint16_t addr, uint8_t on)
     buf = master->req;
     wdata[0] = on ? 1U : 0U;
     r = master_transact(master, MODBUS_FC_WRITE_SINGLE_COIL, addr, 1, wdata, 1,
-                        buf, MODBUS_TCP_MAX_ADU, &len);
+                        buf, MODBUS_RTU_MAX_ADU, &len);
     if (r != 0) {
         return r;
     }
@@ -302,7 +289,7 @@ int modbus_master_write_reg(modbus_master_t *master, uint16_t addr, uint16_t val
     wdata[0] = (uint8_t)(value >> 8);
     wdata[1] = (uint8_t)(value & 0xFF);
     r = master_transact(master, MODBUS_FC_WRITE_SINGLE_REG, addr, 1, wdata, 2,
-                        buf, MODBUS_TCP_MAX_ADU, &len);
+                        buf, MODBUS_RTU_MAX_ADU, &len);
     if (r != 0) {
         return r;
     }
@@ -333,7 +320,7 @@ int modbus_master_write_coils(modbus_master_t *master, uint16_t addr, uint16_t q
     buf = master->req;
     bytes = (uint16_t)modbus_bits_to_bytes(qty);
     r = master_transact(master, MODBUS_FC_WRITE_MULTI_COILS, addr, qty,
-                        bits, bytes, buf, MODBUS_TCP_MAX_ADU, &len);
+                        bits, bytes, buf, MODBUS_RTU_MAX_ADU, &len);
     if (r != 0) {
         return r;
     }
@@ -369,7 +356,7 @@ int modbus_master_write_regs(modbus_master_t *master, uint16_t addr, uint16_t qt
         modbus_put_be16(&wdata[(uint32_t)i * 2], regs[i]);
     }
     r = master_transact(master, MODBUS_FC_WRITE_MULTI_REGS, addr, qty,
-                        wdata, (uint16_t)(qty * 2), buf, MODBUS_TCP_MAX_ADU, &len);
+                        wdata, (uint16_t)(qty * 2), buf, MODBUS_RTU_MAX_ADU, &len);
     if (r != 0) {
         return r;
     }
