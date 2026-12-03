@@ -27,6 +27,10 @@ typedef struct {
 
     stream_t *io;               /* 字节流（应用提供：net_stream / uart_stream…） */
 
+    /* 事务收发缓冲：放在实例里，避免占用调用方栈（各 260B） */
+    uint8_t req[MODBUS_TCP_MAX_ADU];
+    uint8_t rsp[MODBUS_TCP_MAX_ADU];
+
     /* 统计 */
     uint32_t request_count;     /* 已发起的请求总数 */
     uint32_t error_count;       /* 链路/帧/异常响应累计错误数 */

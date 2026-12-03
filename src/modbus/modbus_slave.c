@@ -40,11 +40,17 @@ static uint32_t slave_pdu(const modbus_slave_if_t *iface,
 {
     uint8_t fc;
     uint16_t addr;
-
-    (void)capacity;
+    /* bits/regs 不会同时使用：合并后单帧栈占用从 506B 降到 256B */
+    union {
+        uint8_t  bits[256];
+        uint16_t regs[125];
+    } buf;
 
     if (pdu_len < 2 || iface == NULL) {
         return 0;
+    }
+    if (capacity < 2U) {
+        return 0;                       /* 至少容纳异常响应 */
     }
     fc = pdu[0];
     addr = modbus_get_be16(&pdu[1]);
@@ -54,126 +60,98 @@ static uint32_t slave_pdu(const modbus_slave_if_t *iface,
     case MODBUS_FC_READ_DISCRETE_INPUTS:
     case MODBUS_FC_READ_HOLDING_REGS:
     case MODBUS_FC_READ_INPUT_REGS: {
-        uint8_t bits[256];
-        uint16_t regs[125];
         uint16_t count;
-        modbus_read_bits_fn rb;
-        modbus_read_regs_fn rr;
-        int ok;
+        uint16_t limit;
+        uint32_t bytes;
+        uint32_t i;
 
         if (pdu_len < 5) {
             return 0;
         }
         /* 请求 PDU 布局：[fc][addr(2)][qty(2)] */
         count = modbus_get_be16(&pdu[3]);
-        /* 规范上限：线圈 2000 位 / 寄存器 125 个。缺这一步时
-         * bits[256]/regs[125] 会被远端报文直接写越界。 */
-        if (count == 0U ||
-            ((fc == MODBUS_FC_READ_COILS) || (fc == MODBUS_FC_READ_DISCRETE_INPUTS)
-                 ? (count > 2000U) : (count > 125U))) {
+        /* 规范上限：线圈 2000 位 / 寄存器 125 个 */
+        limit = ((fc == MODBUS_FC_READ_COILS) ||
+                 (fc == MODBUS_FC_READ_DISCRETE_INPUTS)) ? 2000U : 125U;
+        if (count == 0U || count > limit) {
             return slave_exception(fc, MODBUS_EX_ILLEGAL_DATA_VALUE, out);
         }
 
-        if (fc == MODBUS_FC_READ_COILS) {
-            rb = iface->read_coils;
+        if (fc == MODBUS_FC_READ_COILS ||
+            fc == MODBUS_FC_READ_DISCRETE_INPUTS) {
+            modbus_read_bits_fn rb = (fc == MODBUS_FC_READ_COILS)
+                                         ? iface->read_coils
+                                         : iface->read_discrete;
+
             if (rb == NULL) {
                 return slave_exception(fc, MODBUS_EX_ILLEGAL_FUNCTION, out);
             }
-            ok = rb(addr, count, bits, iface->user);
-            if (ok != 0) {
+            if (rb(addr, count, buf.bits, iface->user) != 0) {
                 return slave_exception(fc, MODBUS_EX_ILLEGAL_DATA_ADDR, out);
             }
-            {
-                uint32_t bytes = modbus_bits_to_bytes(count);
-                uint32_t i;
+            bytes = modbus_bits_to_bytes(count);
+            if (capacity < 2U + bytes) {
+                return 0;
+            }
+            out[0] = fc;
+            out[1] = (uint8_t)bytes;
+            for (i = 0U; i < bytes; i++) {
+                out[2U + i] = buf.bits[i];
+            }
+            return 2U + bytes;
+        }
 
-                out[0] = fc;
-                out[1] = (uint8_t)bytes;
-                for (i = 0; i < bytes; i++) {
-                    out[2 + i] = bits[i];
-                }
-                return 2 + bytes;
-            }
-        } else if (fc == MODBUS_FC_READ_DISCRETE_INPUTS) {
-            rb = iface->read_discrete;
-            if (rb == NULL) {
-                return slave_exception(fc, MODBUS_EX_ILLEGAL_FUNCTION, out);
-            }
-            ok = rb(addr, count, bits, iface->user);
-            if (ok != 0) {
-                return slave_exception(fc, MODBUS_EX_ILLEGAL_DATA_ADDR, out);
-            }
-            {
-                uint32_t bytes = modbus_bits_to_bytes(count);
-                uint32_t i;
+        {
+            modbus_read_regs_fn rr = (fc == MODBUS_FC_READ_HOLDING_REGS)
+                                         ? iface->read_holding
+                                         : iface->read_input;
 
-                out[0] = fc;
-                out[1] = (uint8_t)bytes;
-                for (i = 0; i < bytes; i++) {
-                    out[2 + i] = bits[i];
-                }
-                return 2 + bytes;
-            }
-        } else if (fc == MODBUS_FC_READ_HOLDING_REGS) {
-            rr = iface->read_holding;
             if (rr == NULL) {
                 return slave_exception(fc, MODBUS_EX_ILLEGAL_FUNCTION, out);
             }
-            ok = rr(addr, count, regs, iface->user);
-            if (ok != 0) {
+            if (rr(addr, count, buf.regs, iface->user) != 0) {
                 return slave_exception(fc, MODBUS_EX_ILLEGAL_DATA_ADDR, out);
             }
-            {
-                uint32_t bytes = (uint32_t)count * 2;
-                uint32_t i;
-
-                out[0] = fc;
-                out[1] = (uint8_t)bytes;
-                for (i = 0; i < count; i++) {
-                    modbus_put_be16(&out[2 + i * 2], regs[i]);
-                }
-                return 2 + bytes;
+            bytes = (uint32_t)count * 2U;
+            if (capacity < 2U + bytes) {
+                return 0;
             }
-        } else { /* FC04 */
-            rr = iface->read_input;
-            if (rr == NULL) {
-                return slave_exception(fc, MODBUS_EX_ILLEGAL_FUNCTION, out);
+            out[0] = fc;
+            out[1] = (uint8_t)bytes;
+            for (i = 0U; i < count; i++) {
+                modbus_put_be16(&out[2U + i * 2U], buf.regs[i]);
             }
-            ok = rr(addr, count, regs, iface->user);
-            if (ok != 0) {
-                return slave_exception(fc, MODBUS_EX_ILLEGAL_DATA_ADDR, out);
-            }
-            {
-                uint32_t bytes = (uint32_t)count * 2;
-                uint32_t i;
-
-                out[0] = fc;
-                out[1] = (uint8_t)bytes;
-                for (i = 0; i < count; i++) {
-                    modbus_put_be16(&out[2 + i * 2], regs[i]);
-                }
-                return 2 + bytes;
-            }
+            return 2U + bytes;
         }
     }
 
     case MODBUS_FC_WRITE_SINGLE_COIL:
-    case MODBUS_FC_WRITE_SINGLE_REG: {
-        uint8_t bit;
-        uint16_t reg;
+    case MODBUS_FC_WRITE_SINGLE_REG:
+    {
         int ok;
 
         if (pdu_len < 5) {
             return 0;
         }
+        if (pdu_len > capacity) {
+            return 0;
+        }
         if (fc == MODBUS_FC_WRITE_SINGLE_COIL) {
+            uint8_t bit;
+            uint16_t raw = modbus_get_be16(&pdu[3]);
+
             if (iface->write_coils == NULL) {
                 return slave_exception(fc, MODBUS_EX_ILLEGAL_FUNCTION, out);
             }
-            /* 线圈写值：0xFF00 为 ON，0x0000 为 OFF（其它值按 OFF 容错处理） */
-            bit = (modbus_get_be16(&pdu[3]) == 0xFF00) ? 1 : 0;
+            /* 规范：0xFF00 为 ON，0x0000 为 OFF，其它值非法 */
+            if (raw != 0xFF00U && raw != 0x0000U) {
+                return slave_exception(fc, MODBUS_EX_ILLEGAL_DATA_VALUE, out);
+            }
+            bit = (raw == 0xFF00U) ? 1U : 0U;
             ok = iface->write_coils(addr, &bit, 1, iface->user);
         } else {
+            uint16_t reg;
+
             if (iface->write_regs == NULL) {
                 return slave_exception(fc, MODBUS_EX_ILLEGAL_FUNCTION, out);
             }
@@ -181,7 +159,7 @@ static uint32_t slave_pdu(const modbus_slave_if_t *iface,
             ok = iface->write_regs(addr, &reg, 1, iface->user);
         }
         if (ok != 0) {
-            return slave_exception(fc, MODBUS_EX_ILLEGAL_DATA_VALUE, out);
+            return slave_exception(fc, MODBUS_EX_DEVICE_FAILURE, out);
         }
         memcpy(out, pdu, pdu_len);   /* 写单点：响应回显请求 */
         return pdu_len;
@@ -192,7 +170,6 @@ static uint32_t slave_pdu(const modbus_slave_if_t *iface,
         uint8_t byte_count;
         uint16_t qty2;
         const uint8_t *vals;
-        uint16_t n;
         int ok;
 
         if (pdu_len < 6) {
@@ -202,7 +179,6 @@ static uint32_t slave_pdu(const modbus_slave_if_t *iface,
         qty2 = modbus_get_be16(&pdu[3]);
         byte_count = pdu[5];
         vals = &pdu[6];
-        n = qty2;
 
         if (fc == MODBUS_FC_WRITE_MULTI_COILS) {
             /* 1968 = 246 字节 * 8，保证与响应缓冲容量一致；同时校验实际帧长 */
@@ -214,13 +190,12 @@ static uint32_t slave_pdu(const modbus_slave_if_t *iface,
             if (iface->write_coils == NULL) {
                 return slave_exception(fc, MODBUS_EX_ILLEGAL_FUNCTION, out);
             }
-            ok = iface->write_coils(addr, vals, n, iface->user);
+            ok = iface->write_coils(addr, vals, qty2, iface->user);
         } else {
-            uint16_t regs[123];
-            uint16_t count = (uint16_t)(byte_count / 2);
+            uint16_t count = (uint16_t)(byte_count / 2U);
             uint32_t i;
 
-            /* 上限 123 与栈上 regs[] 容量一致；并校验 byte_count 与帧长 */
+            /* 上限 123 与 regs[] 容量一致；并校验 byte_count 与帧长 */
             if (qty2 == 0U || qty2 > 123U || count != qty2 ||
                 (byte_count & 1U) != 0U ||
                 pdu_len < 6U + (uint32_t)byte_count) {
@@ -229,14 +204,16 @@ static uint32_t slave_pdu(const modbus_slave_if_t *iface,
             if (iface->write_regs == NULL) {
                 return slave_exception(fc, MODBUS_EX_ILLEGAL_FUNCTION, out);
             }
-            for (i = 0; i < count; i++) {
-                regs[i] = modbus_get_be16(&vals[i * 2]);
+            for (i = 0U; i < count; i++) {
+                buf.regs[i] = modbus_get_be16(&vals[i * 2U]);
             }
-            ok = iface->write_regs(addr, regs, count, iface->user);
-            (void)n;
+            ok = iface->write_regs(addr, buf.regs, count, iface->user);
         }
         if (ok != 0) {
-            return slave_exception(fc, MODBUS_EX_ILLEGAL_DATA_VALUE, out);
+            return slave_exception(fc, MODBUS_EX_DEVICE_FAILURE, out);
+        }
+        if (capacity < 5U) {
+            return 0;
         }
         out[0] = fc;
         modbus_put_be16(&out[1], addr);
@@ -263,12 +240,12 @@ int modbus_slave_process(modbus_mode_e mode, uint8_t slave,
     uint8_t s;
     const uint8_t *pdu;
     uint32_t pdu_len;
-    uint8_t resp[MODBUS_TCP_MAX_ADU - MODBUS_TCP_MBAP_LEN];
+    uint32_t off;
+    uint32_t tail;
     uint32_t resp_len;
-    uint32_t total;
     int r;
 
-    if (iface == NULL || out == NULL || out_len == NULL) {
+    if (iface == NULL || adu == NULL || out == NULL || out_len == NULL) {
         return -1;
     }
     r = modbus_unframe_adu(mode, &s, adu, len, &pdu, &pdu_len);
@@ -279,16 +256,33 @@ int modbus_slave_process(modbus_mode_e mode, uint8_t slave,
         return -1;   /* 不是本机地址，不回复 */
     }
 
-    resp_len = slave_pdu(iface, pdu, pdu_len, resp, sizeof(resp));
+    /* PDU 直接写在最终输出帧的数据区：省掉 253B 临时缓冲与一次拷贝 */
+    off = (mode == MODBUS_TCP) ? MODBUS_TCP_MBAP_LEN : 1U;
+    tail = (mode == MODBUS_TCP) ? 0U : 2U;
+    if (capacity < off + tail + 2U) {
+        return -1;                      /* 至少容纳异常响应 */
+    }
+    resp_len = slave_pdu(iface, pdu, pdu_len, out + off,
+                         capacity - off - tail);
     if (resp_len == 0) {
         return -1;
     }
 
-    total = modbus_frame_adu(mode, slave, resp, resp_len, out, capacity);
-    if (total == 0) {
-        return -1;
+    if (mode == MODBUS_TCP) {
+        modbus_put_be16(&out[0], 0x0001);                   /* transaction id */
+        modbus_put_be16(&out[2], 0x0000);                   /* protocol id */
+        modbus_put_be16(&out[4], (uint16_t)(resp_len + 1U));/* unit + PDU */
+        out[6] = slave;                                     /* unit id */
+        *out_len = MODBUS_TCP_MBAP_LEN + resp_len;
+    } else {
+        uint16_t crc;
+
+        out[0] = slave;
+        crc = modbus_crc16(out, 1U + resp_len);
+        out[1U + resp_len] = (uint8_t)(crc & 0xFFU);
+        out[2U + resp_len] = (uint8_t)(crc >> 8);
+        *out_len = 1U + resp_len + 2U;
     }
-    *out_len = total;
     return 0;
 }
 
@@ -542,6 +536,9 @@ static uint32_t map_pdu(modbus_slave_t *slave, const uint8_t *pdu, uint32_t pdu_
     if (pdu_len < 2) {
         return 0;
     }
+    if (capacity < 2U) {
+        return 0;                       /* 至少容纳异常响应 */
+    }
     fc = pdu[0];
     addr = modbus_get_be16(&pdu[1]);
 
@@ -573,10 +570,10 @@ static uint32_t map_pdu(modbus_slave_t *slave, const uint8_t *pdu, uint32_t pdu_
         out[1] = (uint8_t)bytes;
         memset(&out[2], 0, bytes);
         while (done < qty) {
-            uint16_t chunk = (uint16_t)((qty - done) > 256
-                                        ? 256 : (qty - done));
+            uint16_t chunk = (uint16_t)((qty - done) > 64
+                                        ? 64 : (qty - done));
             uint16_t i;
-            uint16_t values[256];
+            uint16_t values[64];
 
             if (map_read_values(range, (uint16_t)(addr + done), chunk,
                                 values) != 0) {
@@ -647,6 +644,9 @@ static uint32_t map_pdu(modbus_slave_t *slave, const uint8_t *pdu, uint32_t pdu_
         if (map_write_values(range, addr, 1, &value) != 0) {
             return map_exception(slave, fc, MODBUS_EX_DEVICE_FAILURE, out);
         }
+        if (capacity < 5U) {
+            return 0;
+        }
         memcpy(out, pdu, 5);
         return 5;
     }
@@ -664,6 +664,9 @@ static uint32_t map_pdu(modbus_slave_t *slave, const uint8_t *pdu, uint32_t pdu_
         }
         if (map_write_values(range, addr, 1, &value) != 0) {
             return map_exception(slave, fc, MODBUS_EX_DEVICE_FAILURE, out);
+        }
+        if (capacity < 5U) {
+            return 0;
         }
         memcpy(out, pdu, 5);
         return 5;
@@ -707,6 +710,9 @@ static uint32_t map_pdu(modbus_slave_t *slave, const uint8_t *pdu, uint32_t pdu_
             }
             done = (uint16_t)(done + chunk);
         }
+        if (capacity < 5U) {
+            return 0;
+        }
         out[0] = fc;
         modbus_put_be16(&out[1], addr);
         modbus_put_be16(&out[3], qty);
@@ -749,6 +755,9 @@ static uint32_t map_pdu(modbus_slave_t *slave, const uint8_t *pdu, uint32_t pdu_
             }
             done = (uint16_t)(done + chunk);
         }
+        if (capacity < 5U) {
+            return 0;
+        }
         out[0] = fc;
         modbus_put_be16(&out[1], addr);
         modbus_put_be16(&out[3], qty);
@@ -773,9 +782,9 @@ int modbus_slave_poll(modbus_slave_t *slave, const uint8_t *in, uint32_t in_len,
     uint8_t addr;
     const uint8_t *pdu;
     uint32_t pdu_len;
-    uint8_t resp[MODBUS_TCP_MAX_ADU - MODBUS_TCP_MBAP_LEN];
+    uint32_t off;
+    uint32_t tail;
     uint32_t resp_len;
-    uint32_t total;
     int r;
 
     if (slave == NULL || in == NULL || out == NULL || out_len == NULL) {
@@ -790,7 +799,14 @@ int modbus_slave_poll(modbus_slave_t *slave, const uint8_t *in, uint32_t in_len,
     }
 
     slave->request_count++;
-    resp_len = map_pdu(slave, pdu, pdu_len, resp, sizeof(resp));
+    off = (slave->mode == MODBUS_TCP) ? MODBUS_TCP_MBAP_LEN : 1U;
+    tail = (slave->mode == MODBUS_TCP) ? 0U : 2U;
+    if (out_capacity < off + tail + 2U) {
+        return MODBUS_ERR_PARAM;
+    }
+    /* PDU 直接写在最终输出帧的数据区，省掉临时缓冲与一次拷贝 */
+    resp_len = map_pdu(slave, pdu, pdu_len, out + off,
+                       out_capacity - off - tail);
     if (resp_len == 0) {
         return MODBUS_ERR_FRAME;
     }
@@ -800,12 +816,21 @@ int modbus_slave_poll(modbus_slave_t *slave, const uint8_t *in, uint32_t in_len,
         return 0;
     }
 
-    total = modbus_frame_adu(slave->mode, slave->address, resp, resp_len,
-                             out, out_capacity);
-    if (total == 0) {
-        return MODBUS_ERR_PARAM;
+    if (slave->mode == MODBUS_TCP) {
+        modbus_put_be16(&out[0], 0x0001);                   /* transaction id */
+        modbus_put_be16(&out[2], 0x0000);                   /* protocol id */
+        modbus_put_be16(&out[4], (uint16_t)(resp_len + 1U));/* unit + PDU */
+        out[6] = slave->address;                            /* unit id */
+        *out_len = MODBUS_TCP_MBAP_LEN + resp_len;
+    } else {
+        uint16_t crc;
+
+        out[0] = slave->address;
+        crc = modbus_crc16(out, 1U + resp_len);
+        out[1U + resp_len] = (uint8_t)(crc & 0xFFU);
+        out[2U + resp_len] = (uint8_t)(crc >> 8);
+        *out_len = 1U + resp_len + 2U;
     }
-    *out_len = total;
     return 0;
 }
 

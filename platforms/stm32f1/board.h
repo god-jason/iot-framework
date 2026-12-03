@@ -25,7 +25,7 @@ void board_init(void);
 
 /* 固件入口参数（platforms/stm32/stm32_main.c 使用） */
 #define BOARD_NAME              "stm32f1xx"
-#define BOARD_APP_VECTOR_BASE   0x08013000U     /* App 区基址（OTA 区在 0x08006000） */
+#define BOARD_APP_VECTOR_BASE   0x08006000U     /* App 区基址（OTA 区在 0x08013000） */
 #define BOARD_BLINK_STACK_SIZE  256U            /* 心跳任务仅翻转 LED，256B 足够 */
 #define BOARD_APP_STACK_SIZE    1024U           /* app 任务含 sched/命令注册，需较深调用栈 */
 

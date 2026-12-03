@@ -2,8 +2,9 @@
  * app_ml307.c - STM32F103CBT6 的 ML307(4G) 模组初始化
  *
  * UART2(PA2/PA3) 连接 ML307R 模组。本文件只负责初始化：
- *   AT 引擎 -> 模组握手 -> PDP 激活 -> net 后端注册。
- * 不包含任何演示/测试命令，业务侧在初始化成功后直接使用 ml307/net 接口。
+ *   AT 引擎 -> 模组握手 -> PDP 激活。
+ * 当前固件只用原生 MQTT（AT+MQTTCONN），不启用 src/net 的 TCP/UDP
+ * 后端，因此不调用 net_init()：其 URC 注册与 socket 表一并裁剪。
  */
 
 #include "app_ml307.h"
@@ -12,7 +13,6 @@
 #include "ros.h"
 #include "at.h"
 #include "ml307.h"
-#include "net.h"
 
 #include <string.h>
 
@@ -49,12 +49,9 @@ int app_ml307_init(void)
         return -1;
     }
     ros_puts("ml307: ready");
-    /* 激活 PDP；模组可能已激活而返回错误，忽略继续 */
+    /* 激活 PDP；模组可能已激活而返回错误，忽略继续。
+     * 不做 net_init()：本固件只用 MQTT，不需要 net 的 socket/URC 后端。 */
     (void)ml307_network_connect(NULL);
-    if (net_init() != NET_OK) {
-        ros_puts("net: init failed");
-        return -1;
-    }
     s_ready = true;
     return 0;
 }

@@ -72,10 +72,11 @@ int fkv_super_write(fkv_t *fs, uint32_t index, const fkv_super_t *sb)
     return (memcmp(&check, &tmp, FKV_SUPER_SIZE) == 0) ? FKV_OK : FKV_ERR_IO;
 }
 
-/* ============================== 分区扫描 ============================== */
+/* ============================== 日志遍历 ============================== */
 
-int fkv_region_scan(fkv_t *fs, uint32_t index, uint8_t verify_crc,
-                     uint32_t *write_off, uint32_t *count, uint32_t *max_seq)
+int fkv_walk(fkv_t *fs, uint32_t index, uint8_t verify_crc,
+             fkv_scan_cb_t cb, void *ctx,
+             uint32_t *write_off, uint32_t *count, uint32_t *max_seq)
 {
     uint32_t base = fkv_region_addr(fs, index);
     uint32_t off = FKV_SUPER_SIZE;
@@ -106,7 +107,7 @@ int fkv_region_scan(fkv_t *fs, uint32_t index, uint8_t verify_crc,
         }
         rc = fkv_rec_committed(fs, base + off, &hdr);
         if (rc != FKV_OK) {
-            broken = 1U;                /* 未提交的半成品：本区不再追加 */
+            broken = 1U;                /* 未提交的半成品：到此为止 */
             break;
         }
         if (verify_crc != 0U) {
@@ -118,6 +119,12 @@ int fkv_region_scan(fkv_t *fs, uint32_t index, uint8_t verify_crc,
         n++;
         if (hdr.sequence > seq) {
             seq = hdr.sequence;
+        }
+        if (cb != NULL) {
+            rc = cb(fs, &hdr, base + off, ctx);
+            if (rc != FKV_OK) {
+                return rc;
+            }
         }
         off += total;
     }
@@ -259,7 +266,7 @@ int fkv_mount(fkv_t *fs)
     fs->generation = sb[pick].generation;
     fs->write_off = FKV_SUPER_SIZE;
 
-    rc[0] = fkv_region_scan(fs, pick, 0U, &write_off, &count, &max_seq);
+    rc[0] = fkv_walk(fs, pick, 0U, NULL, NULL, &write_off, &count, &max_seq);
     if (rc[0] != FKV_OK) {
         return rc[0];
     }
@@ -329,7 +336,7 @@ int fkv_check(fkv_t *fs)
         return FKV_ERR_STATE;
     }
 
-    rc = fkv_region_scan(fs, fs->active, 1U, &write_off, &count, &max_seq);
+    rc = fkv_walk(fs, fs->active, 1U, NULL, NULL, &write_off, &count, &max_seq);
     return rc;
 }
 

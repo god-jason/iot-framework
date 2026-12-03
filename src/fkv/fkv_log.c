@@ -214,47 +214,6 @@ int fkv_rec_write(fkv_t *fs, uint32_t base, uint32_t *off, uint32_t key,
     return FKV_OK;
 }
 
-/* ============================== 日志扫描 ============================== */
-
-int fkv_scan(fkv_t *fs, fkv_scan_cb_t cb, void *ctx)
-{
-    uint32_t base = fkv_region_addr(fs, fs->active);
-    uint32_t off = FKV_SUPER_SIZE;
-
-    while (off + FKV_REC_HDR_SIZE + FKV_COMMIT_SIZE <= fs->write_off) {
-        fkv_rec_hdr_t hdr;
-        uint32_t total;
-        int rc;
-
-        rc = fkv_dev_read(fs, base + off, &hdr, FKV_REC_HDR_SIZE);
-        if (rc != FKV_OK) {
-            return rc;
-        }
-        if (hdr.magic == FKV_ERASED_U32) {
-            break;                      /* 空尾 */
-        }
-        if (!fkv_hdr_sane(fs, &hdr)) {
-            break;                      /* 损坏：日志到此为止 */
-        }
-        total = fkv_rec_size(fs, hdr.length);
-        if (off + total > fs->region_size) {
-            break;
-        }
-        rc = fkv_rec_committed(fs, base + off, &hdr);
-        if (rc != FKV_OK) {
-            break;                      /* 未提交的半成品 */
-        }
-        if (cb != NULL) {
-            rc = cb(fs, &hdr, base + off, ctx);
-            if (rc != FKV_OK) {
-                return rc;
-            }
-        }
-        off += total;
-    }
-    return FKV_OK;
-}
-
 /* ============================== 追加与空间 ============================== */
 
 int fkv_append(fkv_t *fs, uint32_t key, uint8_t flags,

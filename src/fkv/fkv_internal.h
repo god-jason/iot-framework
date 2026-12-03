@@ -150,10 +150,18 @@ int fkv_rec_committed(fkv_t *fs, uint32_t rec_addr, const fkv_rec_hdr_t *hdr);
 int fkv_rec_valid(fkv_t *fs, uint32_t rec_addr, const fkv_rec_hdr_t *hdr);
 
 /*
- * 扫描活动分区的记录日志。
+ * 通用日志遍历（fkv_scan / fkv_region_scan 的统一实现）。
+ *   index      : 分区号 0/1
+ *   verify_crc : 非 0 时逐条校验 Payload CRC，失败返回 FKV_ERR_CORRUPT
+ *   cb         : 可空；返回非 FKV_OK 时立即中止并原样返回
+ *   write_off  : 可空；输出下一条记录可追加偏移（遇到损坏/半成品为 region_size）
+ *   count      : 可空；输出有效记录数
+ *   max_seq    : 可空；输出最大序号
  * 只返回结构合法且已提交的记录；遇到空尾/损坏尾部即停止。
  */
-int fkv_scan(fkv_t *fs, fkv_scan_cb_t cb, void *ctx);
+int fkv_walk(fkv_t *fs, uint32_t index, uint8_t verify_crc,
+             fkv_scan_cb_t cb, void *ctx,
+             uint32_t *write_off, uint32_t *count, uint32_t *max_seq);
 
 /* 追加一条记录到活动区（必要时触发分区滚动），并更新实例状态 */
 int fkv_append(fkv_t *fs, uint32_t key, uint8_t flags,
@@ -166,13 +174,6 @@ int fkv_ensure_space(fkv_t *fs, uint32_t need);
 
 int fkv_super_read(fkv_t *fs, uint32_t index, fkv_super_t *sb);
 int fkv_super_write(fkv_t *fs, uint32_t index, const fkv_super_t *sb);
-
-/*
- * 扫描指定分区，输出可追加偏移、记录数、最大序号。
- * verify_crc 非 0 时逐条校验 CRC（挂载时为 0，fkv_check 时为 1）。
- */
-int fkv_region_scan(fkv_t *fs, uint32_t index, uint8_t verify_crc,
-                     uint32_t *write_off, uint32_t *count, uint32_t *max_seq);
 
 /* 把活动区的有效记录搬到另一分区并提交（SUPER 最后写），随后擦除旧区 */
 int fkv_compact(fkv_t *fs);

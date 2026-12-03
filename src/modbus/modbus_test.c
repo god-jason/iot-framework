@@ -74,6 +74,75 @@ static void mock_init(mock_io_t *m, stream_t *io, const uint8_t *data,
     io->user = m;
 }
 
+/* 构造 RTU 请求：slave+fc+addr+字段+CRC。单点写把 value 放在 qty 参数。 */
+static uint32_t build_req(uint8_t slave, uint8_t fc, uint16_t addr, uint16_t qty,
+                          const uint8_t *data, uint16_t data_len, uint8_t *adu)
+{
+    uint32_t n = 0;
+    uint16_t crc;
+
+    adu[n++] = slave;
+    adu[n++] = fc;
+    adu[n++] = (uint8_t)(addr >> 8);
+    adu[n++] = (uint8_t)addr;
+    if (fc == MODBUS_FC_WRITE_SINGLE_COIL || fc == MODBUS_FC_WRITE_SINGLE_REG) {
+        adu[n++] = (uint8_t)(qty >> 8);
+        adu[n++] = (uint8_t)qty;
+    } else {
+        adu[n++] = (uint8_t)(qty >> 8);
+        adu[n++] = (uint8_t)qty;
+        if (fc == MODBUS_FC_WRITE_MULTI_COILS ||
+            fc == MODBUS_FC_WRITE_MULTI_REGS) {
+            adu[n++] = (uint8_t)data_len;
+            if (data_len > 0U) {
+                memcpy(&adu[n], data, data_len);
+                n += data_len;
+            }
+        }
+    }
+    crc = modbus_crc16(adu, n);
+    adu[n++] = (uint8_t)(crc & 0xFF);
+    adu[n++] = (uint8_t)(crc >> 8);
+    return n;
+}
+
+typedef struct {
+    uint16_t regs[4];
+    uint16_t w_addr;
+    uint16_t w_qty;
+    uint16_t w_vals[4];
+} slave_mock_t;
+
+static int sm_read_holding(uint16_t addr, uint16_t qty, uint16_t *regs,
+                           void *user)
+{
+    slave_mock_t *m = (slave_mock_t *)user;
+    uint16_t i;
+
+    (void)addr;
+    if (qty > 4U) {
+        return -1;
+    }
+    for (i = 0U; i < qty; i++) {
+        regs[i] = m->regs[i];
+    }
+    return 0;
+}
+
+static int sm_write_regs(uint16_t addr, const uint16_t *regs, uint16_t qty,
+                         void *user)
+{
+    slave_mock_t *m = (slave_mock_t *)user;
+    uint16_t i;
+
+    m->w_addr = addr;
+    m->w_qty = qty;
+    for (i = 0U; i < qty && i < 4U; i++) {
+        m->w_vals[i] = regs[i];
+    }
+    return 0;
+}
+
 void ut_modbus(void)
 {
     tf_begin("modbus/流式定帧");
@@ -145,6 +214,164 @@ void ut_modbus(void)
                                        100U, 4U), MODBUS_ERR_PARAM);
         TF_CHECK_INT(modbus_write_frame(NULL, rx, sizeof(rx)),
                      MODBUS_ERR_PARAM);
+    }
+
+    /* ---------------- CRC 已知向量 ---------------- */
+    {
+        static const uint8_t vec[6] = { 0x01, 0x03, 0x00, 0x00, 0x00, 0x01 };
+
+        TF_CHECK_INT(modbus_crc16(vec, 6U), 0x0A84);
+    }
+
+    /* ---------------- 从站 FC03 ---------------- */
+    {
+        slave_mock_t m;
+        modbus_slave_if_t iface;
+        uint8_t req[16];
+        uint8_t rsp[64];
+        uint32_t n;
+        uint32_t out_len = 0U;
+        uint16_t crc;
+
+        memset(&m, 0, sizeof(m));
+        m.regs[0] = 0x1234U;
+        m.regs[1] = 0x5678U;
+        memset(&iface, 0, sizeof(iface));
+        iface.read_holding = sm_read_holding;
+        iface.write_regs = sm_write_regs;
+        iface.user = &m;
+
+        n = build_req(1U, MODBUS_FC_READ_HOLDING_REGS, 0x0000U, 2U,
+                      NULL, 0U, req);
+        TF_CHECK_INT(modbus_slave_process(MODBUS_RTU, 1U, &iface, req, n,
+                                          rsp, sizeof(rsp), &out_len), 0);
+        TF_CHECK_INT((int)out_len, 9);
+        TF_CHECK_INT(rsp[0], 1);
+        TF_CHECK_INT(rsp[1], MODBUS_FC_READ_HOLDING_REGS);
+        TF_CHECK_INT(rsp[2], 4);
+        TF_CHECK_INT(modbus_get_be16(&rsp[3]), 0x1234);
+        TF_CHECK_INT(modbus_get_be16(&rsp[5]), 0x5678);
+        crc = modbus_crc16(rsp, out_len - 2U);
+        TF_CHECK_INT(rsp[out_len - 2U], (int)(crc & 0xFFU));
+        TF_CHECK_INT(rsp[out_len - 1U], (int)(crc >> 8));
+    }
+
+    /* ---------------- 从站 FC06 / FC10 ---------------- */
+    {
+        slave_mock_t m;
+        modbus_slave_if_t iface;
+        uint8_t req[32];
+        uint8_t rsp[64];
+        const uint8_t w2[4] = { 0x00, 0x01, 0x00, 0x02 };
+        uint32_t n;
+        uint32_t out_len = 0U;
+
+        memset(&m, 0, sizeof(m));
+        memset(&iface, 0, sizeof(iface));
+        iface.read_holding = sm_read_holding;
+        iface.write_regs = sm_write_regs;
+        iface.user = &m;
+
+        /* FC06：写单个寄存器 0x002A */
+        n = build_req(1U, MODBUS_FC_WRITE_SINGLE_REG, 0x0010U, 0x002AU,
+                      NULL, 0U, req);
+        TF_CHECK_INT(modbus_slave_process(MODBUS_RTU, 1U, &iface, req, n,
+                                          rsp, sizeof(rsp), &out_len), 0);
+        TF_CHECK_INT((int)out_len, 8);
+        TF_CHECK_INT(m.w_addr, 0x0010);
+        TF_CHECK_INT(m.w_qty, 1);
+        TF_CHECK_INT(m.w_vals[0], 0x002A);
+
+        /* FC10：写 2 个寄存器 */
+        n = build_req(1U, MODBUS_FC_WRITE_MULTI_REGS, 0x0020U, 2U,
+                      w2, sizeof(w2), req);
+        TF_CHECK_INT(modbus_slave_process(MODBUS_RTU, 1U, &iface, req, n,
+                                          rsp, sizeof(rsp), &out_len), 0);
+        TF_CHECK_INT((int)out_len, 8);
+        TF_CHECK_INT(m.w_addr, 0x0020);
+        TF_CHECK_INT(m.w_qty, 2);
+        TF_CHECK_INT(m.w_vals[0], 1);
+        TF_CHECK_INT(m.w_vals[1], 2);
+        TF_CHECK_INT(rsp[1], MODBUS_FC_WRITE_MULTI_REGS);
+        TF_CHECK_INT(modbus_get_be16(&rsp[2]), 0x0020);
+        TF_CHECK_INT(modbus_get_be16(&rsp[4]), 2);
+    }
+
+    /* ---------------- 从站：坏 CRC / 非本机地址 ---------------- */
+    {
+        slave_mock_t m;
+        modbus_slave_if_t iface;
+        uint8_t req[16];
+        uint8_t rsp[32];
+        uint32_t n;
+        uint32_t out_len = 0U;
+
+        memset(&m, 0, sizeof(m));
+        memset(&iface, 0, sizeof(iface));
+        iface.read_holding = sm_read_holding;
+        iface.user = &m;
+
+        n = build_req(1U, MODBUS_FC_READ_HOLDING_REGS, 0U, 1U, NULL, 0U, req);
+        req[n - 1U] ^= 0xFFU;
+        TF_CHECK_INT(modbus_slave_process(MODBUS_RTU, 1U, &iface, req, n,
+                                          rsp, sizeof(rsp), &out_len), -1);
+
+        n = build_req(2U, MODBUS_FC_READ_HOLDING_REGS, 0U, 1U, NULL, 0U, req);
+        TF_CHECK_INT(modbus_slave_process(MODBUS_RTU, 1U, &iface, req, n,
+                                          rsp, sizeof(rsp), &out_len), -1);
+    }
+
+    /* ---------------- 主站事务（RTU） ---------------- */
+    {
+        modbus_master_t master;
+        mock_io_t m;
+        stream_t io;
+        uint8_t rsp[9] = { 0x01, 0x03, 0x04, 0x00, 0x01, 0x00, 0x02,
+                           0x00, 0x00 };
+        uint16_t regs[2] = { 0, 0 };
+        uint16_t crc;
+
+        crc = modbus_crc16(rsp, 7U);
+        rsp[7] = (uint8_t)(crc & 0xFFU);
+        rsp[8] = (uint8_t)(crc >> 8);
+        mock_init(&m, &io, rsp, sizeof(rsp));
+
+        memset(&master, 0, sizeof(master));
+        TF_CHECK_INT(modbus_master_init(&master, MODBUS_RTU, 1U, &io, 100U), 0);
+        TF_CHECK_INT(modbus_master_read_holding(&master, 0U, 2U, regs), 0);
+        TF_CHECK_INT(regs[0], 0x0001);
+        TF_CHECK_INT(regs[1], 0x0002);
+        TF_CHECK_INT(m.tx_len, 8);
+        TF_CHECK_INT(m.tx[0], 1);
+        TF_CHECK_INT(m.tx[1], MODBUS_FC_READ_HOLDING_REGS);
+    }
+
+    /* ---------------- 映射式从站 ---------------- */
+    {
+        modbus_slave_t s;
+        uint16_t data[4] = { 0x1111U, 0x2222U, 0x3333U, 0x4444U };
+        uint8_t req[16];
+        uint8_t rsp[64];
+        uint32_t n;
+        uint32_t out_len = 0U;
+
+        modbus_slave_register_init(&s, 1U, MODBUS_RTU);
+        TF_CHECK_INT(modbus_slave_map_regs(&s, 0x0000U, data, 4U,
+                                           MODBUS_REG_HOLDING), 0);
+        n = build_req(1U, MODBUS_FC_READ_HOLDING_REGS, 0x0001U, 2U,
+                      NULL, 0U, req);
+        TF_CHECK_INT(modbus_slave_poll(&s, req, n, rsp, sizeof(rsp),
+                                       &out_len), 0);
+        TF_CHECK_INT((int)out_len, 9);
+        TF_CHECK_INT(modbus_get_be16(&rsp[3]), 0x2222);
+        TF_CHECK_INT(modbus_get_be16(&rsp[5]), 0x3333);
+
+        n = build_req(1U, MODBUS_FC_WRITE_SINGLE_REG, 0x0002U, 0xABCDU,
+                      NULL, 0U, req);
+        TF_CHECK_INT(modbus_slave_poll(&s, req, n, rsp, sizeof(rsp),
+                                       &out_len), 0);
+        TF_CHECK_INT(data[2], 0xABCD);
+        vec_deinit(&s.ranges);
     }
 
     tf_end();

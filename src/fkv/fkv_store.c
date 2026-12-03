@@ -75,7 +75,7 @@ int fkv_build_latest(fkv_t *fs, uint32_t *live_count)
     memset(s_slots, 0, sizeof(s_slots));
     c.count = 0U;
 
-    rc = fkv_scan(fs, latest_cb, &c);
+    rc = fkv_walk(fs, fs->active, 0U, latest_cb, &c, NULL, NULL, NULL);
     if (rc != FKV_OK) {
         return rc;
     }
@@ -124,7 +124,7 @@ static int key_find(fkv_t *fs, uint32_t key, key_ctx_t *out)
 
     memset(out, 0, sizeof(*out));
     out->key = key;
-    rc = fkv_scan(fs, key_cb, out);
+    rc = fkv_walk(fs, fs->active, 0U, key_cb, out, NULL, NULL, NULL);
     if (rc != FKV_OK) {
         return rc;
     }
@@ -352,7 +352,7 @@ int fkv_compact(fkv_t *fs)
     memset(&c, 0, sizeof(c));
     c.target = target;
     c.off = FKV_SUPER_SIZE;
-    rc = fkv_scan(fs, copy_cb, &c);
+    rc = fkv_walk(fs, fs->active, 0U, copy_cb, &c, NULL, NULL, NULL);
     if (rc != FKV_OK) {
         return rc;                      /* 目标区无 SUPER，掉电同样安全 */
     }

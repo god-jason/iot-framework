@@ -41,7 +41,7 @@
 /* RTU 帧间隔：9600bps 下 3.5 字符约 4ms，取 5ms */
 #define MB_FRAME_GAP_MS         5U
 #define MB_RX_MAX               256U
-#define MB_TASK_STACK           1280U
+#define MB_TASK_STACK           1024U
 #define MB_TASK_PRIO            3U
 
 /* ---------------- 内部状态 ---------------- */
