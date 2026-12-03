@@ -1,20 +1,16 @@
 [
   {
     "id": "meter-1",
-    "sn": "SN0001",
-    "name": "演示电表1",
-    "product_id": "demo-meter",
+    "pid": 1,
     "link_id": "tcp-1",
     "address": "1",
-    "period_ms": 2000
+    "interval": 2000
   },
   {
     "id": "meter-2",
-    "sn": "SN0002",
-    "name": "演示电表2",
-    "product_id": "demo-meter",
+    "pid": 1,
     "link_id": "tcp-1",
     "address": "2",
-    "period_ms": 3000
+    "interval": 3000
   }
 ]

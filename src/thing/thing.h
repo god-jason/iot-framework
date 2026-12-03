@@ -40,10 +40,7 @@ extern "C" {
 #define THING_UNIT_MAX 16U
 #endif
 
-/* 模型字段裁剪（默认关闭；需要元数据/事件/服务的构建显式置 1 开启） */
-#ifndef THING_ENABLE_META
-#define THING_ENABLE_META 0
-#endif
+/* 模型字段裁剪（默认关闭；需要事件/服务的构建显式置 1 开启） */
 #ifndef THING_ENABLE_EVENT
 #define THING_ENABLE_EVENT 0
 #endif
@@ -74,7 +71,7 @@ typedef enum {
     THING_FMT_BCD
 } thing_fmt_t;
 
-/* 平台数据类型（元数据，编解码不依赖） */
+/* 平台数据类型（事件/服务参数使用，编解码不依赖） */
 typedef enum {
     THING_DT_UNKNOWN = 0,
     THING_DT_BOOL,
@@ -83,13 +80,6 @@ typedef enum {
     THING_DT_STRING,
     THING_DT_ENUM
 } thing_dtype_t;
-
-/* 访问模式 */
-typedef enum {
-    THING_MODE_R = 0,
-    THING_MODE_W,
-    THING_MODE_RW
-} thing_mode_t;
 
 /* 事件类型（对齐 src/master/MQTT.md：info / alert / fault） */
 typedef enum {
@@ -108,44 +98,32 @@ typedef enum {
 extern const st_enum_t thing_reg_enum;
 extern const st_enum_t thing_fmt_enum;
 extern const st_enum_t thing_dtype_enum;
-extern const st_enum_t thing_mode_enum;
 extern const st_enum_t thing_event_enum;
 
 /*
  * 属性定义。
- *   type/mode  平台侧元数据（bool/int/float/string/enum、r/w/rw），可裁剪；
  *   register_type/address/format/little_endian/bit  二进制寄存器映射；
  *   rate/correct         工程值 = 原始值 * rate + correct；
  *   poller               所属读取块下标，运行期由使用方计算（0xFFFF = 未分配）。
+ *
+ * 字段统一用 16 位存储：自然 2 字节对齐，结构体内无填充。
  */
-#if THING_ENABLE_META
-#define THING_PROPERTY_META_FIELDS(X) \
-    X(string,  name, "", THING_NAME_MAX) \
-    X(string,  unit, "", THING_UNIT_MAX) \
-    X(enum8,   type, &thing_dtype_enum) \
-    X(enum8,   mode, &thing_mode_enum)
-#else
-#define THING_PROPERTY_META_FIELDS(X)
-#endif
-
 #define THING_PROPERTY_FIELDS(X) \
     X(string,  key, "", THING_KEY_MAX) \
-    THING_PROPERTY_META_FIELDS(X) \
-    X(enum8,   register_type, &thing_reg_enum) \
+    X(enum16,  register_type, &thing_reg_enum) \
     X(uint16,  address, 0) \
-    X(enum8,   format, &thing_fmt_enum) \
-    X(bool,    little_endian, false) \
+    X(enum16,  format, &thing_fmt_enum) \
+    X(uint16,  little_endian, 0) \
     X(float32, rate, 1.0f) \
     X(float32, correct, 0.0f) \
-    X(uint8,   bit, 0) \
-    X(uint8,   precision, 0) \
+    X(uint16,  bit, 0) \
+    X(uint16,  precision, 0) \
     X(float32, min, 0.0f) \
     X(float32, max, 0.0f) \
-    X(bool,    has_range, false) \
+    X(uint16,  has_range, 0) \
     X(uint16,  poller, 0xFFFF)
 STRUCT_DEFINE(thing_property_t, THING_PROPERTY_FIELDS)
 #undef THING_PROPERTY_FIELDS
-#undef THING_PROPERTY_META_FIELDS
 
 #if THING_ENABLE_EVENT || THING_ENABLE_SERVICE
 /* 事件 / 服务参数（非寄存器，仅描述数据语义） */
@@ -153,8 +131,8 @@ STRUCT_DEFINE(thing_property_t, THING_PROPERTY_FIELDS)
     X(string, key, "", THING_KEY_MAX) \
     X(string, name, "", THING_NAME_MAX) \
     X(string, unit, "", THING_UNIT_MAX) \
-    X(enum8,  type, &thing_dtype_enum) \
-    X(uint8,  precision, 0)
+    X(enum16, type, &thing_dtype_enum) \
+    X(uint16, precision, 0)
 STRUCT_DEFINE(thing_param_t, THING_PARAM_FIELDS)
 #undef THING_PARAM_FIELDS
 #endif
@@ -163,7 +141,7 @@ STRUCT_DEFINE(thing_param_t, THING_PARAM_FIELDS)
 /* 事件定义 */
 #define THING_EVENT_FIELDS(X) \
     X(string,  name, "", THING_KEY_MAX) \
-    X(enum8,   type, &thing_event_enum) \
+    X(enum16,  type, &thing_event_enum) \
     X(vec_obj, params, thing_param_t)
 STRUCT_DEFINE(thing_event_t, THING_EVENT_FIELDS)
 #undef THING_EVENT_FIELDS
@@ -185,24 +163,16 @@ STRUCT_DEFINE(thing_service_t, THING_SERVICE_FIELDS)
 #define THING_MODEL_SERVICE_FIELD(X)
 #endif
 
-#if THING_ENABLE_META
-#define THING_MODEL_META_FIELD(X) X(string, name, "", THING_NAME_MAX)
-#else
-#define THING_MODEL_META_FIELD(X)
-#endif
-
 /* 物模型定义（可持久化部分） */
 #define THING_MODEL_FIELDS(X) \
     X(string,  id, "", THING_ID_MAX) \
-    THING_MODEL_META_FIELD(X) \
     X(string,  protocol, "modbus", 16) \
-    X(uint8,   refs, 0) \
+    X(uint16,  refs, 0) \
     X(vec_obj, properties, thing_property_t) \
     THING_MODEL_EVENT_FIELD(X) \
     THING_MODEL_SERVICE_FIELD(X)
 STRUCT_DEFINE(thing_model_t, THING_MODEL_FIELDS)
 #undef THING_MODEL_FIELDS
-#undef THING_MODEL_META_FIELD
 #undef THING_MODEL_EVENT_FIELD
 #undef THING_MODEL_SERVICE_FIELD
 
@@ -212,7 +182,7 @@ STRUCT_DEFINE(thing_model_t, THING_MODEL_FIELDS)
  * 从 JSON 文本加载模型定义（直接 STRUCT_FROM_JSON，描述表驱动）。
  *
  * 兼容旧物模型 schema（address / format / little_endian 等字符串写法）：
- *   - register_type/type/mode/format 走枚举名字表；
+ *   - register_type/format 走枚举名字表；
  *   - address 支持 "H12"/"0x1F" 等整数文本（由 struct_json 处理）。
  * 成功返回 0，失败返回 -1；model 会被重置（可重复调用）。
  */

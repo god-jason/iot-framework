@@ -40,6 +40,16 @@ bool strconv_to_uint64(const char *s, uint64_t *out);
 bool strconv_to_float(const char *s, float *out);
 bool strconv_to_double(const char *s, double *out);
 
+/*
+ * 宽松解析 64 位整数文本（用于模型/配置中的字符串数值）：
+ *   - 允许首尾空白；
+ *   - 可选寄存器类型前缀 H/I/C/D（忽略，前缀后仍按十进制）；
+ *   - 十进制允许 +/-，十六进制 0x/0X 不接受符号；
+ *   - 输出符号与绝对值，可覆盖 INT64_MIN。
+ * 成功返回 true；非法字符或溢出返回 false。
+ */
+bool strconv_parse_int64(const char *s, bool *neg, uint64_t *mag);
+
 /* ------------------------------ 值 -> 字符串 ------------------------------ */
 
 int strconv_from_bool(char *buf, uint32_t cap, bool v);

@@ -4,7 +4,7 @@
  * 流程：
  *   app_gateway_init()
  *     -> gateway_init(dir) + gateway_load() + gateway_start()
- *          读取 <dir>/links.json、devices.json、{product_id}.json
+ *          读取 <dir>/links.json、devices.json、{pid}.json
  *          建立连接、周期轮询采集、按配置上报
  *
  * 注意：Modbus 库已改为 RTU-only，原本机 Modbus TCP 模拟设备已移除；
@@ -107,7 +107,7 @@ static int gw_devices_loader(void *user)
     return GATEWAY_OK;
 }
 
-/* model_loader：读 <dir>/{product_id}.json；同 product_id 已加载时复用 */
+/* model_loader：读 <dir>/{pid}.json；同一 key 已加载时复用 */
 static gateway_model_t *gw_model_loader(const char *product_id, void *user)
 {
     gw_load_ctx_t *ctx = (gw_load_ctx_t *)user;

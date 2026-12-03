@@ -39,7 +39,7 @@ static void gateway_poll_device_impl(gateway_dev_t *dev)
     bool any_ok = false;
     uint32_t period;
 
-    if (dev == NULL || dev->disabled || dev->model == NULL) {
+    if (dev == NULL || dev->base.disabled || dev->model == NULL) {
         return;
     }
     m = dev->model;
@@ -59,7 +59,7 @@ static void gateway_poll_device_impl(gateway_dev_t *dev)
         }
         memset(regs, 0, sizeof(regs));
         memset(bits, 0, sizeof(bits));
-        rc = gateway_master_read(master, dev->addr, p->reg, p->addr, p->len, regs,
+        rc = gateway_master_read(master, dev->base.address, p->reg, p->addr, p->len, regs,
                             bits);
         if (rc != 0) {
             master->errors++;
@@ -100,15 +100,15 @@ static void gateway_poll_device_impl(gateway_dev_t *dev)
         dev->fail++;
         gateway_dev_values_mark_bad(dev);
         dev->online = false;
-        period = dev->period_ms << ((dev->fail > 4U) ? 4U : dev->fail);
-        if (period > dev->period_ms * 16U) {
-            period = dev->period_ms * 16U;
+        period = (uint32_t)dev->base.interval << ((dev->fail > 4U) ? 4U : dev->fail);
+        if (period > (uint32_t)dev->base.interval * 16U) {
+            period = (uint32_t)dev->base.interval * 16U;
         }
     } else {
         dev->fail = 0U;
         dev->online = true;
         dev->last_ok = ros_tick_get();
-        period = dev->period_ms;
+        period = dev->base.interval;
     }
     dev->next_due = ros_tick_get() + period;
 }
@@ -146,7 +146,7 @@ static int gateway_poll_run_impl(const char *dev_id)
             if (dev == NULL) {
                 continue;
             }
-            if (dev_id != NULL && strcmp(dev->id, dev_id) != 0) {
+            if (dev_id != NULL && strcmp(dev->base.id, dev_id) != 0) {
                 continue;
             }
             found = true;
@@ -183,7 +183,7 @@ static void gateway_poll_mark_dirty_impl(const char *dev_id, bool force)
             if (dev == NULL) {
                 continue;
             }
-            if (dev_id != NULL && strcmp(dev->id, dev_id) != 0) {
+            if (dev_id != NULL && strcmp(dev->base.id, dev_id) != 0) {
                 continue;
             }
             map_iter_begin(&dev->values, &it);
@@ -227,11 +227,11 @@ static uint32_t next_due_device(char *buf, uint32_t cap)
         for (k = 0U; k < vec_size(&m->devs); k++) {
             gateway_dev_t *dev = (gateway_dev_t *)vec_at(&m->devs, k);
 
-            if (dev == NULL || dev->disabled) {
+            if (dev == NULL || dev->base.disabled) {
                 continue;
             }
             if ((int32_t)(now - dev->next_due) >= 0) {
-                str_copy(buf, cap, dev->id);
+                str_copy(buf, cap, dev->base.id);
                 return 1U;
             }
         }
@@ -254,7 +254,7 @@ static void poll_device_by_id(const char *dev_id)
         for (k = 0U; k < vec_size(&m->devs); k++) {
             gateway_dev_t *dev = (gateway_dev_t *)vec_at(&m->devs, k);
 
-            if (dev == NULL || strcmp(dev->id, dev_id) != 0) {
+            if (dev == NULL || strcmp(dev->base.id, dev_id) != 0) {
                 continue;
             }
             gateway_poll_device(dev);
@@ -356,7 +356,7 @@ static int gateway_poll_status_impl(char *buf, uint32_t cap)
         }
         x = str_printf(buf + n, cap - (uint32_t)n,
                        "  [m%u] %-10s %-9s devs=%u polls=%u err=%u\n",
-                       (unsigned)i, m->id, m->link.protocol,
+                       (unsigned)i, m->id, m->link.base.protocol,
                        (unsigned)vec_size(&m->devs), (unsigned)m->polls,
                        (unsigned)m->errors);
         if (x < 0) {
@@ -371,9 +371,10 @@ static int gateway_poll_status_impl(char *buf, uint32_t cap)
                 continue;
             }
             y = str_printf(buf + n, cap - (uint32_t)n,
-                           "       %-12s product=%-12s addr=%u values=%u "
+                           "       %-12s pid=%u addr=%u values=%u "
                            "polls=%u err=%u %s\n",
-                           d->id, d->product_id, (unsigned)d->addr,
+                           d->base.id, (unsigned)d->base.pid,
+                           (unsigned)d->base.address,
                            (unsigned)d->value_count, (unsigned)d->polls,
                            (unsigned)d->errors,
                            d->online ? "online" : "offline");

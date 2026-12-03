@@ -44,7 +44,7 @@ const st_enum_t thing_fmt_enum = {
     s_fmt_items, (uint16_t)(sizeof(s_fmt_items) / sizeof(s_fmt_items[0]))
 };
 
-#if THING_ENABLE_META || THING_ENABLE_EVENT || THING_ENABLE_SERVICE
+#if THING_ENABLE_EVENT || THING_ENABLE_SERVICE
 static const st_enum_item_t s_dtype_items[] = {
     { "bool", THING_DT_BOOL },
     { "boolean", THING_DT_BOOL },
@@ -57,18 +57,6 @@ static const st_enum_item_t s_dtype_items[] = {
 };
 const st_enum_t thing_dtype_enum = {
     s_dtype_items, (uint16_t)(sizeof(s_dtype_items) / sizeof(s_dtype_items[0]))
-};
-#endif
-
-#if THING_ENABLE_META
-static const st_enum_item_t s_mode_items[] = {
-    { "r", THING_MODE_R },
-    { "w", THING_MODE_W },
-    { "rw", THING_MODE_RW },
-    { "wr", THING_MODE_RW },
-};
-const st_enum_t thing_mode_enum = {
-    s_mode_items, (uint16_t)(sizeof(s_mode_items) / sizeof(s_mode_items[0]))
 };
 #endif
 

@@ -113,8 +113,28 @@ static bool var_read_i64(const var_t *v, int64_t *out)
         return double_to_i64((double)v->value.f32, out);
     case VAR_FLOAT64:
         return double_to_i64(v->value.f64, out);
-    case VAR_STRING:
-        return strconv_to_int64(v->value.s, out);
+    case VAR_STRING: {
+        bool neg;
+        uint64_t mag;
+
+        if (!strconv_parse_int64(v->value.s, &neg, &mag)) {
+            return false;
+        }
+        if (neg) {
+            if (mag > (uint64_t)INT64_MAX + 1U) {
+                return false;
+            }
+            *out = (mag == (uint64_t)INT64_MAX + 1U)
+                       ? INT64_MIN
+                       : -(int64_t)mag;
+        } else {
+            if (mag > (uint64_t)INT64_MAX) {
+                return false;
+            }
+            *out = (int64_t)mag;
+        }
+        return true;
+    }
     default:
         return false;
     }
@@ -170,8 +190,17 @@ static bool var_read_u64(const var_t *v, uint64_t *out)
         return double_to_u64((double)v->value.f32, out);
     case VAR_FLOAT64:
         return double_to_u64(v->value.f64, out);
-    case VAR_STRING:
-        return strconv_to_uint64(v->value.s, out);
+    case VAR_STRING: {
+        bool neg;
+        uint64_t mag;
+
+        if (!strconv_parse_int64(v->value.s, &neg, &mag) ||
+            (neg && mag != 0U)) {
+            return false;
+        }
+        *out = mag;
+        return true;
+    }
     default:
         return false;
     }

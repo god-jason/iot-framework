@@ -5,7 +5,7 @@
  * app_gateway.h - STM32F407VE 采集网关 JSON loader
  *
  * 与 apps/shell/app_gateway.c 等价：
- *   - 读 VFS 下 <dir>/links.json、devices.json、{product_id}.json
+ *   - 读 VFS 下 <dir>/links.json、devices.json、{pid}.json
  *   - 通过 gateway_register_*_loader 注册到核心层
  *
  * f407ve 由 gateway_cmd（gw load/start）触发网关运行，

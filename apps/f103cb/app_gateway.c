@@ -49,10 +49,10 @@ typedef struct {
 
 typedef struct {
     char     id[16];
-    char     product_id[GATEWAY_ID_MAX];
+    uint16_t pid;
     char     link_id[16];
     uint8_t  address;
-    uint32_t period_ms;
+    uint16_t interval;
 } gw_device_bin_t;
 
 typedef struct {
@@ -164,7 +164,7 @@ static int gw_devices_loader(void *user)
         (void)var_init(&obj);
         (void)var_object_new(&obj);
         v_put_str(&obj, "id", db->id);
-        v_put_str(&obj, "product_id", db->product_id);
+        v_put_u16(&obj, "pid", db->pid);
         v_put_str(&obj, "link_id", db->link_id);
 
         /* address: var_string, 支持 "H1"/"1" 等写法，gateway_dev_add 自己 parse */
@@ -174,8 +174,8 @@ static int gw_devices_loader(void *user)
             v_put_str(&obj, "address", addr_str);
         }
 
-        if (db->period_ms > 0U) {
-            v_put_u32(&obj, "period_ms", db->period_ms);
+        if (db->interval > 0U) {
+            v_put_u16(&obj, "interval", db->interval);
         }
 
         if (gateway_dev_add(m, &obj) == NULL) {
@@ -210,8 +210,8 @@ static gateway_model_t *gw_model_loader(const char *product_id, void *user)
         return NULL;
     }
 
-    /* product_id -> KV key 映射：m1->CFG6, m2->CFG7, m3->CFG8, ... */
-    if (!strconv_to_uint(product_id, &key) || key > 3U) {
+    /* pid（十进制字符串）-> KV key 映射：1->CFG6, 2->CFG7, 3->CFG8 */
+    if (!strconv_to_uint(product_id, &key) || key < 1U || key > 3U) {
         return NULL;
     }
     key = APP_CFG_KEY_GW_MODEL + key - 1U;

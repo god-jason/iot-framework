@@ -4,7 +4,7 @@
 /*
  * app_gateway.h - PC Shell 的采集网关服务
  *
- * 网关服务读取 <dir>/links.json、devices.json、{product_id}.json，
+ * 网关服务读取 <dir>/links.json、devices.json、{pid}.json，
  * 建立连接、按周期轮询采集、并按配置上报。
  *
  * 注意：Modbus 库已改为 RTU-only，原本机 Modbus TCP 模拟设备已移除；
@@ -13,7 +13,7 @@
  * 配置文件放在当前工作目录（由 app_fs.c 挂载到 VFS 根 "/"),例如：
  *   ./gw/links.json
  *   ./gw/devices.json
- *   ./gw/demo-meter.json
+ *   ./gw/1.json
  *
  * 命令：
  *   gws start [dir]   启动网关服务（默认目录 /gw）

@@ -118,6 +118,20 @@ void ut_var(void)
 
     var_set_string(&v, "123");
     TF_CHECK(var_to_int32(&v, &i32) && i32 == 123);
+    var_set_string(&v, "0x7B");
+    TF_CHECK(var_to_int32(&v, &i32) && i32 == 123);
+    var_set_string(&v, "H0012");
+    TF_CHECK(var_to_int32(&v, &i32) && i32 == 12);
+    var_set_string(&v, " -12 ");
+    TF_CHECK(var_to_int32(&v, &i32) && i32 == -12);
+    var_set_string(&v, "-0x10");
+    TF_CHECK(!var_to_int32(&v, &i32));          /* 十六进制不接受符号 */
+    var_set_string(&v, "12abc");
+    TF_CHECK(!var_to_int32(&v, &i32));
+    var_set_string(&v, "-1");
+    TF_CHECK(!var_to_uint32(&v, &u32));
+    var_set_string(&v, "-9223372036854775808");
+    TF_CHECK(var_to_int64(&v, &i64) && i64 == INT64_MIN);
     var_set_string(&v, "true");
     TF_CHECK(var_to_bool(&v, &b) && b);
     var_set_string(&v, "0");

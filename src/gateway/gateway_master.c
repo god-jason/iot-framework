@@ -95,7 +95,7 @@ static gateway_master_t *gateway_master_add_impl(const var_t *obj)
         ros_mem_free(m);
         return NULL;
     }
-    if (m->link.kind != GATEWAY_LINK_RTU) {
+    if (m->link.base.kind != GATEWAY_LINK_RTU) {
         ros_mem_free(m);                /* 已移除 Modbus TCP，仅支持 RTU 链路 */
         return NULL;
     }
@@ -104,13 +104,13 @@ static gateway_master_t *gateway_master_add_impl(const var_t *obj)
         ros_mem_free(m);
         return NULL;
     }
-    (void)modbus_master_init(&m->mb, 1U, NULL, m->link.timeout_ms);
+    (void)modbus_master_init(&m->mb, 1U, NULL, m->link.base.timeout_ms);
     if (vec_push(&s_masters, &m) != 0) {
         vec_deinit(&m->devs);
         ros_mem_free(m);
         return NULL;
     }
-    str_copy(m->id, sizeof(m->id), m->link.id);
+    str_copy(m->id, sizeof(m->id), m->link.base.id);
     return m;
 }
 
@@ -138,8 +138,8 @@ static int gateway_master_open_all_impl(void)
         opened++;
         /* 链路已就绪：把字节流交给 modbus 主站 */
         (void)modbus_master_init(&m->mb, 1U, gateway_link_stream(&m->link),
-                                 m->link.timeout_ms);
-        modbus_master_set_gap(&m->mb, m->link.gap_ms);
+                                 m->link.base.timeout_ms);
+        modbus_master_set_gap(&m->mb, m->link.base.gap_ms);
     }
     /* 允许部分成功：只有全部链路都失败才算错误 */
     if (failed > 0U && opened == 0U) {

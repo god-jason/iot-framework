@@ -24,12 +24,12 @@
  *
  *   devices_cfg_t [1B count] + N × {
  *                  [16B id]
- *                  [48B product_id]
+ *                  [2B  pid]
  *                  [16B link_id]
  *                  [1B  address]
- *                  [4B  period_ms] }
+ *                  [2B  interval] }
  *
- *   model_cfg_t   [16B product_id]
+ *   model_cfg_t   [16B model id]
  *                 [2B  prop_count] + M × {
  *                  [32B key]
  *                  [1B  reg]

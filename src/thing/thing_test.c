@@ -21,7 +21,7 @@ static const char S_MODEL[] =
     "\"register_type\":\"coil\",\"address\":\"H12\",\"format\":\"uint16\",\"bit\":1},"
     "{\"key\":\"voltage\",\"type\":\"float\",\"mode\":\"r\","
     "\"register_type\":\"input_register\",\"address\":\"0x1F\","
-    "\"format\":\"float32\",\"little_endian\":true}"
+    "\"format\":\"float32\",\"little_endian\":1}"
     "],"
     "\"events\":["
     "{\"name\":\"alarm\",\"type\":\"alert\",\"params\":["
@@ -73,16 +73,11 @@ static void test_model(void)
     memset(&def, 0, sizeof(def));
     TF_CHECK(load_model(S_MODEL, &def));
     TF_CHECK_STR(def.id, "m-test");
-    TF_CHECK_STR(def.name, "演示电表");
     TF_CHECK_STR(def.protocol, "modbus");
     TF_CHECK_INT(vec_size(&def.properties), 3);       /* 空 key 被跳过 */
 
     p = (const thing_property_t *)vec_at(&def.properties, 0U);
     TF_CHECK_STR(p->key, "temperature");
-    TF_CHECK_STR(p->name, "温度");
-    TF_CHECK_STR(p->unit, "C");
-    TF_CHECK_INT(p->type, THING_DT_FLOAT);
-    TF_CHECK_INT(p->mode, THING_MODE_R);
     TF_CHECK_INT(p->register_type, THING_REG_HOLDING);
     TF_CHECK_INT(p->address, 0);
     TF_CHECK_INT(p->format, THING_FMT_I16);
@@ -91,8 +86,6 @@ static void test_model(void)
 
     p = (const thing_property_t *)vec_at(&def.properties, 1U);
     TF_CHECK_STR(p->key, "relay");
-    TF_CHECK_INT(p->type, THING_DT_BOOL);
-    TF_CHECK_INT(p->mode, THING_MODE_RW);
     TF_CHECK_INT(p->register_type, THING_REG_COIL);
     TF_CHECK_INT(p->address, 12);                   /* "H12" 前缀被剥离 */
     TF_CHECK_INT(p->bit, 1);

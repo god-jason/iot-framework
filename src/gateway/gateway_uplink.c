@@ -147,7 +147,7 @@ static int gateway_uplink_report_impl(bool force)
             uint16_t off = 0U;
             bool any = false;
 
-            if (dev == NULL || dev->disabled || dev->value_count == 0U ||
+            if (dev == NULL || dev->base.disabled || dev->value_count == 0U ||
                 dev->model == NULL) {
                 continue;
             }
@@ -166,7 +166,7 @@ static int gateway_uplink_report_impl(bool force)
                     break;
                 }
                 (void)str_printf(topic, sizeof(topic),
-                                 "$thing/%s/property/report", dev->id);
+                                 "$thing/%s/property/report", dev->base.id);
                 if (master_publish_topic(topic, payload, (uint32_t)len) != 0) {
                     return sent;
                 }
@@ -216,7 +216,7 @@ static void reply_status(const master_msg_t *msg)
                 const gateway_dev_t *d = (const gateway_dev_t *)vec_at(&m->devs, k);
 
                 if (d != NULL) {
-                    (void)var_object_put_int32(&devs, d->id,
+                    (void)var_object_put_int32(&devs, d->base.id,
                                                d->online ? 1 : 0);
                 }
             }

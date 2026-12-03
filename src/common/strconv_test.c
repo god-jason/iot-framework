@@ -40,6 +40,26 @@ void ut_strconv(void)
     TF_CHECK(!strconv_to_uint64(" 1", &u64));
     tf_end();
 
+    tf_begin("strconv/宽松整数文本");
+    {
+        bool neg = false;
+        uint64_t mag = 0U;
+
+        TF_CHECK(strconv_parse_int64("123", &neg, &mag) && !neg && mag == 123U);
+        TF_CHECK(strconv_parse_int64(" -12 ", &neg, &mag) && neg && mag == 12U);
+        TF_CHECK(strconv_parse_int64("0x7B", &neg, &mag) && !neg && mag == 123U);
+        TF_CHECK(strconv_parse_int64("H0012", &neg, &mag) && !neg && mag == 12U);
+        TF_CHECK(strconv_parse_int64("I3", &neg, &mag) && !neg && mag == 3U);
+        TF_CHECK(strconv_parse_int64("+7", &neg, &mag) && !neg && mag == 7U);
+        TF_CHECK(!strconv_parse_int64("-0x10", &neg, &mag));
+        TF_CHECK(!strconv_parse_int64("0x", &neg, &mag));
+        TF_CHECK(!strconv_parse_int64("12abc", &neg, &mag));
+        TF_CHECK(!strconv_parse_int64("H", &neg, &mag));
+        TF_CHECK(!strconv_parse_int64("", &neg, &mag));
+        TF_CHECK(!strconv_parse_int64(NULL, &neg, &mag));
+    }
+    tf_end();
+
     tf_begin("strconv/解析浮点");
     TF_CHECK(strconv_to_float("3.5", &f) && f > 3.49f && f < 3.51f);
     TF_CHECK(strconv_to_float("-1.5", &f) && f > -1.51f && f < -1.49f);

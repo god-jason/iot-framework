@@ -17,6 +17,7 @@
 
 #include "ros_io.h"
 #include "var.h"
+#include "struct.h"
 #include "net_stream.h"
 #include "uart_stream.h"
 #include "gateway_config.h"
@@ -31,21 +32,28 @@ typedef enum {
     GATEWAY_LINK_RTU = 1
 } gateway_link_kind_t;
 
-typedef struct gateway_link {
-    uint8_t  index;                       /* 在主站表中的下标 */
-    char     id[GATEWAY_ID_MAX];
-    char     protocol[16];                /* modbus-tcp / modbus-rtu */
-    char     host[GATEWAY_NAME_MAX];
-    uint16_t port;
-    char     uart[GATEWAY_UART_MAX];
-    uint32_t baud;
-    uint8_t  data_bits;                   /* 数据位：7 / 8 */
-    char     parity;                      /* N / E / O */
-    uint8_t  stop;                        /* 1 / 2 */
-    uint32_t timeout_ms;                  /* 单事务超时 */
-    uint32_t gap_ms;                      /* RTU 帧间隔（3.5T），按波特率推算 */
+/* 链路配置（可持久化/JSON 映射部分） */
+#define LINK_BASE_FIELDS(X) \
+    X(uint8,  kind, 0) \
+    X(string, id, "", GATEWAY_ID_MAX) \
+    X(string, protocol, "modbus-rtu", 16) \
+    X(string, host, "127.0.0.1", GATEWAY_NAME_MAX) \
+    X(uint16, port, 502) \
+    X(string, uart, "uart2", GATEWAY_UART_MAX) \
+    X(uint32, baud, 9600) \
+    X(uint8,  data_bits, 8) \
+    X(string, parity, "N", 2) \
+    X(uint8,  stop, 1) \
+    X(uint32, timeout_ms, GATEWAY_DEFAULT_TIMEOUT) \
+    X(uint32, gap_ms, 0)
+STRUCT_DEFINE(link_base_t, LINK_BASE_FIELDS)
+#undef LINK_BASE_FIELDS
 
-    uint8_t  kind;                        /* gateway_link_kind_t */
+/* 链路：配置 + 运行期字节流/统计 */
+typedef struct gateway_link {
+    link_base_t base;                     /* kind/id/protocol/host/port/uart/... */
+
+    uint8_t  index;                       /* 在主站表中的下标 */
     bool     opened;
 
     /* 底层字节流：TCP 用 net_stream，串口用 uart_stream */

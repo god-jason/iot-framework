@@ -18,23 +18,19 @@
 #include "gateway_config.h"
 #include "gateway_thing.h"
 #include "gateway_master.h"      /* gateway_master_t（设备归属主站） */
+#include "device.h"              /* device_t / devices_t */
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-typedef struct gateway_dev {
-    char     id[GATEWAY_ID_MAX];
-    char     name[GATEWAY_NAME_MAX];
-    char     sn[GATEWAY_ID_MAX];
-    char     product_id[GATEWAY_ID_MAX];   /* 产品 id（物模型文件名） */
-    uint8_t  addr;                        /* Modbus 从站地址 */
-    bool     disabled;
-    uint32_t period_ms;                   /* 采集周期 */
+/* 设备：实体 + 运行期状态（主站/模型/值表） */
+typedef struct gateway_device {
+    device_t base;                    /* pid/address/disabled/interval/id/extra */
 
-    gateway_master_t       *master;        /* 所属主站（总线访问用） */
-    gateway_model_t       *model;         /* 共享物模型 */
-    map_t             values;             /* key -> gateway_value_t* */
+    gateway_master_t *master;              /* 所属主站（总线访问用） */
+    gateway_model_t  *model;               /* 共享物模型 */
+    map_t             values;              /* key -> gateway_value_t* */
     uint16_t          value_count;
 
     /* 运行期 */
@@ -44,7 +40,10 @@ typedef struct gateway_dev {
     uint32_t last_ok;
     uint32_t polls;
     uint32_t errors;
-} gateway_dev_t;
+} gateway_device_t;
+
+/* 旧接口名保持不变 */
+typedef gateway_device_t gateway_dev_t;
 
 /* 解析 devices[] 元素并追加到主站，返回设备指针（下一次 push 后失效） */
 gateway_dev_t *gateway_dev_add(gateway_master_t *m, const var_t *obj);

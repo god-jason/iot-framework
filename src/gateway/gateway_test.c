@@ -23,9 +23,9 @@ static const char S_LINKS[] =
 
 static const char S_DEVICES[] =
     "["
-    "{\"id\":\"dev-1\",\"name\":\"电表\",\"product_id\":\"m1\","
-    "\"link_id\":\"rtu-1\",\"address\":\"1\",\"period_ms\":1000},"
-    "{\"id\":\"dev-2\",\"name\":\"温控\",\"product_id\":\"m2\","
+    "{\"id\":\"dev-1\",\"pid\":1,"
+    "\"link_id\":\"rtu-1\",\"address\":\"1\",\"interval\":1000},"
+    "{\"id\":\"dev-2\",\"pid\":2,"
     "\"link_id\":\"rtu-1\",\"address\":\"H2\"}"
     "]";
 
@@ -41,7 +41,7 @@ static const char S_MODEL1[] =
     "\"format\":\"uint16\",\"rate\":0.1},"
     "{\"key\":\"voltage\",\"type\":\"float\",\"precision\":3,"
     "\"register_type\":\"holding_register\",\"address\":\"2\","
-    "\"format\":\"float32\",\"little_endian\":true},"
+    "\"format\":\"float32\",\"little_endian\":1},"
     "{\"key\":\"relay\",\"type\":\"bool\","
     "\"register_type\":\"holding_register\",\"address\":\"0\","
     "\"format\":\"uint16\",\"bit\":2}"
@@ -103,18 +103,18 @@ static void load_all(void)
     /* 3) 物模型 + 绑定 */
     var_init(&root);
     TF_CHECK(var_from_json_ex(S_MODEL1, &root, sb, sizeof(sb)));
-    TF_CHECK(gateway_model_from_var("m1", &root) != NULL);
+    TF_CHECK(gateway_model_from_var("1", &root) != NULL);
     var_free(&root);
 
     var_init(&root);
     TF_CHECK(var_from_json_ex(S_MODEL2, &root, sb, sizeof(sb)));
-    TF_CHECK(gateway_model_from_var("m2", &root) != NULL);
+    TF_CHECK(gateway_model_from_var("2", &root) != NULL);
     var_free(&root);
 
     TF_CHECK_INT(gateway_dev_bind(gateway_dev_find("dev-1"),
-                                  gateway_model_find("m1")), GATEWAY_OK);
+                                  gateway_model_find("1")), GATEWAY_OK);
     TF_CHECK_INT(gateway_dev_bind(gateway_dev_find("dev-2"),
-                                  gateway_model_find("m2")), GATEWAY_OK);
+                                  gateway_model_find("2")), GATEWAY_OK);
 }
 
 void ut_gateway(void)
@@ -138,7 +138,7 @@ void ut_gateway(void)
     TF_CHECK_INT(gateway_master_count(), 1);
     m = gateway_master_at(0U);
     TF_CHECK(m != NULL);
-    TF_CHECK_INT(m->link.kind, GATEWAY_LINK_RTU);
+    TF_CHECK_INT(m->link.base.kind, GATEWAY_LINK_RTU);
     TF_CHECK_INT(vec_size(&m->devs), 2);
     TF_CHECK_INT(gateway_model_count(), 2);
     TF_CHECK_INT(gateway_report_period_ms(), 30000);
@@ -146,9 +146,9 @@ void ut_gateway(void)
 
     d1 = gateway_find_dev("dev-1");
     TF_CHECK(d1 != NULL);
-    TF_CHECK_INT(d1->addr, 1);
-    TF_CHECK_INT(d1->period_ms, 1000);
-    TF_CHECK_STR(d1->product_id, "m1");
+    TF_CHECK_INT(d1->base.address, 1);
+    TF_CHECK_INT(d1->base.interval, 1000);
+    TF_CHECK_INT(d1->base.pid, 1);
     TF_CHECK(d1->master == m);
 
     m1 = d1->model;
@@ -159,7 +159,7 @@ void ut_gateway(void)
 
     d2 = gateway_find_dev("dev-2");
     TF_CHECK(d2 != NULL);
-    TF_CHECK_INT(d2->addr, 2);                    /* "H2" 前缀被剥离 */
+    TF_CHECK_INT(d2->base.address, 2);            /* "H2" 前缀被剥离 */
     m2 = d2->model;
     TF_CHECK(m2 != NULL);
     TF_CHECK_INT(vec_size(&m2->pollers), 2);      /* 10,11 合并 + 20 独立 */
@@ -415,10 +415,10 @@ static void conc_load_entry(void *arg)
 
         var_init(&root);
         if (var_from_json_ex(S_MODEL1, &root, sb, sizeof(sb))) {
-            (void)gateway_model_from_var("m1", &root);
+            (void)gateway_model_from_var("1", &root);
             var_free(&root);
             (void)gateway_dev_bind(gateway_dev_find("dev-1"),
-                                   gateway_model_find("m1"));
+                                   gateway_model_find("1"));
         }
 
         s_load_runs++;

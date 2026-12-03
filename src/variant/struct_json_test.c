@@ -531,13 +531,22 @@ static void test_enum(void)
                                        "{\"mode\":2}", 0U), ST_OK);
     TF_CHECK_INT(c.mode, MODE_MANUAL);
 
-    /* 未知名字 / int8 越界 */
+    /* 未知名字取该宽度最大值；数字字符串直接赋值 */
     TF_CHECK_INT(struct_json_from_text(st_enum_cfg_t_desc(), &c,
-                                       "{\"mode\":\"unknown\"}", 0U),
-                 ST_ERR_RANGE);
+                                       "{\"mode\":\"unknown\"}", 0U), ST_OK);
+    TF_CHECK_INT(c.mode, INT32_MAX);
+    TF_CHECK_INT(struct_json_from_text(st_enum_cfg_t_desc(), &c,
+                                       "{\"level\":\"nope\"}", 0U), ST_OK);
+    TF_CHECK_INT(c.level, INT8_MAX);
+    TF_CHECK_INT(struct_json_from_text(st_enum_cfg_t_desc(), &c,
+                                       "{\"code\":\"nope\"}", 0U), ST_OK);
+    TF_CHECK_INT(c.code, INT16_MAX);
     TF_CHECK_INT(struct_json_from_text(st_enum_cfg_t_desc(), &c,
                                        "{\"level\":\"bad\"}", 0U),
-                 ST_ERR_RANGE);
+                 ST_ERR_RANGE);        /* 已知名字但超出 int8 */
+    TF_CHECK_INT(struct_json_from_text(st_enum_cfg_t_desc(), &c,
+                                       "{\"mode\":\"2\"}", 0U), ST_OK);
+    TF_CHECK_INT(c.mode, MODE_MANUAL);
 
     /* 输出：已知值用名字，未定义值回退数字 */
     c.mode = MODE_AUTO;

@@ -86,7 +86,7 @@ int gateway_link_parse(gateway_link_t *link, const var_t *obj)
     if (s == NULL) {
         return GATEWAY_ERR_JSON;
     }
-    str_copy(link->id, sizeof(link->id), s);
+    str_copy(link->base.id, sizeof(link->base.id), s);
 
     /*
      * 类型：type = "tcp" | "serial"（缺省时回退旧写法 protocol =
@@ -98,44 +98,45 @@ int gateway_link_parse(gateway_link_t *link, const var_t *obj)
     }
     if (s != NULL && (str_icmp(s, "serial") || str_icmp(s, "rtu") ||
                       str_icmp(s, "modbus-rtu"))) {
-        link->kind = GATEWAY_LINK_RTU;
-        str_copy(link->protocol, sizeof(link->protocol), "modbus-rtu");
+        link->base.kind = GATEWAY_LINK_RTU;
+        str_copy(link->base.protocol, sizeof(link->base.protocol), "modbus-rtu");
     } else if (s != NULL) {
-        link->kind = GATEWAY_LINK_TCP;
-        str_copy(link->protocol, sizeof(link->protocol), "modbus-tcp");
+        link->base.kind = GATEWAY_LINK_TCP;
+        str_copy(link->base.protocol, sizeof(link->base.protocol), "modbus-tcp");
     } else if (v_obj_str(obj, "uart") != NULL) {
-        link->kind = GATEWAY_LINK_RTU;
-        str_copy(link->protocol, sizeof(link->protocol), "modbus-rtu");
+        link->base.kind = GATEWAY_LINK_RTU;
+        str_copy(link->base.protocol, sizeof(link->base.protocol), "modbus-rtu");
     } else {
-        link->kind = GATEWAY_LINK_TCP;
-        str_copy(link->protocol, sizeof(link->protocol), "modbus-tcp");
+        link->base.kind = GATEWAY_LINK_TCP;
+        str_copy(link->base.protocol, sizeof(link->base.protocol), "modbus-tcp");
     }
 
     /* TCP：服务器地址 + 端口 */
     s = v_obj_str(obj, "host");
-    str_copy(link->host, sizeof(link->host), (s != NULL) ? s : "127.0.0.1");
-    link->port = (uint16_t)v_obj_num(obj, "port", 502);
+    str_copy(link->base.host, sizeof(link->base.host), (s != NULL) ? s : "127.0.0.1");
+    link->base.port = (uint16_t)v_obj_num(obj, "port", 502);
 
     /* 串口：口名 + 波特率 + 字长 + 校验 + 停止位 */
     s = v_obj_str(obj, "uart");
-    str_copy(link->uart, sizeof(link->uart), (s != NULL) ? s : "uart2");
-    link->baud = (uint32_t)v_obj_num(obj, "baud", 9600);
-    link->data_bits = (uint8_t)v_obj_num(obj, "data_bits", 8);
-    if (link->data_bits != 7U && link->data_bits != 8U) {
-        link->data_bits = 8U;
+    str_copy(link->base.uart, sizeof(link->base.uart), (s != NULL) ? s : "uart2");
+    link->base.baud = (uint32_t)v_obj_num(obj, "baud", 9600);
+    link->base.data_bits = (uint8_t)v_obj_num(obj, "data_bits", 8);
+    if (link->base.data_bits != 7U && link->base.data_bits != 8U) {
+        link->base.data_bits = 8U;
     }
     s = v_obj_str(obj, "parity");
-    link->parity = (s != NULL) ? s[0] : 'N';
-    link->stop = (uint8_t)v_obj_num(obj, "stop_bits",
+    str_copy(link->base.parity, sizeof(link->base.parity),
+             (s != NULL) ? s : "N");
+    link->base.stop = (uint8_t)v_obj_num(obj, "stop_bits",
                                     v_obj_num(obj, "stop", 1));
 
-    link->timeout_ms = (uint32_t)v_obj_num(obj, "timeout_ms",
+    link->base.timeout_ms = (uint32_t)v_obj_num(obj, "timeout_ms",
                                            GATEWAY_DEFAULT_TIMEOUT);
-    if (link->timeout_ms == 0U) {
-        link->timeout_ms = GATEWAY_DEFAULT_TIMEOUT;
+    if (link->base.timeout_ms == 0U) {
+        link->base.timeout_ms = GATEWAY_DEFAULT_TIMEOUT;
     }
     /* RTU 帧间隔：按波特率推算（3.5 字符时间） */
-    link->gap_ms = rtu_gap_ms(link->baud);
+    link->base.gap_ms = rtu_gap_ms(link->base.baud);
 
     return GATEWAY_OK;
 }
@@ -149,12 +150,12 @@ int gateway_link_open(gateway_link_t *link)
         return GATEWAY_OK;                      /* 幂等 */
     }
 
-    if (link->kind == GATEWAY_LINK_RTU) {
+    if (link->base.kind == GATEWAY_LINK_RTU) {
         hal_uart_t *u = NULL;
 
         /* 优先按名字取串口；没有就兜底用控制台串口 */
         if (board_uart_by_name != NULL) {
-            u = board_uart_by_name(link->uart);
+            u = board_uart_by_name(link->base.uart);
         }
         if (u == NULL && board_shell_uart != NULL) {
             u = board_shell_uart();
@@ -164,14 +165,14 @@ int gateway_link_open(gateway_link_t *link)
             return GATEWAY_ERR_BUS;
         }
         /* 串口归板级所有：attach 不接管，close 只解绑 */
-        if (uart_stream_attach(&link->uart_io, u, link->timeout_ms) != 0) {
+        if (uart_stream_attach(&link->uart_io, u, link->base.timeout_ms) != 0) {
             link->errors++;
             return GATEWAY_ERR_BUS;
         }
         link->io = (stream_t *)&link->uart_io;
     } else {
-        if (net_stream_open(&link->net_io, link->host, link->port,
-                            link->timeout_ms) != 0) {
+        if (net_stream_open(&link->net_io, link->base.host, link->base.port,
+                            link->base.timeout_ms) != 0) {
             link->errors++;
             return GATEWAY_ERR_BUS;
         }
@@ -187,7 +188,7 @@ void gateway_link_close(gateway_link_t *link)
     if (link == NULL || !link->opened) {
         return;
     }
-    if (link->kind == GATEWAY_LINK_RTU) {
+    if (link->base.kind == GATEWAY_LINK_RTU) {
         uart_stream_close(&link->uart_io);         /* 只解绑，不关板级串口 */
     } else {
         net_stream_close(&link->net_io);

@@ -11,8 +11,8 @@
  *
  * 存储（MFS）：
  *   <dir>/links.json            连接表（tcp / serial）
- *   <dir>/devices.json          设备表（id / product_id / link_id / address）
- *   <dir>/{product_id}.json     物模型（属性表，pollers 可省略）
+ *   <dir>/devices.json          设备表（id / pid / link_id / address）
+ *   <dir>/{pid}.json            物模型（属性表，pollers 可省略）
  */
 
 #ifndef GATEWAY_H

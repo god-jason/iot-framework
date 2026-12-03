@@ -50,52 +50,16 @@ static double v_obj_num(const var_t *obj, const char *key, double def)
     }
 }
 
-static bool v_obj_bool(const var_t *obj, const char *key, bool def)
-{
-    const var_t *v = var_object_get(obj, key);
-
-    if (v != NULL && v->type == VAR_BOOL) {
-        return v->value.b;
-    }
-    return def;
-}
-
 /* "1" / "0x02" / "H0012" 等地址写法（前缀只表示寄存器类型） */
 static uint8_t parse_addr(const char *s)
 {
-    uint32_t v = 0U;
+    bool neg;
+    uint64_t mag;
 
-    s = str_skip_ws(s);
-    if (s == NULL) {
+    if (!strconv_parse_int64(s, &neg, &mag) || neg || mag > 0xFFU) {
         return 1U;
     }
-    if (*s == 'H' || *s == 'h' || *s == 'I' || *s == 'i' ||
-        *s == 'C' || *s == 'c' || *s == 'D' || *s == 'd') {
-        s++;
-    }
-    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
-        uint32_t acc = 0U;
-
-        s += 2;
-        while (*s != '\0') {
-            char c = *s++;
-
-            if (c >= '0' && c <= '9') {
-                acc = acc * 16U + (uint32_t)(c - '0');
-            } else if (c >= 'a' && c <= 'f') {
-                acc = acc * 16U + (uint32_t)(c - 'a') + 10U;
-            } else if (c >= 'A' && c <= 'F') {
-                acc = acc * 16U + (uint32_t)(c - 'A') + 10U;
-            } else {
-                return 1U;
-            }
-        }
-        return (uint8_t)acc;
-    }
-    if (!strconv_to_uint(s, &v)) {
-        return 1U;
-    }
-    return (uint8_t)v;
+    return (uint8_t)mag;
 }
 
 /* ============================== 值表 ============================== */
@@ -264,20 +228,18 @@ static gateway_dev_t *gateway_dev_add_impl(gateway_master_t *m, const var_t *obj
     if (s == NULL) {
         return NULL;
     }
-    str_copy(dev.id, sizeof(dev.id), s);
+    str_copy(dev.base.id, sizeof(dev.base.id), s);
 
-    s = v_obj_str(obj, "name");
-    str_copy(dev.name, sizeof(dev.name), (s != NULL) ? s : dev.id);
-    s = v_obj_str(obj, "sn");
-    str_copy(dev.sn, sizeof(dev.sn), (s != NULL) ? s : "");
-    s = v_obj_str(obj, "product_id");
-    str_copy(dev.product_id, sizeof(dev.product_id), (s != NULL) ? s : "");
+    s = v_obj_str(obj, "extra");
+    str_copy(dev.base.extra, sizeof(dev.base.extra), (s != NULL) ? s : "");
 
-    dev.addr = parse_addr(v_obj_str(obj, "address"));
-    dev.disabled = v_obj_bool(obj, "disabled", false);
-    dev.period_ms = (uint32_t)v_obj_num(obj, "period_ms", GATEWAY_DEFAULT_PERIOD);
-    if (dev.period_ms < 100U) {
-        dev.period_ms = 100U;
+    dev.base.pid = (uint16_t)v_obj_num(obj, "pid", 0);
+    dev.base.address = parse_addr(v_obj_str(obj, "address"));
+    dev.base.disabled = (v_obj_num(obj, "disabled", 0.0) != 0.0) ? 1U : 0U;
+    dev.base.interval = (uint16_t)v_obj_num(obj, "interval",
+                                            GATEWAY_DEFAULT_PERIOD);
+    if (dev.base.interval < 100U) {
+        dev.base.interval = 100U;
     }
     dev.master = m;
     if (map_init(&dev.values) != 0) {
@@ -358,7 +320,7 @@ static gateway_dev_t *gateway_dev_find_impl(const char *id)
         for (k = 0U; k < vec_size(&m->devs); k++) {
             gateway_dev_t *d = (gateway_dev_t *)vec_at(&m->devs, k);
 
-            if (d != NULL && strcmp(d->id, id) == 0) {
+            if (d != NULL && strcmp(d->base.id, id) == 0) {
                 return d;
             }
         }

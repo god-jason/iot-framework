@@ -75,7 +75,7 @@ static void print_values(cmd_ctx_t *ctx, const gateway_dev_t *dev)
         any = true;
     }
     if (!any) {
-        cmd_printf(ctx, "    %s: no values\n", dev->id);
+        cmd_printf(ctx, "    %s: no values\n", dev->base.id);
     }
 }
 
@@ -91,7 +91,7 @@ static void print_devs(cmd_ctx_t *ctx, const char *dev_id)
         if (m == NULL) {
             continue;
         }
-        cmd_printf(ctx, "[%s] %s %s devs=%u\n", m->id, m->link.protocol,
+        cmd_printf(ctx, "[%s] %s %s devs=%u\n", m->id, m->link.base.protocol,
                    m->link.opened ? "open" : "closed",
                    (unsigned)vec_size(&m->devs));
         for (k = 0U; k < vec_size(&m->devs); k++) {
@@ -100,10 +100,10 @@ static void print_devs(cmd_ctx_t *ctx, const char *dev_id)
             if (d == NULL) {
                 continue;
             }
-            if (dev_id != NULL && strcmp(d->id, dev_id) != 0) {
+            if (dev_id != NULL && strcmp(d->base.id, dev_id) != 0) {
                 continue;
             }
-            cmd_printf(ctx, "  [%s] %s polls=%u err=%u values=%u\n", d->id,
+            cmd_printf(ctx, "  [%s] %s polls=%u err=%u values=%u\n", d->base.id,
                        d->online ? "online" : "offline", (unsigned)d->polls,
                        (unsigned)d->errors, (unsigned)d->value_count);
             print_values(ctx, d);

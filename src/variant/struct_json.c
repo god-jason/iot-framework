@@ -139,6 +139,21 @@ static int sp_store_int(var_e type, char *dst, int32_t v)
     return ST_OK;
 }
 
+/* 未知枚举名：按字段宽度写入最大值（有符号取正最大值） */
+static int sp_store_enum_max(var_e type, char *dst)
+{
+    switch (type) {
+    case VAR_INT8:   *(int8_t *)dst = INT8_MAX;    break;
+    case VAR_UINT8:  *(uint8_t *)dst = UINT8_MAX;  break;
+    case VAR_INT16:  *(int16_t *)dst = INT16_MAX;  break;
+    case VAR_UINT16: *(uint16_t *)dst = UINT16_MAX; break;
+    case VAR_INT32:  *(int32_t *)dst = INT32_MAX;  break;
+    case VAR_UINT32: *(uint32_t *)dst = UINT32_MAX; break;
+    default:         return ST_ERR_TYPE;
+    }
+    return ST_OK;
+}
+
 #define ST_ENUM_TAB(f, ty) \
     ((((f)->flags & ST_FIELD_ENUM) != 0U && (ty) != VAR_OBJECT) \
          ? (const st_enum_t *)(f)->child : NULL)
@@ -748,103 +763,6 @@ static bool sp_target(sp_ctx_t *c, sp_target_t *t)
     return true;
 }
 
-/* ============================== 整数文本解析 ============================== */
-
-static bool st_text_ws(char c)
-{
-    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
-}
-
-/*
- * 解析整数文本：十进制 / 0x 十六进制 / 可选寄存器前缀 H,I,C,D。
- * 与 gateway_thing 的地址解析保持一致：
- *   "123" / "0x7B" / "H0012"（H 前缀后仍是十进制） / "I3"
- * 十六进制不接受正负号；十进制允许 +/-。
- */
-static bool st_parse_uint_text(const char *str, bool *neg, uint64_t *mag)
-{
-    const char *s = str;
-    const char *end;
-    uint64_t v = 0U;
-    bool minus = false;
-
-    if (str == NULL) {
-        return false;
-    }
-    while (st_text_ws(*s)) {
-        s++;
-    }
-    end = s + strlen(s);
-    while (end > s && st_text_ws(end[-1])) {
-        end--;
-    }
-    if (s >= end) {
-        return false;
-    }
-
-    /* 寄存器类型前缀只表示类型，这里忽略 */
-    if (*s == 'H' || *s == 'h' || *s == 'I' || *s == 'i' ||
-        *s == 'C' || *s == 'c' || *s == 'D' || *s == 'd') {
-        s++;
-        if (s >= end) {
-            return false;
-        }
-    }
-    if (*s == '-' || *s == '+') {
-        minus = (*s == '-');
-        s++;
-        if (s >= end) {
-            return false;
-        }
-    }
-    if ((end - s) >= 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
-        if (minus) {
-            return false;               /* 十六进制不接受符号 */
-        }
-        s += 2;
-        if (s >= end) {
-            return false;
-        }
-        while (s < end) {
-            char c = *s++;
-            uint32_t d;
-
-            if (c >= '0' && c <= '9') {
-                d = (uint32_t)(c - '0');
-            } else if (c >= 'a' && c <= 'f') {
-                d = (uint32_t)(c - 'a') + 10U;
-            } else if (c >= 'A' && c <= 'F') {
-                d = (uint32_t)(c - 'A') + 10U;
-            } else {
-                return false;
-            }
-            /* 等价于 (UINT64_MAX - d) / 16：d <= 15 时上界恒为 2^60-1 */
-            if (v > (UINT64_MAX >> 4)) {
-                return false;
-            }
-            v = (v << 4) + d;
-        }
-    } else {
-        while (s < end) {
-            uint32_t d;
-
-            if (*s < '0' || *s > '9') {
-                return false;
-            }
-            d = (uint32_t)(*s++ - '0');
-            /* 常量除法在编译期求值，避免 64 位除法辅助函数 */
-            if (v > (UINT64_MAX / 10U) ||
-                (v == (UINT64_MAX / 10U) && d > (UINT64_MAX % 10U))) {
-                return false;
-            }
-            v = v * 10U + d;
-        }
-    }
-    *neg = minus;
-    *mag = v;
-    return true;
-}
-
 /* 将整数字符串按目标字段类型写入（带宽度/符号检查） */
 static int st_store_text_int(var_e type, char *dst, const char *str)
 {
@@ -852,7 +770,7 @@ static int st_store_text_int(var_e type, char *dst, const char *str)
     uint64_t mag;
     int64_t sv;
 
-    if (!st_parse_uint_text(str, &neg, &mag)) {
+    if (!strconv_parse_int64(str, &neg, &mag)) {
         return ST_ERR_TYPE;
     }
 
@@ -929,7 +847,11 @@ static void sp_on_string(void *p, const char *str)
         int rc;
 
         if (!st_enum_value_find(t.tab, str, &v)) {
-            sp_set_err(c, ST_ERR_RANGE);
+            /* 未知名字：先按整数文本解析（如 "2"），否则取该宽度最大值 */
+            if (st_store_text_int(t.type, t.ptr, str) == ST_OK) {
+                return;
+            }
+            sp_set_err(c, sp_store_enum_max(t.type, t.ptr));
             return;
         }
         rc = sp_store_int(t.type, t.ptr, v);

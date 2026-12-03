@@ -267,7 +267,7 @@ typedef enum { MODE_OFF = 0, MODE_AUTO = 1, MODE_MANUAL = 2 } mode_e;
 STRUCT_DEFINE(cfg_t, CFG_FIELDS)
 ```
 
-- JSON 输入：`"mode": "auto"` 或 `"mode": 1` 都接受；未知名字返回 `ST_ERR_RANGE`。
+- JSON 输入：`"mode": "auto"` 或 `"mode": 1` 都接受；未知名字按字段宽度写入最大值（无符号 `0xFF/0xFFFF/0xFFFFFFFF`，有符号 `0x7F/0x7FFF/0x7FFFFFFF`），数字字符串如 `"2"` 按整数解析。
 - JSON 输出：表中存在的值输出名字，未定义的值回退输出数字。
 - 手工描述表可用 `STF_ENUM_I8/I16/I32/U8/U16/U32`、`STF_ARR_ENUM`、`STF_VEC_ENUM`。
 - 名字表是静态表，`var_t` 里仍是整数（`STRUCT_TO_VAR` 输出数字）。
