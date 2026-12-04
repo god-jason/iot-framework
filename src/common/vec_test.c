@@ -223,5 +223,43 @@ void ut_vec(void)
     TF_CHECK_STR((const char *)vec_at(&sv, 2U), "pear");
     vec_deinit(&sv);
 
+    tf_begin("vec/VEC_FOREACH");
+    TF_CHECK_INT(vec_init(&v, sizeof(int), 0U), 0);
+    for (i = 0U; i < 5U; i++) {
+        x = (int)i + 1;
+        (void)vec_push(&v, &x);
+    }
+    {
+        int *p;
+        int sum = 0;
+
+        VEC_FOREACH(p, &v) {
+            sum += *p;
+        }
+        TF_CHECK_INT(sum, 15);
+    }
+    {
+        int *p;
+        uint32_t n = 0U;
+
+        VEC_FOREACH(p, &v) {
+            n++;
+            if (n == 2U) {
+                break;
+            }
+        }
+        TF_CHECK_INT(n, 2U);
+    }
+    {
+        int *p;
+        uint32_t n = 0U;
+
+        VEC_FOREACH(p, NULL) {
+            n++;
+        }
+        TF_CHECK_INT(n, 0);
+    }
+    vec_deinit(&v);
+
     tf_end();
 }

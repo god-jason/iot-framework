@@ -45,7 +45,7 @@ void ut_var_json(void);
 void ut_var_json_stream(void);
 void ut_string_stream(void);
 void ut_stream(void);
-void ut_terminal(void);
+void ut_protocol(void);
 void ut_net_stream(void);
 void ut_fsm(void);
 void ut_log(void);
@@ -159,7 +159,7 @@ void app_main(void *arg)
     ut_var_json_stream();
     ut_string_stream();
     ut_stream();
-    ut_terminal();
+    ut_protocol();
     ut_net_stream();
     ut_fsm();
     ut_log();

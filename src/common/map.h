@@ -113,6 +113,34 @@ bool map_iter_next(map_iter_t *it, map_item_t *out);
 bool map_foreach(const map_t *m,
                  bool (*fn)(const map_item_t *item, void *ctx), void *ctx);
 
+/* 构造迭代器（供 MAP_FOREACH 使用；m 为 NULL 时为空迭代器） */
+static inline map_iter_t map_iter_make(const map_t *m)
+{
+    map_iter_t it;
+
+    map_iter_begin(m, &it);
+    return it;
+}
+
+/* 拼接唯一的迭代器变量名，避免嵌套使用时 -Wshadow 告警 */
+#define MAP_FOREACH_CAT_(a, b) a##b
+#define MAP_FOREACH_CAT(a, b)  MAP_FOREACH_CAT_(a, b)
+
+#define MAP_FOREACH_(item, m, it) \
+    for (map_iter_t it = map_iter_make(m); \
+         map_iter_next(&it, &(item)); )
+
+/*
+ * 按键升序遍历，用法：
+ *   map_item_t item;
+ *   MAP_FOREACH(item, &m) { ... item.key / item.value ... }
+ *
+ * m 为 NULL 时循环体不执行；可用 break 提前结束。
+ * item 必须是已声明的 map_item_t 变量；遍历期间不允许增删条目。
+ */
+#define MAP_FOREACH(item, m) \
+    MAP_FOREACH_(item, m, MAP_FOREACH_CAT(_map_it_, __COUNTER__))
+
 #ifdef __cplusplus
 }
 #endif

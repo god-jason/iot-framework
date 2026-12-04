@@ -18,7 +18,7 @@
 #include "gateway_config.h"
 #include "gateway_thing.h"
 #include "gateway_master.h"      /* gateway_master_t（设备归属主站） */
-#include "device.h"              /* device_t / devices_t */
+#include "thing_device.h"        /* device_t / devices_t */
 
 #ifdef __cplusplus
 extern "C" {

@@ -76,6 +76,25 @@ static inline void *vec_data(const vec_t *v)
     return (v != NULL) ? (void *)v->data : NULL;
 }
 
+/* 拼接唯一的下标变量名，避免嵌套使用时 -Wshadow 告警 */
+#define VEC_FOREACH_CAT_(a, b) a##b
+#define VEC_FOREACH_CAT(a, b)  VEC_FOREACH_CAT_(a, b)
+
+#define VEC_FOREACH_(elem, v, i) \
+    for (uint32_t i = 0U; (elem = vec_at(v, i)) != NULL; i++)
+
+/*
+ * 顺序遍历元素指针：
+ *   int *p;
+ *   VEC_FOREACH(p, &v) { ... *p ... }
+ *
+ * v 为 NULL 或空表时循环体不执行；可用 break 提前结束。
+ * elem 需能接受 void* 赋值（C 中任意对象指针均可）。
+ * 遍历期间不要增删元素。
+ */
+#define VEC_FOREACH(elem, v) \
+    VEC_FOREACH_(elem, v, VEC_FOREACH_CAT(_vec_i_, __COUNTER__))
+
 /* 预分配容量（不改变 len）；失败返回 -1 */
 int vec_reserve(vec_t *v, uint32_t cap);
 

@@ -233,12 +233,14 @@ static gateway_dev_t *gateway_dev_add_impl(gateway_master_t *m, const var_t *obj
     s = v_obj_str(obj, "extra");
     str_copy(dev.base.extra, sizeof(dev.base.extra), (s != NULL) ? s : "");
 
+    s = v_obj_str(obj, "platform_id");
+    str_copy(dev.base.platform_id, sizeof(dev.base.platform_id),
+             (s != NULL) ? s : "");
+
     s = v_obj_str(obj, "product_id");
     str_copy(dev.base.product_id, sizeof(dev.base.product_id),
              (s != NULL) ? s : "");
 
-    dev.base.index = (uint16_t)v_obj_num(obj, "index", 0);
-    dev.base.product_index = (uint16_t)v_obj_num(obj, "product_index", 0);
     dev.base.address = parse_addr(v_obj_str(obj, "address"));
     dev.base.disabled = (v_obj_num(obj, "disabled", 0.0) != 0.0) ? 1U : 0U;
     dev.base.interval = (uint16_t)v_obj_num(obj, "interval",

@@ -157,6 +157,32 @@ void ut_map(void)
     TF_CHECK(!map_foreach(&m, map_stop_cb, &cnt));
     TF_CHECK_INT(cnt, 1);
 
+    /* MAP_FOREACH：按键升序遍历，可 break 提前结束 */
+    {
+        uint32_t n = 0U;
+
+        MAP_FOREACH(item, &m) {
+            n++;
+            if (n == 1U) {
+                TF_CHECK_STR(item.key, "a");
+            } else if (n == 2U) {
+                TF_CHECK_STR(item.key, "b");
+                break;
+            }
+        }
+        TF_CHECK_INT(n, 2U);
+    }
+
+    /* MAP_FOREACH：NULL 映射表不进入循环 */
+    {
+        uint32_t n = 0U;
+
+        MAP_FOREACH(item, NULL) {
+            n++;
+        }
+        TF_CHECK_INT(n, 0);
+    }
+
     /* 单条目（value 为 NULL） */
     map_clear(&m);
     (void)map_put(&m, "only", NULL);
