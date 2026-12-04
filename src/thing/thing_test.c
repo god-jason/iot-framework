@@ -395,10 +395,69 @@ static void test_flatten(void)
     tf_end();
 }
 
+/* ---------------- 模型注册表（只存指针，不复制） ---------------- */
+
+static void test_registry(void)
+{
+    thing_model_t m1;
+    thing_model_t m1b;
+    thing_model_t m2;
+    thing_model_t empty;
+
+    tf_begin("thing/模型注册表");
+
+    thing_model_reset();
+    TF_CHECK_INT(thing_model_count(), 0U);
+
+    memset(&m1, 0, sizeof(m1));
+    strncpy(m1.id, "m1", sizeof(m1.id) - 1U);
+    memset(&m1b, 0, sizeof(m1b));
+    strncpy(m1b.id, "m1", sizeof(m1b.id) - 1U);
+    memset(&m2, 0, sizeof(m2));
+    strncpy(m2.id, "m2", sizeof(m2.id) - 1U);
+    memset(&empty, 0, sizeof(empty));
+
+    /* 参数校验：空指针 / 空 id */
+    TF_CHECK_INT(thing_model_register(NULL), -1);
+    TF_CHECK_INT(thing_model_register(&empty), -1);
+
+    /* 注册后能按 id 查到，且是同一块内存（未复制模型） */
+    TF_CHECK_INT(thing_model_register(&m1), 0);
+    TF_CHECK_INT(thing_model_count(), 1U);
+    TF_CHECK(thing_model_find("m1") == &m1);
+    TF_CHECK(thing_model_find("nope") == NULL);
+    TF_CHECK(thing_model_find(NULL) == NULL);
+
+    /* 同 id 覆盖：条目数不变，指向新模型 */
+    TF_CHECK_INT(thing_model_register(&m1b), 0);
+    TF_CHECK_INT(thing_model_count(), 1U);
+    TF_CHECK(thing_model_find("m1") == &m1b);
+
+    /* 不同 id 各占一条 */
+    TF_CHECK_INT(thing_model_register(&m2), 0);
+    TF_CHECK_INT(thing_model_count(), 2U);
+    TF_CHECK(thing_model_find("m2") == &m2);
+
+    /* 反注册 */
+    TF_CHECK_INT(thing_model_unregister(NULL), -1);
+    TF_CHECK_INT(thing_model_unregister("nope"), -1);
+    TF_CHECK_INT(thing_model_unregister("m1"), 0);
+    TF_CHECK_INT(thing_model_count(), 1U);
+    TF_CHECK(thing_model_find("m1") == NULL);
+
+    /* 清空（只清条目，模型仍在调用方手上） */
+    thing_model_reset();
+    TF_CHECK_INT(thing_model_count(), 0U);
+    TF_CHECK(thing_model_find("m2") == NULL);
+
+    tf_end();
+}
+
 void ut_thing(void)
 {
     test_model();
     test_decode();
     test_encode();
     test_flatten();
+    test_registry();
 }

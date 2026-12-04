@@ -1,16 +1,13 @@
 /*
- * gateway_master.c - 主站管理（链路 + 设备集合 + Modbus 收发）
- *
- * 全局主站表用 vec_t 动态存放（元素为 gateway_master_t*）；
- * 每条主站一个 modbus_master_t，收发走 gateway_link 提供的字节流。
+ * gateway_master.c - 主站管理（协议实例 + 设备集合）
  */
 
 #include "gateway_master.h"
+#include "gateway_dev.h"
 #include "gateway.h"
 
 #include "ros.h"
-#include "strings.h"
-#include "modbus.h"
+#include "modbus_decode.h"
 
 #include <string.h>
 
@@ -20,227 +17,441 @@ static bool  s_ready;
 static void masters_ensure(void)
 {
     if (!s_ready) {
-        (void)vec_init(&s_masters, sizeof(gateway_master_t *), 2U);
+        (void)vec_init(&s_masters, (uint32_t)sizeof(gateway_master_t *), 2U);
         s_ready = true;
     }
 }
 
-/* ============================== 表访问 ============================== */
+static uint32_t now_sec(void)
+{
+    uint32_t t = ros_rtc_get_timestamp();
 
-static uint32_t gateway_master_count_impl(void)
+    if (t == 0U) {
+        t = ros_tick_get() / 1000U;
+    }
+    return t;
+}
+
+/* ============================== 主站表 ============================== */
+
+uint32_t gateway_master_count(void)
 {
     masters_ensure();
     return vec_size(&s_masters);
 }
 
-uint32_t gateway_master_count(void)
+gateway_master_t *gateway_master_at(uint32_t index)
 {
-    return gateway_master_count_impl();
-}
+    gateway_master_t **pp;
 
-static gateway_master_t *gateway_master_at_impl(uint32_t index)
-{
-    gateway_master_t **pp = (gateway_master_t **)vec_at(&s_masters, index);
-
+    masters_ensure();
+    pp = (gateway_master_t **)vec_at(&s_masters, index);
     return (pp != NULL) ? *pp : NULL;
 }
 
-gateway_master_t * gateway_master_at(uint32_t index)
+gateway_master_t *gateway_master_create(stream_t *io, const char *protocol,
+                                        var_t *opts)
 {
-    return gateway_master_at_impl(index);
+    const protocol_t *p;
+    gateway_master_t *m;
+    void *ctx;
+
+    if (protocol == NULL) {
+        return NULL;
+    }
+    p = protocol_find(protocol);
+    if (p == NULL) {
+        return NULL;
+    }
+    ctx = protocol_create(protocol, io, opts);
+    if (ctx == NULL) {
+        return NULL;
+    }
+    m = (gateway_master_t *)ros_mem_calloc(1U, sizeof(*m));
+    if (m == NULL) {
+        (void)protocol_destroy(p, ctx);
+        return NULL;
+    }
+    m->proto = p;
+    m->ctx = ctx;
+    m->io = io;
+    if (vec_init(&m->devs, (uint32_t)sizeof(gateway_dev_t), 4U) != 0) {
+        (void)protocol_destroy(p, ctx);
+        ros_mem_free(m);
+        return NULL;
+    }
+    masters_ensure();
+    if (vec_push(&s_masters, &m) != 0) {
+        vec_deinit(&m->devs);
+        (void)protocol_destroy(p, ctx);
+        ros_mem_free(m);
+        return NULL;
+    }
+    return m;
 }
 
-static gateway_master_t *gateway_master_find_impl(const char *id)
+void gateway_master_destroy(gateway_master_t *m)
 {
     uint32_t i;
 
-    if (id == NULL) {
+    if (m == NULL) {
+        return;
+    }
+    for (i = 0U; i < vec_size(&m->devs); i++) {
+        gateway_dev_clear((gateway_dev_t *)vec_at(&m->devs, i));
+    }
+    vec_deinit(&m->devs);
+    if (m->proto != NULL && m->ctx != NULL) {
+        (void)protocol_destroy(m->proto, m->ctx);
+    }
+    masters_ensure();
+    for (i = 0U; i < vec_size(&s_masters); i++) {
+        gateway_master_t **pp = (gateway_master_t **)vec_at(&s_masters, i);
+
+        if (pp != NULL && *pp == m) {
+            (void)vec_remove(&s_masters, i, NULL);
+            break;
+        }
+    }
+    ros_mem_free(m);
+}
+
+void gateway_master_reset(void)
+{
+    uint32_t n;
+
+    masters_ensure();
+    while ((n = vec_size(&s_masters)) > 0U) {
+        gateway_master_t *m = gateway_master_at(n - 1U);
+
+        if (m != NULL) {
+            gateway_master_destroy(m);
+        } else {
+            (void)vec_remove(&s_masters, n - 1U, NULL);
+        }
+    }
+}
+
+/* ============================== 设备挂载 ============================== */
+
+int gateway_master_attach(gateway_master_t *m, const device_t *cfg)
+{
+    gateway_dev_t dev;
+    gateway_dev_t *slot;
+    int rc;
+
+    if (m == NULL || cfg == NULL || cfg->id[0] == '\0') {
+        return GATEWAY_ERR_PARAM;
+    }
+    if (gateway_dev_find(m, cfg->id) != NULL) {
+        return GATEWAY_ERR_PARAM;
+    }
+    memset(&dev, 0, sizeof(dev));
+    dev.base = *cfg;
+    dev.master = m;
+    if (vec_push(&m->devs, &dev) != 0) {
+        return GATEWAY_ERR_LIMIT;
+    }
+    slot = (gateway_dev_t *)vec_at(&m->devs, vec_size(&m->devs) - 1U);
+    rc = gateway_dev_init(slot, m);
+    if (rc != GATEWAY_OK) {
+        (void)vec_remove(&m->devs, vec_size(&m->devs) - 1U, NULL);
+        return rc;
+    }
+    return GATEWAY_OK;
+}
+
+int gateway_master_detach(gateway_master_t *m, const char *dev_id)
+{
+    uint32_t i;
+
+    if (m == NULL || dev_id == NULL) {
+        return GATEWAY_ERR_PARAM;
+    }
+    for (i = 0U; i < vec_size(&m->devs); i++) {
+        gateway_dev_t *d = (gateway_dev_t *)vec_at(&m->devs, i);
+
+        if (d != NULL && strcmp(d->base.id, dev_id) == 0) {
+            gateway_dev_clear(d);
+            (void)vec_remove(&m->devs, i, NULL);
+            return GATEWAY_OK;
+        }
+    }
+    return GATEWAY_ERR_NODEV;
+}
+
+/* ============================== 轮询 ============================== */
+
+static uint16_t prop_span(const thing_property_t *p)
+{
+    if (p->register_type == THING_REG_COIL ||
+        p->register_type == THING_REG_DISCRETE) {
+        return 1U;
+    }
+    return modbus_fmt_regs((uint8_t)p->format);
+}
+
+static const thing_property_t *find_prop(const thing_model_t *model,
+                                         const char *key)
+{
+    uint32_t i;
+
+    if (model == NULL || key == NULL) {
         return NULL;
     }
-    for (i = 0U; i < gateway_master_count(); i++) {
-        gateway_master_t *m = gateway_master_at(i);
+    for (i = 0U; i < vec_size(&model->properties); i++) {
+        const thing_property_t *p =
+            (const thing_property_t *)vec_at(&model->properties, i);
 
-        if (m != NULL && strcmp(m->id, id) == 0) {
-            return m;
+        if (p != NULL && strcmp(p->key, key) == 0) {
+            return p;
         }
     }
     return NULL;
 }
 
-gateway_master_t * gateway_master_find(const char *id)
+static void poll_device(gateway_master_t *m, gateway_dev_t *dev)
 {
-    return gateway_master_find_impl(id);
-}
-
-/* ============================== 增删 ============================== */
-
-static gateway_master_t *gateway_master_add_impl(const var_t *obj)
-{
-    gateway_master_t *m;
-    int rc;
-
-    masters_ensure();
-    if (obj == NULL) {
-        return NULL;
-    }
-    if (vec_size(&s_masters) >= GATEWAY_MAX_LINKS) {
-        return NULL;
-    }
-    m = (gateway_master_t *)ros_mem_calloc(1U, sizeof(gateway_master_t));
-    if (m == NULL) {
-        return NULL;
-    }
-    rc = gateway_link_parse(&m->link, obj);
-    if (rc != GATEWAY_OK) {
-        ros_mem_free(m);
-        return NULL;
-    }
-    if (m->link.base.kind != GATEWAY_LINK_RTU) {
-        ros_mem_free(m);                /* 已移除 Modbus TCP，仅支持 RTU 链路 */
-        return NULL;
-    }
-    m->link.index = (uint8_t)vec_size(&s_masters);
-    if (vec_init(&m->devs, sizeof(gateway_dev_t), 4U) != 0) {
-        ros_mem_free(m);
-        return NULL;
-    }
-    (void)modbus_master_init(&m->mb, 1U, NULL, m->link.base.timeout_ms);
-    if (vec_push(&s_masters, &m) != 0) {
-        vec_deinit(&m->devs);
-        ros_mem_free(m);
-        return NULL;
-    }
-    str_copy(m->id, sizeof(m->id), m->link.base.id);
-    return m;
-}
-
-gateway_master_t * gateway_master_add(const var_t *obj)
-{
-    return gateway_master_add_impl(obj);
-}
-
-static int gateway_master_open_all_impl(void)
-{
+    const vec_t *pollers;
+    uint32_t ts = now_sec();
     uint32_t i;
-    uint32_t opened = 0U;
-    uint32_t failed = 0U;
+    bool any_ok = false;
+    uint32_t period = 0U;
 
-    for (i = 0U; i < gateway_master_count(); i++) {
-        gateway_master_t *m = gateway_master_at(i);
+    if (m == NULL || dev == NULL || dev->base.disabled || dev->model == NULL) {
+        return;
+    }
+    dev->polls++;
 
-        if (m == NULL) {
+    pollers = &dev->model->pollers;
+
+    for (i = 0U; i < vec_size(pollers); i++) {
+        const thing_poller_t *p =
+            (const thing_poller_t *)vec_at(pollers, i);
+        uint16_t regs[GATEWAY_MAX_REGS];
+        uint8_t bits[(GATEWAY_MAX_REGS + 7U) / 8U];
+        uint16_t out_len = 0U;
+        uint32_t k;
+        int rc;
+
+        if (p == NULL) {
             continue;
         }
-        if (gateway_link_open(&m->link) != GATEWAY_OK) {
-            failed++;
-            continue;                       /* 该链路保持关闭，不影响其它链路 */
+        memset(regs, 0, sizeof(regs));
+        memset(bits, 0, sizeof(bits));
+        rc = protocol_read(m->proto, m->ctx, p->addr, p->reg, p->len,
+                           (p->reg == THING_REG_HOLDING ||
+                            p->reg == THING_REG_INPUT) ? (void *)regs
+                                                       : (void *)bits,
+                           &out_len);
+        if (rc != PROTOCOL_OK) {
+            m->errors++;
+            dev->errors++;
+            for (k = 0U; k < vec_size(&dev->model->properties); k++) {
+                const thing_property_t *pr =
+                    (const thing_property_t *)vec_at(&dev->model->properties, k);
+
+                if (pr != NULL && pr->poller == i) {
+                    gateway_dev_value_set_bad(dev, pr);
+                }
+            }
+            continue;
         }
-        opened++;
-        /* 链路已就绪：把字节流交给 modbus 主站 */
-        (void)modbus_master_init(&m->mb, 1U, gateway_link_stream(&m->link),
-                                 m->link.base.timeout_ms);
-        modbus_master_set_gap(&m->mb, m->link.base.gap_ms);
+        any_ok = true;
+
+        for (k = 0U; k < vec_size(&dev->model->properties); k++) {
+            const thing_property_t *pr =
+                (const thing_property_t *)vec_at(&dev->model->properties, k);
+            float v;
+
+            if (pr == NULL || pr->poller != i) {
+                continue;
+            }
+            if (modbus_property_decode(pr, p->addr, regs, p->len, bits, p->len,
+                                       &v) != 0) {
+                gateway_dev_value_set_bad(dev, pr);
+                continue;
+            }
+            if (pr->min < pr->max && (v < pr->min || v > pr->max)) {
+                gateway_dev_value_update(dev, pr, v, ts);
+                gateway_dev_value_set_bad(dev, pr);
+                continue;
+            }
+            gateway_dev_value_update(dev, pr, v, ts);
+        }
     }
-    /* 允许部分成功：只有全部链路都失败才算错误 */
-    if (failed > 0U && opened == 0U) {
-        return GATEWAY_ERR_BUS;
+
+    if (!any_ok) {
+        dev->fail++;
+        gateway_dev_values_mark_bad(dev);
+        dev->online = false;
+        goto backoff;
+    }
+    dev->fail = 0U;
+    dev->online = true;
+    dev->last_ok = ros_tick_get();
+    period = dev->base.interval;
+
+backoff:
+    if (!dev->online) {
+        period = (uint32_t)dev->base.interval
+                 << ((dev->fail > 4U) ? 4U : dev->fail);
+        if (period > (uint32_t)dev->base.interval * 16U) {
+            period = (uint32_t)dev->base.interval * 16U;
+        }
+    }
+    dev->next_due = ros_tick_get() + period;
+}
+
+int gateway_master_poll(gateway_master_t *m, const char *dev_id)
+{
+    gateway_dev_t *dev;
+
+    if (m == NULL) {
+        return GATEWAY_ERR_PARAM;
+    }
+    if (dev_id == NULL) {
+        return gateway_master_poll_all(m);
+    }
+    dev = gateway_dev_find(m, dev_id);
+    if (dev == NULL) {
+        return GATEWAY_ERR_NODEV;
+    }
+    poll_device(m, dev);
+    return GATEWAY_OK;
+}
+
+int gateway_master_poll_all(gateway_master_t *m)
+{
+    uint32_t i;
+
+    if (m == NULL) {
+        return GATEWAY_ERR_PARAM;
+    }
+    m->polls++;
+    for (i = 0U; i < vec_size(&m->devs); i++) {
+        poll_device(m, (gateway_dev_t *)vec_at(&m->devs, i));
     }
     return GATEWAY_OK;
 }
 
-int gateway_master_open_all(void)
+/* ============================== 单属性读写 ============================== */
+
+int gateway_master_read(gateway_master_t *m, const char *dev_id,
+                        const char *key, var_t *value)
 {
-    return gateway_master_open_all_impl();
-}
+    gateway_dev_t *dev;
+    const thing_property_t *p;
+    uint16_t span;
+    uint16_t regs[GATEWAY_MAX_REGS];
+    uint8_t bits[(GATEWAY_MAX_REGS + 7U) / 8U];
+    uint16_t out_len = 0U;
+    float v = 0.0f;
+    value_t *slot;
+    int rc;
 
-static void gateway_master_close_all_impl(void)
-{
-    uint32_t i;
-
-    for (i = 0U; i < gateway_master_count(); i++) {
-        gateway_master_t *m = gateway_master_at(i);
-
-        if (m != NULL) {
-            gateway_link_close(&m->link);
-        }
-    }
-}
-
-void gateway_master_close_all(void)
-{
-    gateway_master_close_all_impl();
-}
-
-static void gateway_master_reset_impl(void)
-{
-    uint32_t i;
-
-    masters_ensure();
-    for (i = 0U; i < vec_size(&s_masters); i++) {
-        gateway_master_t *m = gateway_master_at(i);
-
-        if (m == NULL) {
-            continue;
-        }
-        gateway_link_close(&m->link);
-        for (uint32_t k = 0U; k < vec_size(&m->devs); k++) {
-            gateway_dev_clear((gateway_dev_t *)vec_at(&m->devs, k));
-        }
-        vec_deinit(&m->devs);
-        ros_mem_free(m);
-    }
-    vec_clear(&s_masters);
-}
-
-void gateway_master_reset(void)
-{
-    gateway_master_reset_impl();
-}
-
-/* ============================== 读写 ============================== */
-
-static int gateway_master_read_impl(gateway_master_t *m, uint8_t addr, uint8_t reg, uint16_t start,
-                   uint16_t count, uint16_t *regs, uint8_t *bits)
-{
-    if (m == NULL) {
+    if (m == NULL || dev_id == NULL || key == NULL) {
         return GATEWAY_ERR_PARAM;
     }
-    modbus_master_set_address(&m->mb, addr);
-
-    switch (reg) {
-    case THING_REG_HOLDING:
-        return modbus_master_read_holding(&m->mb, start, count, regs);
-    case THING_REG_INPUT:
-        return modbus_master_read_input(&m->mb, start, count, regs);
-    case THING_REG_COIL:
-        return modbus_master_read_coils(&m->mb, start, count, bits);
-    case THING_REG_DISCRETE:
-        return modbus_master_read_discrete(&m->mb, start, count, bits);
-    default:
+    dev = gateway_dev_find(m, dev_id);
+    if (dev == NULL || dev->model == NULL) {
+        return GATEWAY_ERR_NODEV;
+    }
+    p = find_prop(dev->model, key);
+    if (p == NULL) {
+        return GATEWAY_ERR_NODEV;
+    }
+    span = prop_span(p);
+    if (span == 0U || span > GATEWAY_MAX_REGS) {
         return GATEWAY_ERR_PARAM;
     }
+    memset(regs, 0, sizeof(regs));
+    memset(bits, 0, sizeof(bits));
+    rc = protocol_read(m->proto, m->ctx, p->address, (uint16_t)p->register_type,
+                       span,
+                       (p->register_type == THING_REG_HOLDING ||
+                        p->register_type == THING_REG_INPUT) ? (void *)regs
+                                                             : (void *)bits,
+                       &out_len);
+    if (rc != PROTOCOL_OK) {
+        m->errors++;
+        dev->errors++;
+        return (rc < 0) ? GATEWAY_ERR_IO : GATEWAY_ERR_BUS;
+    }
+    if (modbus_property_decode(p, p->address, regs, span, bits, span, &v) != 0) {
+        return GATEWAY_ERR_JSON;
+    }
+    gateway_dev_value_update(dev, p, v, now_sec());
+    slot = gateway_dev_value(dev, key);
+    if (slot == NULL) {
+        return GATEWAY_ERR_IO;
+    }
+    if (value != NULL) {
+        *value = slot->value;
+    }
+    return GATEWAY_OK;
 }
 
-int gateway_master_read(gateway_master_t *m, uint8_t addr, uint8_t reg, uint16_t start,
-                   uint16_t count, uint16_t *regs, uint8_t *bits)
+int gateway_master_write(gateway_master_t *m, const char *dev_id,
+                         const char *key, const var_t *value)
 {
-    return gateway_master_read_impl(m, addr, reg, start, count, regs, bits);
-}
+    gateway_dev_t *dev;
+    const thing_property_t *p;
+    uint16_t span;
+    uint16_t regs[GATEWAY_MAX_REGS];
+    uint16_t len;
+    float f = 0.0f;
+    int rc;
 
-static int gateway_master_write_reg_impl(gateway_master_t *m, uint8_t addr, uint16_t reg_addr,
-                        uint16_t value)
-{
-    if (m == NULL) {
+    if (m == NULL || dev_id == NULL || key == NULL || value == NULL) {
         return GATEWAY_ERR_PARAM;
     }
-    modbus_master_set_address(&m->mb, addr);
-    return modbus_master_write_reg(&m->mb, reg_addr, value);
+    dev = gateway_dev_find(m, dev_id);
+    if (dev == NULL || dev->model == NULL) {
+        return GATEWAY_ERR_NODEV;
+    }
+    p = find_prop(dev->model, key);
+    if (p == NULL) {
+        return GATEWAY_ERR_NODEV;
+    }
+    if (p->register_type != THING_REG_HOLDING) {
+        return GATEWAY_ERR_PARAM;
+    }
+    if (value->type == VAR_INT32) {
+        f = (float)value->value.i32;
+    } else if (value->type == VAR_FLOAT32) {
+        f = value->value.f32;
+    } else {
+        return GATEWAY_ERR_PARAM;
+    }
+    span = prop_span(p);
+    if (span == 0U || span > GATEWAY_MAX_REGS) {
+        return GATEWAY_ERR_PARAM;
+    }
+    memset(regs, 0, sizeof(regs));
+    /* 位属性按读改写处理，保留同一寄存器中的其它位 */
+    if (p->bit >= 1U) {
+        uint16_t out_len = 0U;
+
+        rc = protocol_read(m->proto, m->ctx, p->address, THING_REG_HOLDING,
+                           span, regs, &out_len);
+        if (rc != PROTOCOL_OK) {
+            m->errors++;
+            dev->errors++;
+            return (rc < 0) ? GATEWAY_ERR_IO : GATEWAY_ERR_BUS;
+        }
+    }
+    if (modbus_property_encode(p, p->address, f, regs, span, NULL, 0U) != 0) {
+        return GATEWAY_ERR_PARAM;
+    }
+    len = (uint16_t)(span * 2U);
+    rc = protocol_write(m->proto, m->ctx, p->address, THING_REG_HOLDING,
+                        regs, &len);
+    if (rc != PROTOCOL_OK) {
+        m->errors++;
+        dev->errors++;
+        return (rc < 0) ? GATEWAY_ERR_IO : GATEWAY_ERR_BUS;
+    }
+    gateway_dev_value_update(dev, p, f, now_sec());
+    return GATEWAY_OK;
 }
-
-int gateway_master_write_reg(gateway_master_t *m, uint8_t addr, uint16_t reg_addr,
-                        uint16_t value)
-{
-    return gateway_master_write_reg_impl(m, addr, reg_addr, value);
-}
-
-

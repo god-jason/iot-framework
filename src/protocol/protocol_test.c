@@ -77,14 +77,14 @@ static const protocol_t FAKE_PROTO = {
     "fake", "1.0",
     fake_create, fake_read, fake_write,
     fake_decode, NULL,                      /* encode 未实现 */
-    fake_destroy
+    fake_destroy, NULL                      /* normalize 未实现 */
 };
 
 static const protocol_t FAKE_PROTO_V2 = {
     "fake", "2.0",
     fake_create, fake_read, fake_write,
     fake_decode, NULL,
-    fake_destroy
+    fake_destroy, NULL
 };
 
 /* ---------------- 测试入口 ---------------- */

@@ -4,6 +4,7 @@
 
 #include "thing.h"
 
+#include "map.h"
 #include "strings.h"
 #include "struct_flatten.h"
 #ifdef FS_ENABLE
@@ -144,4 +145,64 @@ int thing_model_from_bytes(thing_model_t *model, const char *id,
     }
     str_copy(model->id, sizeof(model->id), id);
     return 0;
+}
+
+/* ============================== 模型注册表 ============================== */
+
+/*
+ * 注册表：id -> thing_model_t*。
+ * 只保存调用方给的指针，不复制模型内容，因此模型的生命周期由调用方保证。
+ */
+static map_t s_models;
+static bool  s_models_ready;
+
+static void models_ensure(void)
+{
+    if (!s_models_ready) {
+        (void)map_init(&s_models);
+        s_models_ready = true;
+    }
+}
+
+int thing_model_register(thing_model_t *model)
+{
+    if (model == NULL || model->id[0] == '\0') {
+        return -1;
+    }
+    models_ensure();
+
+    /* 直接存指针：同 id 时 map_put 只更新值 */
+    return map_put(&s_models, model->id, model) ? 0 : -1;
+}
+
+int thing_model_unregister(const char *id)
+{
+    if (id == NULL || id[0] == '\0' || !s_models_ready) {
+        return -1;
+    }
+    if (!map_contains(&s_models, id)) {
+        return -1;
+    }
+    (void)map_remove(&s_models, id);
+    return 0;
+}
+
+thing_model_t *thing_model_find(const char *id)
+{
+    if (id == NULL || id[0] == '\0' || !s_models_ready) {
+        return NULL;
+    }
+    return (thing_model_t *)map_get_ptr(&s_models, id);
+}
+
+uint32_t thing_model_count(void)
+{
+    return s_models_ready ? map_size(&s_models) : 0U;
+}
+
+void thing_model_reset(void)
+{
+    if (s_models_ready) {
+        map_clear(&s_models);
+    }
 }

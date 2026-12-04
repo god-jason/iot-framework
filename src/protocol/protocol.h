@@ -22,6 +22,7 @@
 #include "stream.h"
 #include "thing.h"
 #include "var.h"
+#include "vec.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -65,6 +66,12 @@ typedef struct protocol {
 
     /* 销毁实例上下文 */
     int (*destroy)(void *ctx);
+
+    /*
+     * 规整物模型：按协议规则计算运行期信息（如读取块写入
+     * model->pollers）。可为 NULL，表示协议不需要规整。
+     */
+    int (*normalize)(thing_model_t *model);
 } protocol_t;
 
 /* ============================== 注册表 ============================== */
@@ -133,6 +140,14 @@ static inline int protocol_encode(const protocol_t *p, void *ctx,
 static inline int protocol_destroy(const protocol_t *p, void *ctx)
 {
     return p->destroy(ctx);
+}
+
+static inline int protocol_normalize(const protocol_t *p, thing_model_t *model)
+{
+    if (p == NULL || p->normalize == NULL || model == NULL) {
+        return PROTOCOL_ERR_NOTSUP;
+    }
+    return p->normalize(model);
 }
 
 #ifdef __cplusplus

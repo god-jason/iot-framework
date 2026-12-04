@@ -24,6 +24,8 @@
 #include <stdint.h>
 
 #include "protocol.h"
+#include "vec.h"
+#include "thing.h"
 
 #ifdef __cplusplus
 extern "C" {

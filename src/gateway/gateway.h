@@ -2,17 +2,13 @@
  * gateway.h - 采集网关主入口（全局单例）
  *
  * 分层：
- *   gateway_poll    采集调度（遍历主站/设备，周期/退避）
+ *   gateway_master  主站（协议实例 + 设备集合）
+ *   gateway_dev     设备（model 指针 + values 值表）
  *   gateway_uplink  上报组包 + master 上下行
- *   gateway_master  主站（一条链路 + vec_t<dev> 设备表）—— 可多个
- *   gateway_dev     设备（model 指针 + map values 值表）
- *   gateway_thing   物模型全局池（map: model_id -> gateway_model_t*）
- *   gateway_link    UART/TCP -> stream_t 统一字节流
+ *   gateway.c       加载流程、采集任务、状态与便捷接口
  *
- * 存储（MFS）：
- *   <dir>/links.json            连接表（tcp / serial）
- *   <dir>/devices.json          设备表（id / pid / link_id / address）
- *   <dir>/{pid}.json            物模型（属性表，pollers 可省略）
+ * 物模型由 src/thing 的全局注册表管理（thing_model_find），
+ * 串口/网络字节流由应用层创建后传给 gateway_master_create。
  */
 
 #ifndef GATEWAY_H
@@ -22,11 +18,9 @@
 #include <stdbool.h>
 
 #include "gateway_config.h"
-#include "gateway_thing.h"
-#include "gateway_link.h"
+#include "thing.h"
 #include "gateway_master.h"
 #include "gateway_dev.h"
-#include "gateway_poll.h"
 #include "gateway_uplink.h"
 
 #ifdef __cplusplus
@@ -46,28 +40,17 @@ extern "C" {
 /* ============================== 配置 & Loader ============================== */
 
 /*
- * Loader callback：核心层只依赖 var_t 中间表示，加载方式（JSON 文件 /
- * config 二进制 / 内存构造）由 app 层决定。
+ * Loader callback：核心层只依赖 var_t 中间表示。
  *
- *   links_loader     加载连接/主站表：内部循环 gateway_master_add(var)
- *   devices_loader   加载设备表：内部 gateway_master_find() + gateway_dev_add(m, var)
- *   model_loader     给定 product_id，返回 gateway_model_t*（内部调
- *                   gateway_model_from_var 或从 config 构造）
+ *   links_loader     创建字节流与主站（gateway_master_create）
+ *   devices_loader   注册物模型并挂载设备（gateway_dev_load / attach）
+ *   model_loader     保留字段，当前加载流程不再调用
  */
 typedef int  (*gateway_links_loader_fn)(void *user);
 typedef int  (*gateway_devices_loader_fn)(void *user);
-typedef gateway_model_t *(*gateway_model_loader_fn)(const char *product_id, void *user);
+typedef thing_model_t *(*gateway_model_loader_fn)(const char *product_id,
+                                                  void *user);
 
-/*
- * 网关初始化参数：把目录 + 三类 loader 一次性塞给 gateway_init，
- * 用完即走，核心层不保留对 ctx 的引用（只抄函数指针和 user 指针）。
- *
- * 所有字段都可以为 NULL / 0：
- *   dir           配置目录，NULL 时用 GATEWAY_DEFAULT_DIR
- *   links_loader  主站/连接表加载器
- *   devices_loader 设备表加载器
- *   model_loader  物模型加载器
- */
 typedef struct {
     const char *dir;
 

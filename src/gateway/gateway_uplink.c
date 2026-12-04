@@ -5,7 +5,6 @@
 #include "gateway_uplink.h"
 #include "gateway_master.h"
 #include "gateway.h"
-#include "gateway_poll.h"
 
 #include "ros.h"
 #include "strings.h"
@@ -25,7 +24,7 @@ static void make_msg_id(char *buf, uint32_t cap)
                      (unsigned)(seq++ & 0xFFFFU));
 }
 
-static int build_frame(const char *const *keys, gateway_value_t *const *vals,
+static int build_frame(const char *const *keys, value_t *const *vals,
                        uint16_t count, char *buf, uint32_t cap)
 {
     var_t root;
@@ -70,7 +69,7 @@ static int build_frame(const char *const *keys, gateway_value_t *const *vals,
 }
 
 static uint16_t collect_values(gateway_dev_t *dev, bool force,
-                               const char **keys, gateway_value_t **vals,
+                               const char **keys, value_t **vals,
                                uint16_t max)
 {
     map_iter_t it;
@@ -79,9 +78,9 @@ static uint16_t collect_values(gateway_dev_t *dev, bool force,
 
     map_iter_begin(&dev->values, &it);
     while (map_iter_next(&it, &item) && n < max) {
-        gateway_value_t *val = (gateway_value_t *)item.value;
+        value_t *val = (value_t *)item.value;
 
-        if (val == NULL || val->qual != GATEWAY_Q_GOOD) {
+        if (val == NULL || val->qual != VALUE_Q_GOOD) {
             continue;
         }
         if (!force && !val->dirty) {
@@ -98,7 +97,7 @@ static int gateway_uplink_build_json_impl(const gateway_dev_t *dev, bool force, 
                          uint32_t cap)
 {
     const char *keys[GATEWAY_MAX_POINTS];
-    gateway_value_t *vals[GATEWAY_MAX_POINTS];
+    value_t *vals[GATEWAY_MAX_POINTS];
     uint16_t n;
 
     if (dev == NULL || buf == NULL || cap == 0U) {
@@ -142,7 +141,7 @@ static int gateway_uplink_report_impl(bool force)
         for (k = 0U; k < vec_size(&m->devs); k++) {
             gateway_dev_t *dev = (gateway_dev_t *)vec_at(&m->devs, k);
             const char *keys[GATEWAY_MAX_POINTS];
-            gateway_value_t *vals[GATEWAY_MAX_POINTS];
+            value_t *vals[GATEWAY_MAX_POINTS];
             uint16_t total;
             uint16_t off = 0U;
             bool any = false;
@@ -201,7 +200,7 @@ static void reply_status(const master_msg_t *msg)
         return;
     }
     (void)var_object_put_int32(&data, "masters", (int32_t)gateway_master_count());
-    (void)var_object_put_int32(&data, "models", (int32_t)gateway_model_count());
+    (void)var_object_put_int32(&data, "models", (int32_t)thing_model_count());
     (void)var_object_put_int32(&data, "online",
                                (int32_t)gateway_dev_online_count());
     if (var_object_new(&devs) != NULL) {

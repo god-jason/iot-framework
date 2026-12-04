@@ -1,80 +1,27 @@
 /*
  * gateway_dev.c - 设备封装（实体 + 值表）
- *
- * 设备存放在所属主站的 devs（vec_t<gateway_dev_t>）里；
- * 值表 map 的 value 是 gateway_value_t*，由本文件分配/释放。
  */
 
 #include "gateway_dev.h"
-#include "gateway_master.h"
 #include "gateway.h"
 
 #include "ros.h"
-#include "strconv.h"
-#include "strings.h"
-#include "var.h"
 
 #include <string.h>
-
-/* ============================== 小工具 ============================== */
-
-static const char *v_obj_str(const var_t *obj, const char *key)
-{
-    const var_t *v = var_object_get(obj, key);
-
-    return (v != NULL && v->type == VAR_STRING) ? v->value.s : NULL;
-}
-
-static double v_obj_num(const var_t *obj, const char *key, double def)
-{
-    const var_t *v = var_object_get(obj, key);
-
-    if (v == NULL) {
-        return def;
-    }
-    switch (v->type) {
-    case VAR_INT32:
-        return (double)v->value.i32;
-    case VAR_UINT32:
-        return (double)v->value.u32;
-    case VAR_FLOAT32:
-        return (double)v->value.f32;
-    case VAR_FLOAT64:
-        return v->value.f64;
-    case VAR_INT16:
-        return (double)v->value.i16;
-    case VAR_UINT16:
-        return (double)v->value.u16;
-    default:
-        return def;
-    }
-}
-
-/* "1" / "0x02" / "H0012" 等地址写法（前缀只表示寄存器类型） */
-static uint8_t parse_addr(const char *s)
-{
-    bool neg;
-    uint64_t mag;
-
-    if (!strconv_parse_int64(s, &neg, &mag) || neg || mag > 0xFFU) {
-        return 1U;
-    }
-    return (uint8_t)mag;
-}
 
 /* ============================== 值表 ============================== */
 
 static void value_free(void *p)
 {
     if (p != NULL) {
-        var_free(&((gateway_value_t *)p)->value);
+        var_free(&((value_t *)p)->value);
         ros_mem_free(p);
     }
 }
 
-static gateway_value_t *value_new(uint8_t qual)
+static value_t *value_new(uint8_t qual)
 {
-    gateway_value_t *v = (gateway_value_t *)ros_mem_calloc(1U, sizeof(gateway_value_t));
+    value_t *v = (value_t *)ros_mem_calloc(1U, sizeof(value_t));
 
     if (v != NULL) {
         var_init(&v->value);
@@ -83,31 +30,26 @@ static gateway_value_t *value_new(uint8_t qual)
     return v;
 }
 
-static gateway_value_t *gateway_dev_value_impl(gateway_dev_t *dev, const char *key)
+value_t *gateway_dev_value(gateway_dev_t *dev, const char *key)
 {
     if (dev == NULL || key == NULL) {
         return NULL;
     }
-    return (gateway_value_t *)map_get_ptr(&dev->values, key);
+    return (value_t *)map_get_ptr(&dev->values, key);
 }
 
-gateway_value_t * gateway_dev_value(gateway_dev_t *dev, const char *key)
+value_t *gateway_dev_value_ensure(gateway_dev_t *dev, const char *key)
 {
-    return gateway_dev_value_impl(dev, key);
-}
-
-static gateway_value_t *gateway_dev_value_ensure_impl(gateway_dev_t *dev, const char *key)
-{
-    gateway_value_t *v;
+    value_t *v;
 
     if (dev == NULL || key == NULL) {
         return NULL;
     }
-    v = (gateway_value_t *)map_get_ptr(&dev->values, key);
+    v = (value_t *)map_get_ptr(&dev->values, key);
     if (v != NULL) {
         return v;
     }
-    v = value_new(GATEWAY_Q_NOT_INIT);
+    v = value_new(VALUE_Q_NOT_INIT);
     if (v == NULL) {
         return NULL;
     }
@@ -119,12 +61,7 @@ static gateway_value_t *gateway_dev_value_ensure_impl(gateway_dev_t *dev, const 
     return v;
 }
 
-gateway_value_t * gateway_dev_value_ensure(gateway_dev_t *dev, const char *key)
-{
-    return gateway_dev_value_ensure_impl(dev, key);
-}
-
-static bool value_equals(const gateway_value_t *val, float v)
+static bool value_equals(const value_t *val, float v)
 {
     switch (val->value.type) {
     case VAR_INT32:
@@ -136,11 +73,12 @@ static bool value_equals(const gateway_value_t *val, float v)
     }
 }
 
-static void gateway_dev_value_update_impl(gateway_dev_t *dev, const thing_property_t *prop, float v,
-                         uint32_t ts)
+void gateway_dev_value_update(gateway_dev_t *dev, const thing_property_t *prop,
+                              float v, uint32_t ts)
 {
-    gateway_value_t *val;
+    value_t *val;
     bool changed;
+    bool is_float;
 
     if (dev == NULL || prop == NULL) {
         return;
@@ -149,48 +87,40 @@ static void gateway_dev_value_update_impl(gateway_dev_t *dev, const thing_proper
     if (val == NULL) {
         return;
     }
-
-    if (prop->precision == 0U) {
+    /* 浮点格式必须保留小数；其余按 precision 决定存整数还是浮点 */
+    is_float = (prop->format == THING_FMT_F32 ||
+                prop->format == THING_FMT_F64 ||
+                prop->precision > 0U);
+    if (!is_float) {
         int32_t iv = (int32_t)((v >= 0.0f) ? (v + 0.5f) : (v - 0.5f));
 
-        changed = (val->qual != GATEWAY_Q_GOOD) || !value_equals(val, (float)iv);
+        changed = (val->qual != VALUE_Q_GOOD) || !value_equals(val, (float)iv);
         var_set_int32(&val->value, iv);
     } else {
-        changed = (val->qual != GATEWAY_Q_GOOD) || !value_equals(val, v);
+        changed = (val->qual != VALUE_Q_GOOD) || !value_equals(val, v);
         var_set_float32(&val->value, v);
     }
     val->ts = ts;
-    val->qual = GATEWAY_Q_GOOD;
+    val->qual = VALUE_Q_GOOD;
     if (changed) {
         val->dirty = true;
     }
 }
 
-void gateway_dev_value_update(gateway_dev_t *dev, const thing_property_t *prop, float v,
-                         uint32_t ts)
+void gateway_dev_value_set_bad(gateway_dev_t *dev, const thing_property_t *prop)
 {
-    gateway_dev_value_update_impl(dev, prop, v, ts);
-}
-
-static void gateway_dev_value_set_bad_impl(gateway_dev_t *dev, const thing_property_t *prop)
-{
-    gateway_value_t *val;
+    value_t *val;
 
     if (dev == NULL || prop == NULL) {
         return;
     }
     val = gateway_dev_value_ensure(dev, prop->key);
     if (val != NULL) {
-        val->qual = GATEWAY_Q_BAD;
+        val->qual = VALUE_Q_BAD;
     }
 }
 
-void gateway_dev_value_set_bad(gateway_dev_t *dev, const thing_property_t *prop)
-{
-    gateway_dev_value_set_bad_impl(dev, prop);
-}
-
-static void gateway_dev_values_mark_bad_impl(gateway_dev_t *dev)
+void gateway_dev_values_mark_bad(gateway_dev_t *dev)
 {
     map_iter_t it;
     map_item_t item;
@@ -201,116 +131,94 @@ static void gateway_dev_values_mark_bad_impl(gateway_dev_t *dev)
     map_iter_begin(&dev->values, &it);
     while (map_iter_next(&it, &item)) {
         if (item.value != NULL) {
-            ((gateway_value_t *)item.value)->qual = GATEWAY_Q_BAD;
+            ((value_t *)item.value)->qual = VALUE_Q_BAD;
         }
     }
 }
 
-void gateway_dev_values_mark_bad(gateway_dev_t *dev)
-{
-    gateway_dev_values_mark_bad_impl(dev);
-}
+/* ============================== 设备 ============================== */
 
-/* ============================== 设备表 ============================== */
-
-static gateway_dev_t *gateway_dev_add_impl(gateway_master_t *m, const var_t *obj)
-{
-    gateway_dev_t dev;
-    const char *s;
-    gateway_dev_t *slot;
-
-    if (m == NULL || obj == NULL) {
-        return NULL;
-    }
-    memset(&dev, 0, sizeof(dev));
-
-    s = v_obj_str(obj, "id");
-    if (s == NULL) {
-        return NULL;
-    }
-    str_copy(dev.base.id, sizeof(dev.base.id), s);
-
-    s = v_obj_str(obj, "extra");
-    str_copy(dev.base.extra, sizeof(dev.base.extra), (s != NULL) ? s : "");
-
-    s = v_obj_str(obj, "platform_id");
-    str_copy(dev.base.platform_id, sizeof(dev.base.platform_id),
-             (s != NULL) ? s : "");
-
-    s = v_obj_str(obj, "product_id");
-    str_copy(dev.base.product_id, sizeof(dev.base.product_id),
-             (s != NULL) ? s : "");
-
-    dev.base.address = parse_addr(v_obj_str(obj, "address"));
-    dev.base.disabled = (v_obj_num(obj, "disabled", 0.0) != 0.0) ? 1U : 0U;
-    dev.base.interval = (uint16_t)v_obj_num(obj, "interval",
-                                            GATEWAY_DEFAULT_PERIOD);
-    if (dev.base.interval < 100U) {
-        dev.base.interval = 100U;
-    }
-    dev.master = m;
-    if (map_init(&dev.values) != 0) {
-        return NULL;
-    }
-    if (vec_push(&m->devs, &dev) != 0) {
-        map_deinit(&dev.values);
-        return NULL;
-    }
-    slot = (gateway_dev_t *)vec_at(&m->devs, vec_size(&m->devs) - 1U);
-    return slot;
-}
-
-gateway_dev_t * gateway_dev_add(gateway_master_t *m, const var_t *obj)
-{
-    return gateway_dev_add_impl(m, obj);
-}
-
-static int gateway_dev_bind_impl(gateway_dev_t *dev, gateway_model_t *model)
+int gateway_dev_init(gateway_dev_t *dev, gateway_master_t *master)
 {
     uint32_t i;
 
-    if (dev == NULL || model == NULL) {
+    if (dev == NULL || master == NULL || dev->base.id[0] == '\0') {
         return GATEWAY_ERR_PARAM;
     }
-    dev->model = model;
-    if (model->def.refs < 0xFFU) {
-        model->def.refs++;
+    dev->master = master;
+    dev->online = false;
+    dev->fail = 0U;
+    dev->polls = 0U;
+    dev->errors = 0U;
+    dev->next_due = 0U;
+    dev->last_ok = 0U;
+    dev->value_count = 0U;
+    if (map_init(&dev->values) != 0) {
+        return GATEWAY_ERR_LIMIT;
     }
-    for (i = 0U; i < vec_size(&model->def.properties); i++) {
+    dev->model = thing_model_find(dev->base.product_id);
+    if (dev->model == NULL) {
+        return GATEWAY_OK;              /* 允许暂时缺少物模型，后续重新加载 */
+    }
+    if (protocol_normalize(master->proto, dev->model) != PROTOCOL_OK) {
+        return GATEWAY_ERR_MODEL;
+    }
+    for (i = 0U; i < vec_size(&dev->model->properties); i++) {
         const thing_property_t *pr =
-            (const thing_property_t *)vec_at(&model->def.properties, i);
+            (const thing_property_t *)vec_at(&dev->model->properties, i);
 
-        if (gateway_dev_value_ensure(dev, pr->key) == NULL) {
+        if (pr != NULL && gateway_dev_value_ensure(dev, pr->key) == NULL) {
             return GATEWAY_ERR_LIMIT;
         }
     }
     return GATEWAY_OK;
 }
 
-int gateway_dev_bind(gateway_dev_t *dev, gateway_model_t *model)
+int gateway_dev_load(vec_t *devices)
 {
-    return gateway_dev_bind_impl(dev, model);
-}
+    gateway_master_t *m;
+    uint32_t i;
 
-static void gateway_dev_clear_impl(gateway_dev_t *dev)
-{
-    if (dev == NULL) {
-        return;
+    if (devices == NULL) {
+        return GATEWAY_ERR_PARAM;
     }
-    map_deinit(&dev->values);
-    if (dev->model != NULL) {
-        gateway_model_release(dev->model);
-        dev->model = NULL;
+    m = gateway_master_at(0U);
+    if (m == NULL) {
+        return GATEWAY_ERR_PARAM;
     }
-    memset(dev, 0, sizeof(*dev));
+    for (i = 0U; i < vec_size(devices); i++) {
+        const device_t *cfg = (const device_t *)vec_at(devices, i);
+        int rc;
+
+        if (cfg == NULL) {
+            continue;
+        }
+        rc = gateway_master_attach(m, cfg);
+        if (rc != GATEWAY_OK) {
+            return rc;
+        }
+    }
+    return GATEWAY_OK;
 }
 
-void gateway_dev_clear(gateway_dev_t *dev)
+gateway_dev_t *gateway_dev_find(gateway_master_t *m, const char *id)
 {
-    gateway_dev_clear_impl(dev);
+    uint32_t i;
+
+    if (m == NULL || id == NULL) {
+        return NULL;
+    }
+    for (i = 0U; i < vec_size(&m->devs); i++) {
+        gateway_dev_t *d = (gateway_dev_t *)vec_at(&m->devs, i);
+
+        if (d != NULL && strcmp(d->base.id, id) == 0) {
+            return d;
+        }
+    }
+    return NULL;
 }
 
-static gateway_dev_t *gateway_dev_find_impl(const char *id)
+gateway_dev_t *gateway_dev_find_global(const char *id)
 {
     uint32_t i;
 
@@ -318,42 +226,65 @@ static gateway_dev_t *gateway_dev_find_impl(const char *id)
         return NULL;
     }
     for (i = 0U; i < gateway_master_count(); i++) {
-        gateway_master_t *m = gateway_master_at(i);
-        uint32_t k;
+        gateway_dev_t *d = gateway_dev_find(gateway_master_at(i), id);
 
-        if (m == NULL) {
-            continue;
-        }
-        for (k = 0U; k < vec_size(&m->devs); k++) {
-            gateway_dev_t *d = (gateway_dev_t *)vec_at(&m->devs, k);
-
-            if (d != NULL && strcmp(d->base.id, id) == 0) {
-                return d;
-            }
+        if (d != NULL) {
+            return d;
         }
     }
     return NULL;
 }
 
-gateway_dev_t * gateway_dev_find(const char *id)
+int gateway_dev_poll(gateway_dev_t *dev)
 {
-    return gateway_dev_find_impl(id);
+    if (dev == NULL || dev->master == NULL) {
+        return GATEWAY_ERR_PARAM;
+    }
+    return gateway_master_poll(dev->master, dev->base.id);
 }
 
-static uint8_t gateway_dev_online_count_impl(void)
+int gateway_dev_read(gateway_dev_t *dev, const char *key, var_t *value)
+{
+    if (dev == NULL || dev->master == NULL) {
+        return GATEWAY_ERR_PARAM;
+    }
+    return gateway_master_read(dev->master, dev->base.id, key, value);
+}
+
+int gateway_dev_write(gateway_dev_t *dev, const char *key, const var_t *value)
+{
+    if (dev == NULL || dev->master == NULL) {
+        return GATEWAY_ERR_PARAM;
+    }
+    return gateway_master_write(dev->master, dev->base.id, key, value);
+}
+
+void gateway_dev_clear(gateway_dev_t *dev)
+{
+    if (dev == NULL) {
+        return;
+    }
+    map_deinit(&dev->values);
+    dev->model = NULL;
+    dev->master = NULL;
+    dev->value_count = 0U;
+}
+
+uint8_t gateway_dev_online_count(void)
 {
     uint32_t i;
+    uint32_t k;
     uint8_t n = 0U;
 
     for (i = 0U; i < gateway_master_count(); i++) {
         gateway_master_t *m = gateway_master_at(i);
-        uint32_t k;
 
         if (m == NULL) {
             continue;
         }
         for (k = 0U; k < vec_size(&m->devs); k++) {
-            const gateway_dev_t *d = (const gateway_dev_t *)vec_at(&m->devs, k);
+            const gateway_dev_t *d =
+                (const gateway_dev_t *)vec_at(&m->devs, k);
 
             if (d != NULL && d->online) {
                 n++;
@@ -362,10 +293,3 @@ static uint8_t gateway_dev_online_count_impl(void)
     }
     return n;
 }
-
-uint8_t gateway_dev_online_count(void)
-{
-    return gateway_dev_online_count_impl();
-}
-
-

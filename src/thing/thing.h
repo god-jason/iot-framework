@@ -9,8 +9,8 @@
  *   - 支持格式：u8/i8/u16/i16/u32/i32/f32/f64/bcd；
  *   - 支持字/字节序（little_endian）、bit 位、倍率 rate 与偏移 correct。
  *
- * 本模块不依赖 gateway，也不做 IO；gateway 只负责模型池、读取块计算
- * （poller）、文件加载与扁平化持久化。
+ * 本模块不依赖 gateway，也不做 IO；常规读取块（pollers）由协议
+ * normalize 后写回模型，gateway 只负责模型池、文件加载与持久化。
  */
 
 #ifndef THING_H
@@ -127,6 +127,19 @@ extern const st_enum_t thing_event_enum;
 STRUCT_DEFINE(thing_property_t, THING_PROPERTY_FIELDS)
 #undef THING_PROPERTY_FIELDS
 
+/*
+ * 读取块：协议规整物模型后生成的连续读取区间（如 Modbus 寄存器块）。
+ *   reg   寄存器区类型（THING_REG_*）
+ *   addr  起始地址
+ *   len   长度（寄存器个数或位图字节数）
+ */
+#define THING_POLLER_FIELDS(X) \
+    X(uint16, reg, 0) \
+    X(uint16, addr, 0) \
+    X(uint16, len, 0)
+STRUCT_DEFINE(thing_poller_t, THING_POLLER_FIELDS)
+#undef THING_POLLER_FIELDS
+
 #if THING_ENABLE_EVENT || THING_ENABLE_SERVICE
 /* 事件 / 服务参数（非寄存器，仅描述数据语义） */
 #define THING_PARAM_FIELDS(X) \
@@ -171,12 +184,31 @@ STRUCT_DEFINE(thing_service_t, THING_SERVICE_FIELDS)
     X(string,  protocol, "modbus", 16) \
     X(uint16,  refs, 0) \
     X(vec_obj, properties, thing_property_t) \
+    X(vec_obj, pollers, thing_poller_t) \
     THING_MODEL_EVENT_FIELD(X) \
     THING_MODEL_SERVICE_FIELD(X)
 STRUCT_DEFINE(thing_model_t, THING_MODEL_FIELDS)
 #undef THING_MODEL_FIELDS
 #undef THING_MODEL_EVENT_FIELD
 #undef THING_MODEL_SERVICE_FIELD
+
+/* ============================== 运行值 ============================== */
+
+/* 数据质量 */
+typedef enum {
+    VALUE_Q_GOOD = 0,
+    VALUE_Q_BAD = 1,
+    VALUE_Q_STALE = 2,
+    VALUE_Q_NOT_INIT = 3
+} value_qual_t;
+
+/* 属性运行值：时间戳 + var 值 + 质量 + 变化标记 */
+typedef struct {
+    uint32_t ts;
+    var_t    value;
+    uint8_t  qual;
+    bool     dirty;
+} value_t;
 
 /* ============================== 模型解析 ============================== */
 
@@ -205,6 +237,27 @@ int thing_model_from_json_file(thing_model_t *model, const char *id,
  */
 int thing_model_from_bytes(thing_model_t *model, const char *id,
                            const void *buf, uint32_t len);
+
+/* ============================== 模型注册表 ============================== */
+
+/*
+ * 按 id 注册物模型：注册表（map_t）只保存指针，**不复制**模型内容，
+ * 模型的生命周期由调用方负责；同 id 注册会覆盖旧指针。
+ * 返回 0 成功；-1 表示参数非法（model 为空 / id 为空）或内存不足。
+ */
+int thing_model_register(thing_model_t *model);
+
+/* 按 id 反注册：只从表中移除，不释放模型。返回 0 成功，-1 未找到 */
+int thing_model_unregister(const char *id);
+
+/* 按 id 查找模型；未注册返回 NULL */
+thing_model_t *thing_model_find(const char *id);
+
+/* 已注册模型数量 */
+uint32_t thing_model_count(void);
+
+/* 清空注册表（只清条目，不释放模型） */
+void thing_model_reset(void);
 
 
 #ifdef __cplusplus

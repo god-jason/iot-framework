@@ -1,14 +1,14 @@
 /*
- * gateway_master.h - 主站（一条链路 + 其下的设备）
+ * gateway_master.h - 主站（协议实例 + 设备集合）
  *
- * 网关可有多个主站：
- *   - Modbus RTU 主站：一个串口下挂多个从站；
- *   - Modbus TCP 主站：一个连接下挂多个从站（同网关/网桥后面）。
+ * 主站不再持有链路配置与 id：字节流由应用层创建后传入，
+ * 协议实例由 protocol_create() 按名字创建。
  *
  * 每个主站持有：
- *   link : UART/TCP 统一字节流（gateway_link）
- *   mb   : Modbus 主站对象（帧层复用 src/modbus）
- *   devs : vec_t<gateway_dev_t>，该主站下的设备
+ *   proto : 协议描述（静态常量）
+ *   ctx   : 协议实例（如 modbus_master_t）
+ *   io    : 字节流（应用层持有，主站不关闭）
+ *   devs  : vec_t<gateway_dev_t>
  */
 
 #ifndef GATEWAY_MASTER_H
@@ -17,50 +17,57 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#include "stream.h"
 #include "var.h"
 #include "vec.h"
-#include "gateway_config.h"
-#include "gateway_link.h"
-#include "modbus_master.h"
+#include "protocol.h"
+#include "thing.h"
+#include "thing_device.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 typedef struct gateway_master {
-    char            id[GATEWAY_ID_MAX];
-    gateway_link_t       link;
-    modbus_master_t mb;
-    vec_t           devs;                 /* gateway_dev_t */
-    uint32_t        polls;
-    uint32_t        errors;
+    const protocol_t *proto;              /* 协议描述 */
+    void             *ctx;                /* 协议实例 */
+    stream_t         *io;                 /* 应用层提供的字节流 */
+    vec_t             devs;               /* gateway_dev_t */
+    uint32_t          polls;
+    uint32_t          errors;
 } gateway_master_t;
 
 /* 主站表（全局单例） */
-uint32_t     gateway_master_count(void);
+uint32_t          gateway_master_count(void);
 gateway_master_t *gateway_master_at(uint32_t index);
-gateway_master_t *gateway_master_find(const char *id);
-
-/* 解析 links[] 元素并追加主站；成功返回主站指针 */
-gateway_master_t *gateway_master_add(const var_t *obj);
-
-/* 打开/关闭全部主站链路 */
-int  gateway_master_open_all(void);
-void gateway_master_close_all(void);
-
-/* 清空全部主站（释放设备、值表、模型引用、vec） */
-void gateway_master_reset(void);
+void              gateway_master_reset(void);
 
 /*
- * 读一段寄存器/线圈（reg 为 THING_REG_*）。
- * 返回 0 成功；<0 传输/协议错误；>0 从站异常码。
+ * 创建主站：查找协议并创建实例。
+ *   io       字节流，可为 NULL（由协议实例后续使用）
+ *   protocol 协议名，如 "modbus"
+ *   opts     协议私有配置（如 address/timeout_ms/gap_ms），可为 NULL
+ * 失败返回 NULL。
  */
-int  gateway_master_read(gateway_master_t *m, uint8_t addr, uint8_t reg, uint16_t start,
-                    uint16_t count, uint16_t *regs, uint8_t *bits);
+gateway_master_t *gateway_master_create(stream_t *io, const char *protocol,
+                                        var_t *opts);
 
-/* 写单个寄存器（FC06） */
-int  gateway_master_write_reg(gateway_master_t *m, uint8_t addr, uint16_t reg_addr,
-                         uint16_t value);
+/* 销毁主站：清空设备、销毁协议实例并从主站表移除 */
+void gateway_master_destroy(gateway_master_t *m);
+
+/* 挂载/卸载设备（按 device_t 配置） */
+int gateway_master_attach(gateway_master_t *m, const device_t *dev);
+int gateway_master_detach(gateway_master_t *m, const char *dev_id);
+
+/* 轮询：dev_id 为 NULL 等价于 poll_all */
+int gateway_master_poll(gateway_master_t *m, const char *dev_id);
+int gateway_master_poll_all(gateway_master_t *m);
+
+/* 单属性读写：按物模型 key 定位寄存器并更新设备值表 */
+int gateway_master_read(gateway_master_t *m, const char *dev_id,
+                        const char *key, var_t *value);
+int gateway_master_write(gateway_master_t *m, const char *dev_id,
+                         const char *key, const var_t *value);
 
 #ifdef __cplusplus
 }

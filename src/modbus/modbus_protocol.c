@@ -11,6 +11,13 @@
 #include "var.h"
 #include "vec.h"
 
+#ifndef MODBUS_POLLER_MAX_REGS
+#define MODBUS_POLLER_MAX_REGS 64U
+#endif
+#ifndef MODBUS_POLLER_GAP
+#define MODBUS_POLLER_GAP 8U
+#endif
+
 /* ============================== 小工具 ============================== */
 
 /* var 数值视图：非数值类型按默认值处理 */
@@ -41,6 +48,149 @@ static float cfg_num(const var_t *config, const char *key, float def)
 static bool prop_is_reg(uint8_t reg)
 {
     return (reg == THING_REG_HOLDING || reg == THING_REG_INPUT);
+}
+
+/* ============================== 读取块规整 ============================== */
+
+/* 属性占用的地址宽度：线圈/离散输入按 1 位，寄存器按 format 推导 */
+static uint16_t prop_span(const thing_property_t *p)
+{
+    if (p->register_type == THING_REG_COIL ||
+        p->register_type == THING_REG_DISCRETE) {
+        return 1U;
+    }
+    return modbus_fmt_regs((uint8_t)p->format);
+}
+
+/* 排序辅助：按 (寄存器类型首次出现顺序, address) 升序 */
+typedef struct {
+    uint16_t idx;
+    uint8_t  reg;
+    uint8_t  rank;
+    uint16_t addr;
+    uint16_t span;
+} poller_order_t;
+
+/*
+ * 生成读取块并写回 model->pollers：
+ *   1) 属性按（寄存器类型首次出现次序, address）升序；
+ *   2) 同一寄存器类型内贪心合并：空隙 <= MODBUS_POLLER_GAP 且合并后
+ *      不超过 MODBUS_POLLER_MAX_REGS 就并入；
+ *   3) 回填每个属性的 poller 下标。
+ */
+static int build_pollers(thing_model_t *model)
+{
+    uint32_t n = vec_size(&model->properties);
+    uint32_t i;
+    uint32_t j;
+    poller_order_t *ord;
+    int cur = -1;
+    vec_t *pollers = &model->pollers;
+
+    if (pollers->elem_size == 0U &&
+        vec_init(pollers, (uint32_t)sizeof(thing_poller_t), 4U) != 0) {
+        return PROTOCOL_ERR_NOMEM;
+    }
+    vec_clear(pollers);
+    if (n == 0U) {
+        return PROTOCOL_OK;
+    }
+    ord = (poller_order_t *)ros_mem_malloc(n * sizeof(*ord));
+    if (ord == NULL) {
+        return PROTOCOL_ERR_NOMEM;
+    }
+    for (i = 0U; i < n; i++) {
+        thing_property_t *p =
+            (thing_property_t *)vec_at(&model->properties, i);
+        uint8_t regs[8];
+        uint8_t nreg = 0U;
+        uint32_t k;
+
+        p->poller = 0xFFFFU;
+        ord[i].idx = (uint16_t)i;
+        ord[i].reg = (uint8_t)p->register_type;
+        ord[i].addr = p->address;
+        ord[i].span = prop_span(p);
+
+        for (k = 0U; k < nreg; k++) {
+            if (regs[k] == p->register_type) {
+                break;
+            }
+        }
+        if (k == nreg && nreg < (uint8_t)(sizeof(regs) / sizeof(regs[0]))) {
+            regs[nreg++] = (uint8_t)p->register_type;
+        }
+        ord[i].rank = (uint8_t)k;
+    }
+
+    /* 插入排序（属性数很少） */
+    for (i = 1U; i < n; i++) {
+        poller_order_t key = ord[i];
+
+        j = i;
+        while (j > 0U && (ord[j - 1U].rank > key.rank ||
+                          (ord[j - 1U].rank == key.rank &&
+                           ord[j - 1U].addr > key.addr))) {
+            ord[j] = ord[j - 1U];
+            j--;
+        }
+        ord[j] = key;
+    }
+
+    for (i = 0U; i < n; i++) {
+        thing_property_t *p =
+            (thing_property_t *)vec_at(&model->properties, ord[i].idx);
+        thing_poller_t *pl;
+
+        if (cur >= 0) {
+            pl = (thing_poller_t *)vec_at(pollers, (uint32_t)cur);
+            if (pl != NULL && pl->reg == ord[i].reg) {
+                uint32_t end = (uint32_t)pl->addr + pl->len;
+                uint32_t stop = (uint32_t)ord[i].addr + ord[i].span;
+
+                if (ord[i].addr >= pl->addr && stop <= end) {
+                    p->poller = (uint16_t)cur;
+                    continue;
+                }
+                if (ord[i].addr >= pl->addr &&
+                    (uint32_t)ord[i].addr <= end + MODBUS_POLLER_GAP &&
+                    stop - pl->addr <= MODBUS_POLLER_MAX_REGS) {
+                    pl->len = (uint16_t)(stop - pl->addr);
+                    p->poller = (uint16_t)cur;
+                    continue;
+                }
+            }
+        }
+
+        {
+            thing_poller_t np;
+
+            np.reg = ord[i].reg;
+            np.addr = ord[i].addr;
+            np.len = ord[i].span;
+            if (np.len == 0U || np.len > MODBUS_POLLER_MAX_REGS) {
+                ros_mem_free(ord);
+                return PROTOCOL_ERR_PARAM;
+            }
+            if (vec_push(pollers, &np) != 0) {
+                ros_mem_free(ord);
+                return PROTOCOL_ERR_NOMEM;
+            }
+            cur = (int)(vec_size(pollers) - 1U);
+            p->poller = (uint16_t)cur;
+        }
+    }
+
+    ros_mem_free(ord);
+    return PROTOCOL_OK;
+}
+
+static int mb_normalize(thing_model_t *model)
+{
+    if (model == NULL || model->id[0] == '\0') {
+        return PROTOCOL_ERR_PARAM;
+    }
+    return build_pollers(model);
 }
 
 /* ============================== 协议回调 ============================== */
@@ -227,7 +377,8 @@ static const protocol_t MODBUS_PROTOCOL = {
     .write = mb_write,
     .decode = mb_decode,
     .encode = mb_encode,
-    .destroy = mb_destroy
+    .destroy = mb_destroy,
+    .normalize = mb_normalize
 };
 
 const protocol_t *modbus_protocol(void)

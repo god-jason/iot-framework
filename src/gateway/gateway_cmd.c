@@ -38,7 +38,7 @@ static void fmt_value(float value, char *out, uint32_t cap)
     }
 }
 
-static float value_as_float(const gateway_value_t *v)
+static float value_as_float(const value_t *v)
 {
     if (v == NULL) {
         return 0.0f;
@@ -61,14 +61,14 @@ static void print_values(cmd_ctx_t *ctx, const gateway_dev_t *dev)
 
     map_iter_begin(&dev->values, &it);
     while (map_iter_next(&it, &item)) {
-        const gateway_value_t *val = (const gateway_value_t *)item.value;
+        const value_t *val = (const value_t *)item.value;
         const char *qual;
         char text[24];
 
         if (val == NULL) {
             continue;
         }
-        qual = (val->qual <= GATEWAY_Q_NOT_INIT) ? q[val->qual] : "?";
+        qual = (val->qual <= VALUE_Q_NOT_INIT) ? q[val->qual] : "?";
         fmt_value(value_as_float(val), text, sizeof(text));
         cmd_printf(ctx, "    %-16s %12s  %-5s ts=%u%s\n", item.key, text, qual,
                    (unsigned)val->ts, val->dirty ? " *" : "");
@@ -91,8 +91,8 @@ static void print_devs(cmd_ctx_t *ctx, const char *dev_id)
         if (m == NULL) {
             continue;
         }
-        cmd_printf(ctx, "[%s] %s %s devs=%u\n", m->id, m->link.base.protocol,
-                   m->link.opened ? "open" : "closed",
+        cmd_printf(ctx, "[m%u] %s devs=%u\n", (unsigned)i,
+                   (m->proto != NULL) ? m->proto->name : "?",
                    (unsigned)vec_size(&m->devs));
         for (k = 0U; k < vec_size(&m->devs); k++) {
             const gateway_dev_t *d = (const gateway_dev_t *)vec_at(&m->devs, k);
@@ -128,28 +128,21 @@ static int gateway_cmd_handler(cmd_ctx_t *ctx, const char *args)
     }
 
     if (str_icmp(sub, "load")) {
-        (void)gateway_master_close_all();
         rc = gateway_load();
-        if (rc == GATEWAY_OK || rc == GATEWAY_ERR_MODEL) {
-            cmd_printf(ctx, "gw: loaded %u masters, %u models%s\n",
+        if (rc == GATEWAY_OK) {
+            cmd_printf(ctx, "gw: loaded %u masters, %u models\n",
                        (unsigned)gateway_master_count(),
-                       (unsigned)gateway_model_count(),
-                       (rc == GATEWAY_OK) ? "" : " (some models missing)");
+                       (unsigned)thing_model_count());
         } else {
             cmd_printf(ctx, "gw: load failed (%d)\n", rc);
             return -1;
         }
-        (void)gateway_master_open_all();
         return 0;
     }
 
     if (str_icmp(sub, "poll")) {
         if (!gateway_loaded()) {
             cmd_printf(ctx, "gw: not loaded (gw load)\n");
-            return -1;
-        }
-        if (gateway_master_open_all() != GATEWAY_OK) {
-            cmd_printf(ctx, "gw: link open failed\n");
             return -1;
         }
         rc = gateway_poll_once(arg);

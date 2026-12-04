@@ -6,9 +6,9 @@
  *
  * 三类 loader（links / devices / model）注册到 gateway 核心层；
  * 二进制配置存放在 boot_kv（config 子系统）的三个 KV 键下，
- * 格式在本文件内定义。shell 端的 JSON loader 与之对应，
- * 但两端走同一个 gateway 核心层（gateway_master_add /
- * gateway_dev_add / gateway_model_from_var）。
+ * 格式在本文件内定义。loader 自行创建字节流并调用
+ * gateway_master_create / gateway_master_attach，物模型注册到
+ * src/thing 的全局注册表。
  *
  * 二进制格式（简化版，后续可扩展字段）：
  *
@@ -56,6 +56,9 @@ extern "C" {
 /* 初始化：把 links/devices/model loader 注册到 gateway 核心层。
  * 不调用 gateway_load/start（f103cb 资源有限，运行由应用层决定）。 */
 int app_gateway_init(void);
+
+/* 释放 loader 创建的字节流（主站/设备由 gateway 核心层管理） */
+void app_gateway_deinit(void);
 
 #ifdef __cplusplus
 }
