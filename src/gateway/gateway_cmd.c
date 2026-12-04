@@ -95,7 +95,8 @@ static void print_devs(cmd_ctx_t *ctx, const char *dev_id)
                    (m->proto != NULL) ? m->proto->name : "?",
                    (unsigned)vec_size(&m->devs));
         for (k = 0U; k < vec_size(&m->devs); k++) {
-            const gateway_dev_t *d = (const gateway_dev_t *)vec_at(&m->devs, k);
+            gateway_dev_t **pp = (gateway_dev_t **)vec_at(&m->devs, k);
+            const gateway_dev_t *d = (pp != NULL) ? *pp : NULL;
 
             if (d == NULL) {
                 continue;

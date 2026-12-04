@@ -209,7 +209,8 @@ gateway_dev_t *gateway_dev_find(gateway_master_t *m, const char *id)
         return NULL;
     }
     for (i = 0U; i < vec_size(&m->devs); i++) {
-        gateway_dev_t *d = (gateway_dev_t *)vec_at(&m->devs, i);
+        gateway_dev_t **pp = (gateway_dev_t **)vec_at(&m->devs, i);
+        gateway_dev_t *d = (pp != NULL) ? *pp : NULL;
 
         if (d != NULL && strcmp(d->base.id, id) == 0) {
             return d;
@@ -283,8 +284,8 @@ uint8_t gateway_dev_online_count(void)
             continue;
         }
         for (k = 0U; k < vec_size(&m->devs); k++) {
-            const gateway_dev_t *d =
-                (const gateway_dev_t *)vec_at(&m->devs, k);
+            gateway_dev_t **pp = (gateway_dev_t **)vec_at(&m->devs, k);
+            const gateway_dev_t *d = (pp != NULL) ? *pp : NULL;
 
             if (d != NULL && d->online) {
                 n++;

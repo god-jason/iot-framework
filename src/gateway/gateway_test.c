@@ -152,7 +152,6 @@ static void load_all(void)
 {
     device_t d;
     vec_t devices;
-    gateway_config_t cfg;
 
     protocol_reset();
     TF_CHECK_INT(protocol_register(&FAKE_PROTO), PROTOCOL_OK);
@@ -166,9 +165,7 @@ static void load_all(void)
     TF_CHECK_INT(thing_model_from_json_text(&s_model2, "2", S_MODEL2), 0);
     TF_CHECK_INT(thing_model_register(&s_model2), 0);
 
-    memset(&cfg, 0, sizeof(cfg));
-    cfg.dir = "/gw";
-    (void)gateway_init(&cfg);
+    (void)gateway_init();
     gateway_set_report_period(30000U);
     gateway_set_report_max_points(2U);
 

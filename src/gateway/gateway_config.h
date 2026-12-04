@@ -13,6 +13,9 @@
 #ifndef GATEWAY_MAX_LINKS
 #define GATEWAY_MAX_LINKS      8U      /* 主站上限（link 静态后端数组按主站下标） */
 #endif
+#ifndef GATEWAY_MAX_DEVICES
+#define GATEWAY_MAX_DEVICES    16U     /* 单次配置可加载的设备上限 */
+#endif
 #ifndef GATEWAY_MAX_REGS
 #define GATEWAY_MAX_REGS       64U     /* 单次读取寄存器上限（Modbus 协议上限 125） */
 #endif
@@ -46,5 +49,13 @@
 #ifndef GATEWAY_JSON_MAX
 #define GATEWAY_JSON_MAX       4096U   /* 单个 JSON 文件读取上限 */
 #endif
+
+/* ============================== 配置键 ============================== */
+
+/* links / devices 以 link_t[] / device_t[] 的二进制块存于 config */
+#define GATEWAY_CFG_KEY_LINKS    "gw.links"
+#define GATEWAY_CFG_KEY_DEVICES  "gw.devices"
+/* 物模型以 JSON 文本存于 gw.model<product_id>，如 gw.model1 */
+#define GATEWAY_CFG_KEY_MODEL    "gw.model%s"
 
 #endif /* GATEWAY_CONFIG_H */

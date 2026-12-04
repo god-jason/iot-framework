@@ -16,7 +16,7 @@
  *   ./gw/1.json
  *
  * 命令：
- *   gws start [dir]   启动网关服务（默认目录 /gw）
+ *   gws start         启动网关服务（固定目录 /gw）
  *   gws stop          停止网关服务
  *   gws status        网关状态概览
  */
@@ -38,17 +38,14 @@ int  app_gateway_init(void);
 void app_gateway_deinit(void);
 
 
-/* 只启动网关服务（dir 为 NULL 时用 APP_GW_DIR） */
-int  app_gateway_start(const char *dir);
+/* 只启动网关服务 */
+int  app_gateway_start(void);
 
 /* 停止网关服务 */
 void app_gateway_stop(void);
 
 /* 网关服务是否在运行 */
 bool app_gateway_running(void);
-
-/* 当前使用的配置目录 */
-const char *app_gateway_dir(void);
 
 /* 注册 "gws" 命令 */
 int  app_gateway_register(void);

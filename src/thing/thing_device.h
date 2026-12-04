@@ -34,6 +34,7 @@ extern "C" {
     X(uint16, disabled, 0) \
     X(uint16, interval, DEVICE_DEFAULT_PERIOD) \
     X(string, id, "", DEVICE_ID_MAX) \
+    X(string, link_id, "", DEVICE_ID_MAX) \
     X(string, platform_id, "", DEVICE_ID_MAX) \
     X(string, product_id, "", DEVICE_ID_MAX) \
     X(string, extra, "", DEVICE_EXTRA_MAX)

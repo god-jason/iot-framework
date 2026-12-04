@@ -7,7 +7,7 @@
  *   3. app_config_init()  KV 配置加载（master 平台参数 / modbus 从站参数）
  *   5. app_master_init()  平台参数校验（4G/MQTT 链路后续接入）
  *   6. app_modbus_init()  Modbus RTU 从站任务，常驻
- *   7. app_gateway_init() 注册网关 links/devices/model loader（不启动采集）
+ *   7. app_gateway_init() 初始化并启动网关（加载 link/device/model、周期采集）
  *
  * 本目标为精简固件：不编译 roshell / 文件系统 / shell 命令 / 终端
  * （app_cmd.c、app_term.c 未加入构建），UART1 只跑 Modbus RTU 与日志。

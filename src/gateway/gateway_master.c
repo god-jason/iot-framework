@@ -75,7 +75,7 @@ gateway_master_t *gateway_master_create(stream_t *io, const char *protocol,
     m->proto = p;
     m->ctx = ctx;
     m->io = io;
-    if (vec_init(&m->devs, (uint32_t)sizeof(gateway_dev_t), 4U) != 0) {
+    if (vec_init(&m->devs, (uint32_t)sizeof(gateway_dev_t *), 4U) != 0) {
         (void)protocol_destroy(p, ctx);
         ros_mem_free(m);
         return NULL;
@@ -98,7 +98,13 @@ void gateway_master_destroy(gateway_master_t *m)
         return;
     }
     for (i = 0U; i < vec_size(&m->devs); i++) {
-        gateway_dev_clear((gateway_dev_t *)vec_at(&m->devs, i));
+        gateway_dev_t **pp = (gateway_dev_t **)vec_at(&m->devs, i);
+
+        if (pp != NULL && *pp != NULL) {
+            gateway_device_unregister((*pp)->base.id);
+            gateway_dev_clear(*pp);
+            ros_mem_free(*pp);
+        }
     }
     vec_deinit(&m->devs);
     if (m->proto != NULL && m->ctx != NULL) {
@@ -136,8 +142,7 @@ void gateway_master_reset(void)
 
 int gateway_master_attach(gateway_master_t *m, const device_t *cfg)
 {
-    gateway_dev_t dev;
-    gateway_dev_t *slot;
+    gateway_dev_t *dev;
     int rc;
 
     if (m == NULL || cfg == NULL || cfg->id[0] == '\0') {
@@ -146,16 +151,28 @@ int gateway_master_attach(gateway_master_t *m, const device_t *cfg)
     if (gateway_dev_find(m, cfg->id) != NULL) {
         return GATEWAY_ERR_PARAM;
     }
-    memset(&dev, 0, sizeof(dev));
-    dev.base = *cfg;
-    dev.master = m;
-    if (vec_push(&m->devs, &dev) != 0) {
+    dev = (gateway_dev_t *)ros_mem_calloc(1U, sizeof(*dev));
+    if (dev == NULL) {
         return GATEWAY_ERR_LIMIT;
     }
-    slot = (gateway_dev_t *)vec_at(&m->devs, vec_size(&m->devs) - 1U);
-    rc = gateway_dev_init(slot, m);
+    dev->base = *cfg;
+    dev->master = m;
+    rc = gateway_dev_init(dev, m);
+    if (rc != GATEWAY_OK) {
+        ros_mem_free(dev);
+        return rc;
+    }
+    if (vec_push(&m->devs, &dev) != 0) {
+        gateway_dev_clear(dev);
+        ros_mem_free(dev);
+        return GATEWAY_ERR_LIMIT;
+    }
+    /* 登记到 gateway 的全局设备表（s_devices） */
+    rc = gateway_device_register(dev);
     if (rc != GATEWAY_OK) {
         (void)vec_remove(&m->devs, vec_size(&m->devs) - 1U, NULL);
+        gateway_dev_clear(dev);
+        ros_mem_free(dev);
         return rc;
     }
     return GATEWAY_OK;
@@ -169,10 +186,13 @@ int gateway_master_detach(gateway_master_t *m, const char *dev_id)
         return GATEWAY_ERR_PARAM;
     }
     for (i = 0U; i < vec_size(&m->devs); i++) {
-        gateway_dev_t *d = (gateway_dev_t *)vec_at(&m->devs, i);
+        gateway_dev_t **pp = (gateway_dev_t **)vec_at(&m->devs, i);
+        gateway_dev_t *d = (pp != NULL) ? *pp : NULL;
 
         if (d != NULL && strcmp(d->base.id, dev_id) == 0) {
+            gateway_device_unregister(d->base.id);
             gateway_dev_clear(d);
+            ros_mem_free(d);
             (void)vec_remove(&m->devs, i, NULL);
             return GATEWAY_OK;
         }
@@ -330,7 +350,11 @@ int gateway_master_poll_all(gateway_master_t *m)
     }
     m->polls++;
     for (i = 0U; i < vec_size(&m->devs); i++) {
-        poll_device(m, (gateway_dev_t *)vec_at(&m->devs, i));
+        gateway_dev_t **pp = (gateway_dev_t **)vec_at(&m->devs, i);
+
+        if (pp != NULL && *pp != NULL) {
+            poll_device(m, *pp);
+        }
     }
     return GATEWAY_OK;
 }

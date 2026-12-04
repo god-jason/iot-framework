@@ -1,14 +1,19 @@
 /*
  * gateway.h - 采集网关主入口（全局单例）
  *
- * 分层：
- *   gateway_master  主站（协议实例 + 设备集合）
- *   gateway_dev     设备（model 指针 + values 值表）
- *   gateway_uplink  上报组包 + master 上下行
- *   gateway.c       加载流程、采集任务、状态与便捷接口
+ * 职责：
+ *   - 加载链路（link_t）、物模型、设备（device_t）；
+ *   - 按链路创建字节流与主站（gateway_master_create）；
+ *   - 把设备挂载到 link_id 对应的主站（gateway_master_attach）；
+ *   - 周期采集与上报任务。
  *
- * 物模型由 src/thing 的全局注册表管理（thing_model_find），
- * 串口/网络字节流由应用层创建后传给 gateway_master_create。
+ * 全局索引：
+ *   s_masters : link_id -> gateway_master_t*
+ *   s_devices : device_id -> gateway_dev_t*
+ *
+ * 加载来源由文件系统宏决定：
+ *   FS_ENABLE 打开：links.json / devices.json / <product_id>.json
+ *   否则：config 中的 gw.links / gw.devices / gw.model<id>
  */
 
 #ifndef GATEWAY_H
@@ -19,6 +24,7 @@
 
 #include "gateway_config.h"
 #include "thing.h"
+#include "thing_link.h"
 #include "gateway_master.h"
 #include "gateway_dev.h"
 #include "gateway_uplink.h"
@@ -37,52 +43,53 @@ extern "C" {
 #define GATEWAY_ERR_BUS      (-6)
 #define GATEWAY_ERR_NODEV    (-7)
 
-/* ============================== 配置 & Loader ============================== */
-
-/*
- * Loader callback：核心层只依赖 var_t 中间表示。
- *
- *   links_loader     创建字节流与主站（gateway_master_create）
- *   devices_loader   注册物模型并挂载设备（gateway_dev_load / attach）
- *   model_loader     保留字段，当前加载流程不再调用
- */
-typedef int  (*gateway_links_loader_fn)(void *user);
-typedef int  (*gateway_devices_loader_fn)(void *user);
-typedef thing_model_t *(*gateway_model_loader_fn)(const char *product_id,
-                                                  void *user);
-
-typedef struct {
-    const char *dir;
-
-    gateway_links_loader_fn   links_loader;
-    void                     *links_user;
-    gateway_devices_loader_fn devices_loader;
-    void                     *devices_user;
-    gateway_model_loader_fn   model_loader;
-    void                     *model_user;
-} gateway_config_t;
-
 /* ============================== 生命周期 ============================== */
 
-int  gateway_init(const gateway_config_t *cfg);
-int  gateway_load(void);
-int  gateway_start(void);
-void gateway_stop(void);
+int  gateway_init(void);
+int  gateway_load(void);        /* link + model + devices */
+int  gateway_start(void);       /* 确保已加载，创建主站/设备并启动任务 */
+void gateway_stop(void);        /* 停止采集任务（保留已加载配置） */
+void gateway_unload(void);      /* 停止并释放主站、设备、流与模型 */
+
+/* ============================== 分项加载 ============================== */
+
+/* 链路：每个 link 后续会创建一个主站 */
+int  gateway_load_link(void);
+int  gateway_load_link_json(const char *dir);
+int  gateway_load_link_config(void);
+
+/* 物模型：按 devices 中的 product_id 加载并注册 */
+int  gateway_load_model(void);
+int  gateway_load_model_json(const char *dir);
+int  gateway_load_model_config(void);
+
+/* 设备：解析后挂载到 link_id 对应的主站 */
+int  gateway_load_devices(void);
+int  gateway_load_devices_json(const char *dir);
+int  gateway_load_devices_config(void);
+
+/* ============================== 全局索引 ============================== */
+
+gateway_master_t *gateway_master_find(const char *link_id);
+
+gateway_dev_t *gateway_device_find(const char *id);
+uint32_t       gateway_device_count(void);
+
+/* 由 gateway_master_attach/detach 维护，通常无需直接调用 */
+int  gateway_device_register(gateway_dev_t *dev);
+void gateway_device_unregister(const char *id);
 
 /* ============================== 便捷入口 ============================== */
 
 int  gateway_poll_once(const char *dev_id);
 int  gateway_report(bool force);
 void gateway_mark_dirty(const char *dev_id, bool force);
-int  gateway_task_start(void);
-void gateway_task_stop(void);
 
 const gateway_dev_t *gateway_find_dev(const char *id);
-uint8_t         gateway_online_count(void);
-int             gateway_status(char *buf, uint32_t cap);
+uint8_t gateway_online_count(void);
+int     gateway_status(char *buf, uint32_t cap);
 
 /* 运行参数 */
-const char *gateway_dir(void);
 uint32_t    gateway_report_period_ms(void);
 void        gateway_set_report_period(uint32_t ms);
 uint8_t     gateway_report_max_points(void);

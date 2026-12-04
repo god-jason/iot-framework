@@ -139,7 +139,8 @@ static int gateway_uplink_report_impl(bool force)
             continue;
         }
         for (k = 0U; k < vec_size(&m->devs); k++) {
-            gateway_dev_t *dev = (gateway_dev_t *)vec_at(&m->devs, k);
+            gateway_dev_t **pp = (gateway_dev_t **)vec_at(&m->devs, k);
+            gateway_dev_t *dev = (pp != NULL) ? *pp : NULL;
             const char *keys[GATEWAY_MAX_POINTS];
             value_t *vals[GATEWAY_MAX_POINTS];
             uint16_t total;
@@ -212,7 +213,8 @@ static void reply_status(const master_msg_t *msg)
                 continue;
             }
             for (k = 0U; k < vec_size(&m->devs); k++) {
-                const gateway_dev_t *d = (const gateway_dev_t *)vec_at(&m->devs, k);
+                gateway_dev_t **pp = (gateway_dev_t **)vec_at(&m->devs, k);
+                const gateway_dev_t *d = (pp != NULL) ? *pp : NULL;
 
                 if (d != NULL) {
                     (void)var_object_put_int32(&devs, d->base.id,

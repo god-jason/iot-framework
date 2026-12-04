@@ -8,7 +8,7 @@
  *   proto : 协议描述（静态常量）
  *   ctx   : 协议实例（如 modbus_master_t）
  *   io    : 字节流（应用层持有，主站不关闭）
- *   devs  : vec_t<gateway_dev_t>
+ *   devs  : vec_t<gateway_dev_t*>（设备堆分配，gateway 的 s_devices 持有同一指针）
  */
 
 #ifndef GATEWAY_MASTER_H
