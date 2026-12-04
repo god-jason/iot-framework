@@ -271,7 +271,8 @@ STRUCT_DEFINE(cfg_t, CFG_FIELDS)
 - JSON 输出：表中存在的值输出名字，未定义的值回退输出数字。
 - 手工描述表可用 `STF_ENUM_I8/I16/I32/U8/U16/U32`、`STF_ARR_ENUM`、`STF_VEC_ENUM`。
 - 名字表是静态表，`var_t` 里仍是整数（`STRUCT_TO_VAR` 输出数字）。
-- 空间紧张目标可定义 `ST_ENABLE_ENUM=0`（f103cb 默认关闭），枚举按普通整数处理。
+- 默认启用 `ST_ENABLE_ENUM=1`；f103cb 也保持启用。若确有空间压力可在编译选项定义
+  `ST_ENABLE_ENUM=0`，枚举按普通整数处理。
 
 ### 3.2 复杂字段
 

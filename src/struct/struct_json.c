@@ -6,7 +6,7 @@
  * 不构造中间 JSON 树；含 vec 字段时按其长度扩容。
  */
 
-#include "struct.h"
+#include "struct_internal.h"
 #include "json_in.h"
 #include "json_out.h"
 
@@ -28,29 +28,59 @@
 
 /* ============================== 公共工具 ============================== */
 
-static const st_desc_t *st_child(const st_field_t *f)
-{
-    if (f->child != NULL) {
-        return f->child;
-    }
-    return (f->child_fn != NULL) ? f->child_fn() : NULL;
-}
-
-static uint16_t st_type_size(var_e type)
+/*
+ * 把 (-neg, mag) 表示的整数写入目标字段类型，统一做符号/宽度检查。
+ * 供字符串整数、JSON 数字、枚举值三处共用。
+ */
+static int st_store_int(var_e type, char *dst, bool neg, uint64_t mag)
 {
     switch (type) {
-    case VAR_BOOL:
     case VAR_INT8:
-    case VAR_UINT8:   return 1U;
+        if (mag > (neg ? 128U : 127U)) return ST_ERR_RANGE;
+        *(int8_t *)dst = (int8_t)(neg ? -(int32_t)mag : (int32_t)mag);
+        return ST_OK;
+    case VAR_UINT8:
+        if ((neg && mag != 0U) || mag > UINT8_MAX) return ST_ERR_RANGE;
+        *(uint8_t *)dst = (uint8_t)mag;
+        return ST_OK;
     case VAR_INT16:
-    case VAR_UINT16:  return 2U;
+        if (mag > (neg ? 32768U : 32767U)) return ST_ERR_RANGE;
+        *(int16_t *)dst = (int16_t)(neg ? -(int32_t)mag : (int32_t)mag);
+        return ST_OK;
+    case VAR_UINT16:
+        if ((neg && mag != 0U) || mag > UINT16_MAX) return ST_ERR_RANGE;
+        *(uint16_t *)dst = (uint16_t)mag;
+        return ST_OK;
     case VAR_INT32:
+        if (neg) {
+            if (mag > (uint64_t)INT32_MAX + 1U) return ST_ERR_RANGE;
+            *(int32_t *)dst = (mag == (uint64_t)INT32_MAX + 1U)
+                              ? INT32_MIN : (int32_t)(-(int64_t)mag);
+        } else {
+            if (mag > (uint64_t)INT32_MAX) return ST_ERR_RANGE;
+            *(int32_t *)dst = (int32_t)mag;
+        }
+        return ST_OK;
     case VAR_UINT32:
-    case VAR_FLOAT32: return 4U;
+        if ((neg && mag != 0U) || mag > UINT32_MAX) return ST_ERR_RANGE;
+        *(uint32_t *)dst = (uint32_t)mag;
+        return ST_OK;
     case VAR_INT64:
+        if (neg) {
+            if (mag > (uint64_t)INT64_MAX + 1U) return ST_ERR_RANGE;
+            *(int64_t *)dst = (mag == (uint64_t)INT64_MAX + 1U)
+                              ? INT64_MIN : -(int64_t)mag;
+        } else {
+            if (mag > (uint64_t)INT64_MAX) return ST_ERR_RANGE;
+            *(int64_t *)dst = (int64_t)mag;
+        }
+        return ST_OK;
     case VAR_UINT64:
-    case VAR_FLOAT64: return 8U;
-    default:          return 0U;
+        if (neg && mag != 0U) return ST_ERR_RANGE;
+        *(uint64_t *)dst = mag;
+        return ST_OK;
+    default:
+        return ST_ERR_TYPE;
     }
 }
 
@@ -106,52 +136,27 @@ static int32_t st_load_int(var_e type, const char *p)
     }
 }
 
-/* 按字段类型写入整数（仅供枚举名字解析；带范围检查） */
+/* 按字段类型写入整数（仅供枚举名字解析） */
 static int sp_store_int(var_e type, char *dst, int32_t v)
 {
-    switch (type) {
-    case VAR_INT8:
-        if (v < INT8_MIN || v > INT8_MAX) return ST_ERR_RANGE;
-        *(int8_t *)dst = (int8_t)v;
-        break;
-    case VAR_UINT8:
-        if (v < 0 || v > UINT8_MAX) return ST_ERR_RANGE;
-        *(uint8_t *)dst = (uint8_t)v;
-        break;
-    case VAR_INT16:
-        if (v < INT16_MIN || v > INT16_MAX) return ST_ERR_RANGE;
-        *(int16_t *)dst = (int16_t)v;
-        break;
-    case VAR_UINT16:
-        if (v < 0 || v > UINT16_MAX) return ST_ERR_RANGE;
-        *(uint16_t *)dst = (uint16_t)v;
-        break;
-    case VAR_INT32:
-        *(int32_t *)dst = v;
-        break;
-    case VAR_UINT32:
-        if (v < 0) return ST_ERR_RANGE;
-        *(uint32_t *)dst = (uint32_t)v;
-        break;
-    default:
-        return ST_ERR_TYPE;
-    }
-    return ST_OK;
+    bool neg = (v < 0);
+    uint64_t mag = neg ? (uint64_t)(-(int64_t)v) : (uint64_t)v;
+
+    return st_store_int(type, dst, neg, mag);
 }
 
 /* 未知枚举名：按字段宽度写入最大值（有符号取正最大值） */
 static int sp_store_enum_max(var_e type, char *dst)
 {
     switch (type) {
-    case VAR_INT8:   *(int8_t *)dst = INT8_MAX;    break;
-    case VAR_UINT8:  *(uint8_t *)dst = UINT8_MAX;  break;
-    case VAR_INT16:  *(int16_t *)dst = INT16_MAX;  break;
-    case VAR_UINT16: *(uint16_t *)dst = UINT16_MAX; break;
-    case VAR_INT32:  *(int32_t *)dst = INT32_MAX;  break;
-    case VAR_UINT32: *(uint32_t *)dst = UINT32_MAX; break;
+    case VAR_INT8:   return st_store_int(type, dst, false, INT8_MAX);
+    case VAR_UINT8:  return st_store_int(type, dst, false, UINT8_MAX);
+    case VAR_INT16:  return st_store_int(type, dst, false, INT16_MAX);
+    case VAR_UINT16: return st_store_int(type, dst, false, UINT16_MAX);
+    case VAR_INT32:  return st_store_int(type, dst, false, INT32_MAX);
+    case VAR_UINT32: return st_store_int(type, dst, false, UINT32_MAX);
     default:         return ST_ERR_TYPE;
     }
-    return ST_OK;
 }
 
 #define ST_ENUM_TAB(f, ty) \
@@ -219,6 +224,70 @@ static int st_write_scalar(json_out_t *o, const st_enum_t *tab, var_e type,
     }
 }
 
+/* 数组字段的元素布局（vec 与定长数组共用） */
+typedef struct {
+    const char      *elem;
+    const st_desc_t *child;
+    uint32_t         n;
+    uint32_t         stride;
+    uint16_t         cap;
+} st_array_layout_t;
+
+static int st_array_layout(const st_field_t *f, const char *base,
+                           st_array_layout_t *l)
+{
+    l->child = NULL;
+    l->cap = 0U;
+
+    if ((f->flags & ST_FIELD_VEC) != 0U) {
+        const vec_t *v = (const vec_t *)base;
+
+        l->n = vec_size(v);
+        if (f->elem_type == VAR_OBJECT) {
+            l->child = st_field_child(f);
+            if (l->child == NULL ||
+                (l->n > 0U && v->elem_size != l->child->size)) {
+                return ST_ERR_PARAM;
+            }
+            l->stride = l->child->size;
+        } else {
+            l->stride = (f->elem_type == VAR_STRING)
+                            ? v->elem_size
+                            : (uint32_t)st_type_size(f->elem_type);
+            if (l->stride == 0U ||
+                (l->n > 0U && v->elem_size != l->stride)) {
+                return ST_ERR_PARAM;
+            }
+            if (f->elem_type == VAR_STRING) {
+                l->cap = (uint16_t)v->elem_size;
+            }
+        }
+        l->elem = (const char *)vec_data(v);
+        return ST_OK;
+    }
+
+    l->n = f->count;
+    if (f->elem_type == VAR_OBJECT) {
+        l->child = st_field_child(f);
+        if (l->child == NULL || l->child->size == 0U) {
+            return ST_ERR_PARAM;
+        }
+        l->stride = l->child->size;
+    } else {
+        l->stride = (f->elem_type == VAR_STRING)
+                        ? f->elem_size
+                        : (uint32_t)st_type_size(f->elem_type);
+        if (l->stride == 0U) {
+            return ST_ERR_PARAM;
+        }
+        if (f->elem_type == VAR_STRING) {
+            l->cap = f->elem_size;
+        }
+    }
+    l->elem = base;
+    return ST_OK;
+}
+
 static int st_write_field(json_out_t *o, const st_field_t *f,
                           const void *obj)
 {
@@ -227,7 +296,7 @@ static int st_write_field(json_out_t *o, const st_field_t *f,
 
     switch (f->type) {
     case VAR_OBJECT: {
-        const st_desc_t *child = st_child(f);
+        const st_desc_t *child = st_field_child(f);
 
         if (child == NULL) {
             return ST_ERR_PARAM;
@@ -236,67 +305,21 @@ static int st_write_field(json_out_t *o, const st_field_t *f,
     }
 
     case VAR_ARRAY: {
-        const st_desc_t *child = NULL;
         const st_enum_t *etab = ST_ENUM_TAB(f, f->elem_type);
-        const char *elem;
-        uint32_t n;
-        uint32_t stride;
+        st_array_layout_t l;
         uint32_t i;
-        uint16_t cap = 0U;
 
-        if ((f->flags & ST_FIELD_VEC) != 0U) {
-            const vec_t *v = (const vec_t *)base;
-
-            n = vec_size(v);
-            if (f->elem_type == VAR_OBJECT) {
-                child = st_child(f);
-                if (child == NULL ||
-                    (n > 0U && v->elem_size != child->size)) {
-                    return ST_ERR_PARAM;
-                }
-                stride = child->size;
-            } else {
-                stride = (f->elem_type == VAR_STRING)
-                             ? (uint32_t)v->elem_size
-                             : (uint32_t)st_type_size(f->elem_type);
-                if (stride == 0U ||
-                    (n > 0U && v->elem_size != stride)) {
-                    return ST_ERR_PARAM;
-                }
-                if (f->elem_type == VAR_STRING) {
-                    cap = (uint16_t)v->elem_size;
-                }
-            }
-            elem = (const char *)vec_data(v);
-        } else {
-            n = f->count;
-            if (f->elem_type == VAR_OBJECT) {
-                child = st_child(f);
-                if (child == NULL || child->size == 0U) {
-                    return ST_ERR_PARAM;
-                }
-                stride = child->size;
-            } else {
-                stride = (f->elem_type == VAR_STRING)
-                             ? f->elem_size
-                             : (uint32_t)st_type_size(f->elem_type);
-                if (stride == 0U) {
-                    return ST_ERR_PARAM;
-                }
-                if (f->elem_type == VAR_STRING) {
-                    cap = f->elem_size;
-                }
-            }
-            elem = base;
+        rc = st_array_layout(f, base, &l);
+        if (rc != ST_OK) {
+            return rc;
         }
-
         if (json_out_array_begin(o) != JSON_OUT_OK) {
             return ST_ERR_IO;
         }
-        for (i = 0U; i < n; i++, elem += stride) {
+        for (i = 0U; i < l.n; i++, l.elem += l.stride) {
             rc = (f->elem_type == VAR_OBJECT)
-                     ? st_write_object(o, child, elem)
-                     : st_write_scalar(o, etab, f->elem_type, elem, cap);
+                     ? st_write_object(o, l.child, l.elem)
+                     : st_write_scalar(o, etab, f->elem_type, l.elem, l.cap);
             if (rc != ST_OK) {
                 return rc;
             }
@@ -526,7 +549,7 @@ static void sp_on_object(void *p)
             sp_push(c, SP_IGNORE, NULL, NULL, NULL);
             return;
         }
-        child = st_child(f);
+        child = st_field_child(f);
         if (child == NULL) {
             sp_set_err(c, ST_ERR_PARAM);
             sp_push(c, SP_IGNORE, NULL, NULL, NULL);
@@ -585,7 +608,7 @@ static void sp_on_array(void *p)
             uint16_t esz;
 
             if (f->elem_type == VAR_OBJECT) {
-                const st_desc_t *child = st_child(f);
+                const st_desc_t *child = st_field_child(f);
 
                 esz = (child != NULL) ? child->size : 0U;
             } else {
@@ -657,7 +680,7 @@ static void sp_on_item(void *p, uint32_t index)
         c->elem = (char *)vec_at(v, index);
         c->elem_valid = (c->elem != NULL);
         if (f->elem_type == VAR_OBJECT) {
-            c->elem_desc = st_child(f);
+            c->elem_desc = st_field_child(f);
             if (c->elem_desc == NULL) {
                 sp_set_err(c, ST_ERR_PARAM);
                 c->elem_valid = false;
@@ -671,7 +694,7 @@ static void sp_on_item(void *p, uint32_t index)
         return;
     }
     if (f->elem_type == VAR_OBJECT) {
-        c->elem_desc = st_child(f);
+        c->elem_desc = st_field_child(f);
         if (c->elem_desc == NULL || c->elem_desc->size == 0U) {
             sp_set_err(c, ST_ERR_PARAM);
             return;
@@ -768,67 +791,11 @@ static int st_store_text_int(var_e type, char *dst, const char *str)
 {
     bool neg;
     uint64_t mag;
-    int64_t sv;
 
     if (!strconv_parse_int64(str, &neg, &mag)) {
         return ST_ERR_TYPE;
     }
-
-    /* 无符号类型直接按数值检查（INT64 转换会丢高位） */
-    switch (type) {
-    case VAR_UINT8:
-        if ((neg && mag != 0U) || mag > UINT8_MAX) return ST_ERR_RANGE;
-        *(uint8_t *)dst = (uint8_t)mag;
-        return ST_OK;
-    case VAR_UINT16:
-        if ((neg && mag != 0U) || mag > UINT16_MAX) return ST_ERR_RANGE;
-        *(uint16_t *)dst = (uint16_t)mag;
-        return ST_OK;
-    case VAR_UINT32:
-        if ((neg && mag != 0U) || mag > UINT32_MAX) return ST_ERR_RANGE;
-        *(uint32_t *)dst = (uint32_t)mag;
-        return ST_OK;
-    case VAR_UINT64:
-        if (neg && mag != 0U) return ST_ERR_RANGE;
-        *(uint64_t *)dst = mag;
-        return ST_OK;
-    default:
-        break;
-    }
-
-    /* 有符号类型：先合成为 int64（含 INT64_MIN） */
-    if (neg) {
-        if (mag > (uint64_t)INT64_MAX + 1U) {
-            return ST_ERR_RANGE;
-        }
-        sv = (mag == (uint64_t)INT64_MAX + 1U) ? INT64_MIN : -(int64_t)mag;
-    } else {
-        if (mag > (uint64_t)INT64_MAX) {
-            return ST_ERR_RANGE;
-        }
-        sv = (int64_t)mag;
-    }
-
-    switch (type) {
-    case VAR_INT8:
-        if (sv < INT8_MIN || sv > INT8_MAX) return ST_ERR_RANGE;
-        *(int8_t *)dst = (int8_t)sv;
-        break;
-    case VAR_INT16:
-        if (sv < INT16_MIN || sv > INT16_MAX) return ST_ERR_RANGE;
-        *(int16_t *)dst = (int16_t)sv;
-        break;
-    case VAR_INT32:
-        if (sv < INT32_MIN || sv > INT32_MAX) return ST_ERR_RANGE;
-        *(int32_t *)dst = (int32_t)sv;
-        break;
-    case VAR_INT64:
-        *(int64_t *)dst = sv;
-        break;
-    default:
-        return ST_ERR_TYPE;
-    }
-    return ST_OK;
+    return st_store_int(type, dst, neg, mag);
 }
 
 static void sp_on_string(void *p, const char *str)
@@ -910,75 +877,27 @@ static void sp_on_null(void *p)
 
 static int sp_store_number(var_e type, char *dst, const char *raw)
 {
-    switch (type) {
-    case VAR_INT8: {
-        int32_t v;
-        if (!strconv_to_int(raw, &v)) return ST_ERR_TYPE;
-        if (v < INT8_MIN || v > INT8_MAX) return ST_ERR_RANGE;
-        *(int8_t *)dst = (int8_t)v;
-        break;
-    }
-    case VAR_UINT8: {
-        uint32_t v;
-        if (!strconv_to_uint(raw, &v)) return ST_ERR_TYPE;
-        if (v > UINT8_MAX) return ST_ERR_RANGE;
-        *(uint8_t *)dst = (uint8_t)v;
-        break;
-    }
-    case VAR_INT16: {
-        int32_t v;
-        if (!strconv_to_int(raw, &v)) return ST_ERR_TYPE;
-        if (v < INT16_MIN || v > INT16_MAX) return ST_ERR_RANGE;
-        *(int16_t *)dst = (int16_t)v;
-        break;
-    }
-    case VAR_UINT16: {
-        uint32_t v;
-        if (!strconv_to_uint(raw, &v)) return ST_ERR_TYPE;
-        if (v > UINT16_MAX) return ST_ERR_RANGE;
-        *(uint16_t *)dst = (uint16_t)v;
-        break;
-    }
-    case VAR_INT32: {
-        int32_t v;
-        if (!strconv_to_int(raw, &v)) return ST_ERR_TYPE;
-        *(int32_t *)dst = v;
-        break;
-    }
-    case VAR_UINT32: {
-        uint32_t v;
-        if (!strconv_to_uint(raw, &v)) return ST_ERR_TYPE;
-        *(uint32_t *)dst = v;
-        break;
-    }
-    case VAR_INT64: {
-        int64_t v;
-        if (!strconv_to_int64(raw, &v)) return ST_ERR_TYPE;
-        *(int64_t *)dst = v;
-        break;
-    }
-    case VAR_UINT64: {
-        uint64_t v;
-        if (!strconv_to_uint64(raw, &v)) return ST_ERR_TYPE;
-        *(uint64_t *)dst = v;
-        break;
-    }
-    case VAR_FLOAT32: {
+    if (type == VAR_FLOAT32) {
         float v;
+
         if (!strconv_to_float(raw, &v)) return ST_ERR_TYPE;
         *(float *)dst = v;
-        break;
+        return ST_OK;
     }
-    case VAR_FLOAT64: {
+    if (type == VAR_FLOAT64) {
         double v;
+
         if (!strconv_to_double(raw, &v)) return ST_ERR_TYPE;
         *(double *)dst = v;
-        break;
+        return ST_OK;
     }
-    default:
-        return ST_ERR_TYPE;
+    {
+        bool neg;
+        uint64_t mag;
+
+        if (!strconv_parse_int64(raw, &neg, &mag)) return ST_ERR_TYPE;
+        return st_store_int(type, dst, neg, mag);
     }
-    return ST_OK;
 }
 
 static void sp_on_number(void *p, const char *raw, double value)

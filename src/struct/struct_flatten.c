@@ -13,37 +13,9 @@
  */
 
 #include "struct_flatten.h"
+#include "struct_internal.h"
 
 #include <string.h>
-
-/* ============================== 公共工具 ============================== */
-
-static uint16_t fl_type_size(var_e type)
-{
-    switch (type) {
-    case VAR_BOOL:
-    case VAR_INT8:
-    case VAR_UINT8:   return 1U;
-    case VAR_INT16:
-    case VAR_UINT16:  return 2U;
-    case VAR_INT32:
-    case VAR_UINT32:
-    case VAR_FLOAT32: return 4U;
-    case VAR_INT64:
-    case VAR_UINT64:
-    case VAR_FLOAT64: return 8U;
-    default:          return 0U;
-    }
-}
-
-/* 取字段的子描述表：静态表优先，其次惰性函数（STRUCT_DEFINE 生成类型） */
-static const st_desc_t *fl_child(const st_field_t *f)
-{
-    if (f->child != NULL) {
-        return f->child;
-    }
-    return (f->child_fn != NULL) ? f->child_fn() : NULL;
-}
 
 /* ============================== 编码端 ============================== */
 
@@ -82,7 +54,7 @@ static void fl_enc_field(fl_out_t *o, const st_field_t *f, const char *base)
 
     switch (f->type) {
     case VAR_OBJECT: {
-        const st_desc_t *child = fl_child(f);
+        const st_desc_t *child = st_field_child(f);
 
         if (child == NULL) {
             o->err = true;
@@ -101,7 +73,7 @@ static void fl_enc_field(fl_out_t *o, const st_field_t *f, const char *base)
                 return;
             }
             if (f->elem_type == VAR_OBJECT) {
-                const st_desc_t *child = fl_child(f);
+                const st_desc_t *child = st_field_child(f);
                 uint32_t i;
 
                 if (child == NULL || child->size == 0U ||
@@ -114,7 +86,7 @@ static void fl_enc_field(fl_out_t *o, const st_field_t *f, const char *base)
                     fl_enc_object(o, child, (const char *)vec_at(v, i));
                 }
             } else {
-                uint16_t esz = fl_type_size(f->elem_type);
+                uint16_t esz = st_type_size(f->elem_type);
 
                 if (esz == 0U || v->elem_size != esz) {
                     o->err = true;
@@ -127,7 +99,7 @@ static void fl_enc_field(fl_out_t *o, const st_field_t *f, const char *base)
             uint32_t n = f->count;
 
             if (f->elem_type == VAR_OBJECT) {
-                const st_desc_t *child = fl_child(f);
+                const st_desc_t *child = st_field_child(f);
                 uint32_t i;
 
                 if (child == NULL || child->size == 0U) {
@@ -140,7 +112,7 @@ static void fl_enc_field(fl_out_t *o, const st_field_t *f, const char *base)
             } else {
                 uint16_t esz = (f->elem_type == VAR_STRING)
                                    ? f->elem_size
-                                   : fl_type_size(f->elem_type);
+                                   : st_type_size(f->elem_type);
 
                 if (esz == 0U) {
                     o->err = true;
@@ -152,7 +124,7 @@ static void fl_enc_field(fl_out_t *o, const st_field_t *f, const char *base)
         break;
     default: {
         uint16_t esz = (f->type == VAR_STRING) ? f->elem_size
-                                               : fl_type_size(f->type);
+                                               : st_type_size(f->type);
 
         if (esz == 0U) {
             o->err = true;
@@ -253,7 +225,7 @@ static void fl_dec_field(fl_in_t *in, const st_field_t *f, char *base)
 
     switch (f->type) {
     case VAR_OBJECT: {
-        const st_desc_t *child = fl_child(f);
+        const st_desc_t *child = st_field_child(f);
 
         if (child == NULL) {
             in->err = true;
@@ -271,7 +243,7 @@ static void fl_dec_field(fl_in_t *in, const st_field_t *f, char *base)
                 return;
             }
             if (f->elem_type == VAR_OBJECT) {
-                const st_desc_t *child = fl_child(f);
+                const st_desc_t *child = st_field_child(f);
                 uint32_t i;
 
                 if (child == NULL || child->size == 0U) {
@@ -296,7 +268,7 @@ static void fl_dec_field(fl_in_t *in, const st_field_t *f, char *base)
                     }
                 }
             } else {
-                uint16_t esz = fl_type_size(f->elem_type);
+                uint16_t esz = st_type_size(f->elem_type);
 
                 if (esz == 0U) {
                     in->err = true;
@@ -319,7 +291,7 @@ static void fl_dec_field(fl_in_t *in, const st_field_t *f, char *base)
             uint32_t n = f->count;
 
             if (f->elem_type == VAR_OBJECT) {
-                const st_desc_t *child = fl_child(f);
+                const st_desc_t *child = st_field_child(f);
                 uint32_t i;
 
                 if (child == NULL || child->size == 0U) {
@@ -335,7 +307,7 @@ static void fl_dec_field(fl_in_t *in, const st_field_t *f, char *base)
             } else {
                 uint16_t esz = (f->elem_type == VAR_STRING)
                                    ? f->elem_size
-                                   : fl_type_size(f->elem_type);
+                                   : st_type_size(f->elem_type);
 
                 if (esz == 0U) {
                     in->err = true;
@@ -347,7 +319,7 @@ static void fl_dec_field(fl_in_t *in, const st_field_t *f, char *base)
         break;
     default: {
         uint16_t esz = (f->type == VAR_STRING) ? f->elem_size
-                                               : fl_type_size(f->type);
+                                               : st_type_size(f->type);
 
         if (esz == 0U) {
             in->err = true;
