@@ -120,6 +120,7 @@ void ut_ymodem(void);
 void ut_thing(void);
 void ut_gateway(void);
 void ut_modbus(void);
+void ut_modbus_protocol(void);
 void ut_net(void);
 void ut_http(void);
 void ut_mqtt(void);
@@ -230,6 +231,7 @@ void app_main(void *arg)
     ut_thing();
     ut_gateway();
     ut_modbus();
+    ut_modbus_protocol();
     ut_net();
     ut_http();
     ut_mqtt();

@@ -20,6 +20,7 @@
 #include "app_gateway.h"
 #include "app_ml307.h"
 #include "app_uart.h"
+#include "modbus_protocol.h"
 #include "ros.h"
 #include "version.h"
 
@@ -39,6 +40,7 @@ void app_main(void *arg)
     (void)app_gateway_init();
 
     app_modbus_init();
+    (void)modbus_protocol_register();   /* modbus 协议入注册表 */
     (void)app_master_init();
     
 

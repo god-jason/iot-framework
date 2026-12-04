@@ -8,7 +8,7 @@
  *   RTU: [slave][PDU][crc16_le]
  *
  * 本文件提供协议常量、CRC、请求组帧与响应解析；
- * 主站见 modbus_master.h，从站见 modbus_slave.h。
+ * 主站见 modbus_master.h，从站见 modbus_server.h。
  * 为便于使用，本头文件末尾会同时包含主站与从站接口。
  *
  * 字节序：所有多字节字段均为大端（网络序）；RTU 的 CRC 低字节在前。
@@ -118,6 +118,6 @@ int modbus_unframe_adu(uint8_t *slave,
 #endif
 
 #include "modbus_master.h"
-#include "modbus_slave.h"
+#include "modbus_server.h"
 
 #endif /* MODBUS_H */

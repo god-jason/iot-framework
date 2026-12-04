@@ -9,6 +9,7 @@
 
 #include "test.h"
 #include "gateway.h"
+#include "modbus_decode.h"
 
 #include "ros.h"
 #include "var.h"
@@ -191,22 +192,22 @@ void ut_gateway(void)
     }
 
     pr = (const thing_property_t *)vec_at(&m1->def.properties, 0U);
-    TF_CHECK_INT(thing_property_decode(pr, poller.addr, regs, 4U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(pr, poller.addr, regs, 4U, NULL, 0U, &v), 0);
     TF_CHECK((v > 25.4f) && (v < 25.6f));
 
     pr = (const thing_property_t *)vec_at(&m1->def.properties, 1U);
-    TF_CHECK_INT(thing_property_decode(pr, poller.addr, regs, 4U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(pr, poller.addr, regs, 4U, NULL, 0U, &v), 0);
     TF_CHECK((v > 62.2f) && (v < 62.4f));
 
     pr = (const thing_property_t *)vec_at(&m1->def.properties, 2U);
-    TF_CHECK_INT(thing_property_decode(pr, poller.addr, regs, 4U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(pr, poller.addr, regs, 4U, NULL, 0U, &v), 0);
     TF_CHECK((v > 220.4f) && (v < 220.6f));
 
     pr = (const thing_property_t *)vec_at(&m1->def.properties, 3U);   /* bit2 */
-    TF_CHECK_INT(thing_property_decode(pr, poller.addr, regs, 4U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(pr, poller.addr, regs, 4U, NULL, 0U, &v), 0);
     TF_CHECK_INT((int)v, 1);
     regs[0] = 0x0001U;
-    TF_CHECK_INT(thing_property_decode(pr, poller.addr, regs, 4U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(pr, poller.addr, regs, 4U, NULL, 0U, &v), 0);
     TF_CHECK_INT((int)v, 0);
 
     pr = (const thing_property_t *)vec_at(&m2->def.properties, 2U);   /* BCD */
@@ -214,11 +215,11 @@ void ut_gateway(void)
     poller.addr = 20U;
     poller.len = 1U;
     regs[0] = 0x1234U;
-    TF_CHECK_INT(thing_property_decode(pr, poller.addr, regs, 1U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(pr, poller.addr, regs, 1U, NULL, 0U, &v), 0);
     TF_CHECK_INT((int)v, 1234);
 
     poller.addr = 21U;
-    TF_CHECK_INT(thing_property_decode(pr, poller.addr, regs, 1U, NULL, 0U, &v), -1);
+    TF_CHECK_INT(modbus_property_decode(pr, poller.addr, regs, 1U, NULL, 0U, &v), -1);
 
     /* ------------------------------ 值表 ------------------------------ */
     tf_begin("gateway/values");

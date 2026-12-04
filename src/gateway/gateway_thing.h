@@ -3,8 +3,8 @@
  *
  * 物模型定义（属性 / 事件 / 服务）与二进制寄存器编解码已下沉到 src/thing：
  *   thing_model_t   定义体（STRUCT_DEFINE 生成，可 JSON / var_t / flatten）
- *   thing_property_decode()      寄存器/位图 -> 工程值
- *   thing_property_encode()      工程值 -> 寄存器/位图
+ *   modbus_property_decode()      寄存器/位图 -> 工程值
+ *   modbus_property_encode()      工程值 -> 寄存器/位图
  *
  * 本模块只保留网关相关内容：
  *   gateway_model_t     thing_model_t def + 运行期 pollers（读请求，

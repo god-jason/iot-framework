@@ -5,6 +5,7 @@
 #include "gateway_poll.h"
 #include "gateway_master.h"
 #include "gateway.h"
+#include "modbus_decode.h"
 #include "gateway_uplink.h"
 
 #include "ros.h"
@@ -83,7 +84,7 @@ static void gateway_poll_device_impl(gateway_dev_t *dev)
             if (pr == NULL || pr->poller != i) {
                 continue;
             }
-            if (thing_property_decode(pr, p->addr, regs, p->len, bits, p->len, &v) != 0) {
+            if (modbus_property_decode(pr, p->addr, regs, p->len, bits, p->len, &v) != 0) {
                 gateway_dev_value_set_bad(dev, pr);
                 continue;
             }

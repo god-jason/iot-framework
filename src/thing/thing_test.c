@@ -4,6 +4,7 @@
 
 #include "test.h"
 #include "thing.h"
+#include "modbus_decode.h"
 
 #include "struct_flatten.h"
 
@@ -56,10 +57,10 @@ static int enc_dec(const thing_property_t *p, float value, float *out)
     uint16_t regs[4] = { 0U, 0U, 0U, 0U };
     uint8_t bits[2] = { 0U, 0U };
 
-    if (thing_property_encode(p, 0U, value, regs, 4U, bits, 16U) != 0) {
+    if (modbus_property_encode(p, 0U, value, regs, 4U, bits, 16U) != 0) {
         return -1;
     }
-    return thing_property_decode(p, 0U, regs, 4U, bits, 16U, out);
+    return modbus_property_decode(p, 0U, regs, 4U, bits, 16U, out);
 }
 
 static void test_model(void)
@@ -136,62 +137,62 @@ static void test_decode(void)
     /* u16 / i16 */
     prop_init(&p, THING_REG_HOLDING, 0U, THING_FMT_U16, false);
     regs[0] = 0x1234U;
-    TF_CHECK_INT(thing_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), 0);
     TF_CHECK_INT((int)v, 0x1234);
     p.little_endian = true;
-    TF_CHECK_INT(thing_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), 0);
     TF_CHECK_INT((int)v, 0x3412);
 
     prop_init(&p, THING_REG_HOLDING, 0U, THING_FMT_I16, false);
     regs[0] = 0xFFFEU;
-    TF_CHECK_INT(thing_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), 0);
     TF_CHECK_INT((int)v, -2);
 
     /* u8 / i8：取低字节 */
     prop_init(&p, THING_REG_HOLDING, 0U, THING_FMT_U8, false);
     regs[0] = 0x12ABU;
-    TF_CHECK_INT(thing_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), 0);
     TF_CHECK_INT((int)v, 0xAB);
     p.little_endian = true;
     regs[0] = 0xAB12U;
-    TF_CHECK_INT(thing_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), 0);
     TF_CHECK_INT((int)v, 0xAB);
 
     prop_init(&p, THING_REG_HOLDING, 0U, THING_FMT_I8, false);
     regs[0] = 0x0080U;
-    TF_CHECK_INT(thing_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), 0);
     TF_CHECK_INT((int)v, -128);
 
     /* BCD：合法 / 非法 nibble */
     prop_init(&p, THING_REG_HOLDING, 0U, THING_FMT_BCD, false);
     regs[0] = 0x1234U;
-    TF_CHECK_INT(thing_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), 0);
     TF_CHECK_INT((int)v, 1234);
     regs[0] = 0x1A34U;
-    TF_CHECK_INT(thing_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), -2);
+    TF_CHECK_INT(modbus_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), -2);
 
     /* u32 / i32 / f32：字序 */
     prop_init(&p, THING_REG_HOLDING, 0U, THING_FMT_U32, true);
     regs[0] = 0x0002U;
     regs[1] = 0x0001U;
-    TF_CHECK_INT(thing_property_decode(&p, 0U, regs, 2U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(&p, 0U, regs, 2U, NULL, 0U, &v), 0);
     TF_CHECK_INT((int)v, 65538);
     p.little_endian = false;
     regs[0] = 0x0001U;
     regs[1] = 0x0002U;
-    TF_CHECK_INT(thing_property_decode(&p, 0U, regs, 2U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(&p, 0U, regs, 2U, NULL, 0U, &v), 0);
     TF_CHECK_INT((int)v, 65538);
 
     prop_init(&p, THING_REG_HOLDING, 0U, THING_FMT_I32, false);
     regs[0] = 0xFFFFU;
     regs[1] = 0xFFFEU;
-    TF_CHECK_INT(thing_property_decode(&p, 0U, regs, 2U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(&p, 0U, regs, 2U, NULL, 0U, &v), 0);
     TF_CHECK_INT((int)v, -2);
 
     prop_init(&p, THING_REG_HOLDING, 0U, THING_FMT_F32, true);
     regs[0] = 0x8000U;                 /* 220.5f = 0x435C8000，le 低字在前 */
     regs[1] = 0x435CU;
-    TF_CHECK_INT(thing_property_decode(&p, 0U, regs, 2U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(&p, 0U, regs, 2U, NULL, 0U, &v), 0);
     TF_CHECK_NEAR(v, 220.5, 0.001);
 
     /* f64：le / 非 le（修正旧实现字序颠倒） */
@@ -200,38 +201,38 @@ static void test_decode(void)
     regs[1] = 0x0000U;
     regs[2] = 0x0000U;
     regs[3] = 0x3FF8U;                 /* 1.5 = 0x3FF8000000000000 */
-    TF_CHECK_INT(thing_property_decode(&p, 0U, regs, 4U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(&p, 0U, regs, 4U, NULL, 0U, &v), 0);
     TF_CHECK_NEAR(v, 1.5, 0.000001);
     p.little_endian = false;
     regs[0] = 0x3FF8U;
     regs[1] = 0x0000U;
     regs[2] = 0x0000U;
     regs[3] = 0x0000U;
-    TF_CHECK_INT(thing_property_decode(&p, 0U, regs, 4U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(&p, 0U, regs, 4U, NULL, 0U, &v), 0);
     TF_CHECK_NEAR(v, 1.5, 0.000001);
 
     /* bit 位（1 基） */
     prop_init(&p, THING_REG_HOLDING, 0U, THING_FMT_U16, false);
     p.bit = 3U;
     regs[0] = 0x0004U;
-    TF_CHECK_INT(thing_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), 0);
     TF_CHECK_INT((int)v, 1);
     regs[0] = 0x0000U;
-    TF_CHECK_INT(thing_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), 0);
     TF_CHECK_INT((int)v, 0);
 
     /* 线圈 / 离散输入 */
     prop_init(&p, THING_REG_COIL, 5U, THING_FMT_U16, false);
     memset(bits, 0, sizeof(bits));
     bits[0] = 0x20U;
-    TF_CHECK_INT(thing_property_decode(&p, 0U, NULL, 0U, bits, 8U, &v), 0);
+    TF_CHECK_INT(modbus_property_decode(&p, 0U, NULL, 0U, bits, 8U, &v), 0);
     TF_CHECK_INT((int)v, 1);
 
     /* 越界 */
     prop_init(&p, THING_REG_HOLDING, 2U, THING_FMT_U16, false);
     regs[0] = 1U;
-    TF_CHECK_INT(thing_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), -1);
-    TF_CHECK_INT(thing_property_decode(&p, 3U, regs, 1U, NULL, 0U, &v), -1);
+    TF_CHECK_INT(modbus_property_decode(&p, 0U, regs, 1U, NULL, 0U, &v), -1);
+    TF_CHECK_INT(modbus_property_decode(&p, 3U, regs, 1U, NULL, 0U, &v), -1);
 
     tf_end();
 }
@@ -321,23 +322,23 @@ static void test_encode(void)
     prop_init(&p, THING_REG_HOLDING, 0U, THING_FMT_U16, false);
     p.bit = 2U;
     regs[0] = 0x0005U;
-    TF_CHECK_INT(thing_property_encode(&p, 0U, 1.0f, regs, 1U, NULL, 0U), 0);
+    TF_CHECK_INT(modbus_property_encode(&p, 0U, 1.0f, regs, 1U, NULL, 0U), 0);
     TF_CHECK_INT(regs[0], 0x0007);
-    TF_CHECK_INT(thing_property_encode(&p, 0U, 0.0f, regs, 1U, NULL, 0U), 0);
+    TF_CHECK_INT(modbus_property_encode(&p, 0U, 0.0f, regs, 1U, NULL, 0U), 0);
     TF_CHECK_INT(regs[0], 0x0005);
 
     /* 线圈：保留其它位 */
     prop_init(&p, THING_REG_COIL, 1U, THING_FMT_U16, false);
     bits[0] = 0x01U;
-    TF_CHECK_INT(thing_property_encode(&p, 0U, 1.0f, NULL, 0U, bits, 8U), 0);
+    TF_CHECK_INT(modbus_property_encode(&p, 0U, 1.0f, NULL, 0U, bits, 8U), 0);
     TF_CHECK_INT(bits[0], 0x03);
-    TF_CHECK_INT(thing_property_encode(&p, 0U, 0.0f, NULL, 0U, bits, 8U), 0);
+    TF_CHECK_INT(modbus_property_encode(&p, 0U, 0.0f, NULL, 0U, bits, 8U), 0);
     TF_CHECK_INT(bits[0], 0x01);
 
     /* 越界 */
     prop_init(&p, THING_REG_HOLDING, 2U, THING_FMT_U16, false);
     regs[0] = 0U;
-    TF_CHECK_INT(thing_property_encode(&p, 0U, 1.0f, regs, 1U, NULL, 0U), -1);
+    TF_CHECK_INT(modbus_property_encode(&p, 0U, 1.0f, regs, 1U, NULL, 0U), -1);
 
     tf_end();
 }

@@ -50,6 +50,7 @@
 #include "app_fs.h"
 #include "app_gateway.h"
 #include "app_modbus.h"
+#include "modbus_protocol.h"
 #include "version.h"
 
 #include <stdio.h>
@@ -128,9 +129,10 @@ void app_main(void *arg)
     /* 文件系统：以当前工作目录为 VFS 根（./gw/links.json 等直接可编辑） */
     (void)app_fs_init(NULL);
 
-    /* Modbus TCP 从站：先加载配置，再监听 502（多主站并发接入） */
+    /* Modbus：先加载配置，再初始化从站并注册 modbus 协议 */
     (void)app_config_init();
     app_modbus_init();
+    (void)modbus_protocol_register();
 
     /* 采集网关服务：本机模拟设备 + 读取 ./gw 下的配置并周期轮询 */
     (void)app_gateway_init();

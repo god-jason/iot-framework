@@ -1,10 +1,10 @@
-#ifndef MODBUS_SLAVE_H
-#define MODBUS_SLAVE_H
+#ifndef MODBUS_SERVER_H
+#define MODBUS_SERVER_H
 
 /*
- * Modbus 从站：支持两种用法
- *   1) modbus_slave_if_t 回调接口（无状态，适合简单映射）；
- *   2) modbus_slave_t 寄存器映射表：按类型/地址注册连续区间，
+ * Modbus 服务端（从站）：支持两种用法
+ *   1) modbus_server_if_t 回调接口（无状态，适合简单映射）；
+ *   2) modbus_server_t 寄存器映射表：按类型/地址注册连续区间，
  *      可直接映射到数组，也可绑定读/写回调（回调优先）。
  *
  * 处理流程：解帧 -> 地址过滤 -> 按功能码访问数据 -> 组异常或正常响应帧。
@@ -39,11 +39,11 @@ typedef struct {
     modbus_write_bits_fn write_coils;     /* FC05 / FC0F：写线圈 */
     modbus_write_regs_fn write_regs;      /* FC06 / FC10：写寄存器 */
     void *user;                           /* 透传给上述回调的上下文 */
-} modbus_slave_if_t;
+} modbus_server_if_t;
 
 /* 处理一条请求 ADU 并生成响应 ADU（含异常响应）。
  * 返回 0 成功（out_len 为响应长度）；返回负值表示输入帧非法（不应回复）。 */
-int modbus_slave_process(uint8_t slave, const modbus_slave_if_t *iface,
+int modbus_server_process(uint8_t slave, const modbus_server_if_t *iface,
                          const uint8_t *adu, uint32_t len,
                          uint8_t *out, uint32_t capacity, uint32_t *out_len);
 
@@ -54,8 +54,8 @@ int modbus_slave_process(uint8_t slave, const modbus_slave_if_t *iface,
  * 返回：0 成功（已回复）；MODBUS_ERR_PARAM 参数非法；
  *       MODBUS_ERR_TRANSPORT 收发失败；MODBUS_ERR_FRAME 请求帧非法（不回复）。
  */
-int modbus_slave_serve(stream_t *io, uint8_t slave,
-                       const modbus_slave_if_t *iface,
+int modbus_server_serve(stream_t *io, uint8_t slave,
+                       const modbus_server_if_t *iface,
                        uint32_t timeout_ms, uint32_t gap_ms);
 
 /* ================= 从站（寄存器映射 + 回调） ================= */
@@ -72,8 +72,8 @@ typedef enum {
  * 读写回调：values 为 qty 个逻辑值（线圈/离散输入为 0/1）。
  * 返回 0 成功，非 0 表示访问失败（从站返回异常码 04）。
  */
-typedef int (*modbus_slave_read_cb)(uint16_t addr, uint16_t *values, uint16_t qty, void *user);
-typedef int (*modbus_slave_write_cb)(uint16_t addr, const uint16_t *values, uint16_t qty,
+typedef int (*modbus_server_read_cb)(uint16_t addr, uint16_t *values, uint16_t qty, void *user);
+typedef int (*modbus_server_write_cb)(uint16_t addr, const uint16_t *values, uint16_t qty,
                                      void *user);
 
 /* 寄存器区间描述：以下三种存储/回调方式任选，优先级 read_cb/write_cb > data > bits */
@@ -85,14 +85,14 @@ typedef struct {
     uint16_t *data;             /* 直接映射的寄存器/值数组（长度 qty） */
     uint8_t *bits;              /* 线圈/离散输入的位数组（长度 qty，每字节 0/1） */
 
-    modbus_slave_read_cb read_cb;   /* 读回调，非空时优先于 data/bits */
-    modbus_slave_write_cb write_cb; /* 写回调，非空时优先于 data/bits */
+    modbus_server_read_cb read_cb;   /* 读回调，非空时优先于 data/bits */
+    modbus_server_write_cb write_cb; /* 写回调，非空时优先于 data/bits */
     void *user;                     /* 回调上下文 */
 } modbus_reg_range_t;
 
 /* 映射表初始容量，可在编译时用 -D 覆盖 */
-#ifndef MODBUS_SLAVE_MAX_RANGES
-#define MODBUS_SLAVE_MAX_RANGES 16
+#ifndef MODBUS_SERVER_MAX_RANGES
+#define MODBUS_SERVER_MAX_RANGES 16
 #endif
 
 typedef struct {
@@ -103,10 +103,10 @@ typedef struct {
     /* 统计 */
     uint32_t request_count;     /* 收到的有效请求数 */
     uint32_t exception_count;   /* 返回异常响应的次数 */
-} modbus_slave_t;
+} modbus_server_t;
 
 /* 初始化从站（address 为 0 时按广播地址处理：处理请求但不回复） */
-void modbus_slave_register_init(modbus_slave_t *slave, uint8_t address);
+void modbus_server_register_init(modbus_server_t *slave, uint8_t address);
 
 /*
  * 注册连续寄存器/线圈区间（结构体整体拷贝，内部不持有指针生命周期管理）。
@@ -114,31 +114,31 @@ void modbus_slave_register_init(modbus_slave_t *slave, uint8_t address);
  * 返回：0 成功；MODBUS_ERR_PARAM 参数非法或地址越界；
  *       MODBUS_ERR_NO_MEMORY 内存不足。
  */
-int modbus_slave_register_range(modbus_slave_t *slave, const modbus_reg_range_t *range);
+int modbus_server_register_range(modbus_server_t *slave, const modbus_reg_range_t *range);
 
 /* 注册直接映射数组（regs 类型用 uint16 数组；coil/discrete 用 uint8 位数组） */
-int modbus_slave_map_regs(modbus_slave_t *slave, uint16_t addr,
+int modbus_server_map_regs(modbus_server_t *slave, uint16_t addr,
                           uint16_t *data, uint16_t qty, modbus_reg_type_e type);
-int modbus_slave_map_bits(modbus_slave_t *slave, uint16_t addr,
+int modbus_server_map_bits(modbus_server_t *slave, uint16_t addr,
                           uint8_t *bits, uint16_t qty, modbus_reg_type_e type);
 
 /* 为已注册区间绑定读/写回调（回调优先于直接映射）
  * 返回：0 成功；MODBUS_ERR_PARAM 参数非法；MODBUS_ERR_RANGE 未找到匹配区间。 */
-int modbus_slave_set_callback(modbus_slave_t *slave, modbus_reg_type_e type, uint16_t addr,
-                              modbus_slave_read_cb read_cb, modbus_slave_write_cb write_cb,
+int modbus_server_set_callback(modbus_server_t *slave, modbus_reg_type_e type, uint16_t addr,
+                              modbus_server_read_cb read_cb, modbus_server_write_cb write_cb,
                               void *user);
 
 /* 注销指定类型/起始地址的区间，返回 0 或 MODBUS_ERR_RANGE。 */
-int modbus_slave_unregister_range(modbus_slave_t *slave, modbus_reg_type_e type,
+int modbus_server_unregister_range(modbus_server_t *slave, modbus_reg_type_e type,
                                   uint16_t addr);
 
 /* 处理一条请求 ADU：返回 0 成功（广播时 out_len=0）；
  * 负值表示帧非法 / 地址不匹配（不应回复）。 */
-int modbus_slave_poll(modbus_slave_t *slave, const uint8_t *in, uint32_t in_len,
+int modbus_server_poll(modbus_server_t *slave, const uint8_t *in, uint32_t in_len,
                       uint8_t *out, uint32_t out_capacity, uint32_t *out_len);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* MODBUS_SLAVE_H */
+#endif /* MODBUS_SERVER_H */

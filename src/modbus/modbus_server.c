@@ -1,9 +1,9 @@
 /*
- * Modbus 从站：回调接口与寄存器映射表两种实现。
+ * Modbus 服务端（从站）：回调接口与寄存器映射表两种实现。
  *
  * 两种用法共用同一套解帧/组帧逻辑：
- *   1) modbus_slave_process + modbus_slave_if_t：由应用回调直接提供数据；
- *   2) modbus_slave_poll + modbus_slave_t：数据来自预先注册的地址区间，
+ *   1) modbus_server_process + modbus_server_if_t：由应用回调直接提供数据；
+ *   2) modbus_server_poll + modbus_server_t：数据来自预先注册的地址区间，
  *      区间可映射到数组，也可绑定读写回调（回调优先）。
  *
  * 请求处理顺序：解帧 -> 地址过滤 -> 功能码分发 -> 数据访问 -> 组响应。
@@ -34,7 +34,7 @@ static uint32_t slave_exception(uint8_t fc, uint8_t code, uint8_t *pdu)
  * 返回：响应 PDU 长度；0 表示帧不完整、不应回复（也不返回异常）。
  * 说明：回调缺失返回 01，地址访问失败返回 02，数量/取值非法返回 03。
  */
-static uint32_t slave_pdu(const modbus_slave_if_t *iface,
+static uint32_t slave_pdu(const modbus_server_if_t *iface,
                           const uint8_t *pdu, uint32_t pdu_len,
                           uint8_t *out, uint32_t capacity)
 {
@@ -232,7 +232,7 @@ static uint32_t slave_pdu(const modbus_slave_if_t *iface,
  *       out/capacity 响应缓冲；out_len 输出响应长度。
  * 返回：0 成功；负值表示帧非法或地址不匹配（此时不应发送响应）。
  */
-int modbus_slave_process(uint8_t slave, const modbus_slave_if_t *iface,
+int modbus_server_process(uint8_t slave, const modbus_server_if_t *iface,
                          const uint8_t *adu, uint32_t len,
                          uint8_t *out, uint32_t capacity, uint32_t *out_len)
 {
@@ -284,7 +284,7 @@ int modbus_slave_process(uint8_t slave, const modbus_slave_if_t *iface,
  * 参数：slave 从站对象；address 本机地址（0 表示广播，只处理不回复）；
  *       mode RTU/TCP。
  */
-void modbus_slave_register_init(modbus_slave_t *slave, uint8_t address)
+void modbus_server_register_init(modbus_server_t *slave, uint8_t address)
 {
     if (slave == NULL) {
         return;
@@ -292,7 +292,7 @@ void modbus_slave_register_init(modbus_slave_t *slave, uint8_t address)
     memset(slave, 0, sizeof(*slave));
     slave->address = address;
     (void)vec_init(&slave->ranges, sizeof(modbus_reg_range_t),
-                   MODBUS_SLAVE_MAX_RANGES);
+                   MODBUS_SERVER_MAX_RANGES);
 }
 
 /*
@@ -302,7 +302,7 @@ void modbus_slave_register_init(modbus_slave_t *slave, uint8_t address)
  *       MODBUS_ERR_NO_MEMORY 内存不足。
  * 说明：不做重叠检查，查找时返回首个完全包含请求地址的区间。
  */
-int modbus_slave_register_range(modbus_slave_t *slave, const modbus_reg_range_t *range)
+int modbus_server_register_range(modbus_server_t *slave, const modbus_reg_range_t *range)
 {
     if (slave == NULL || range == NULL || range->qty == 0 ||
         (uint32_t)range->addr + range->qty > 0x10000u) {
@@ -318,9 +318,9 @@ int modbus_slave_register_range(modbus_slave_t *slave, const modbus_reg_range_t 
  * 注册一段直接映射的寄存器/值数组。
  * 参数：slave 从站；addr 起始地址；data 数组首地址（长度 >= qty）；
  *       qty 数量；type 区间类型。
- * 返回：同 modbus_slave_register_range。
+ * 返回：同 modbus_server_register_range。
  */
-int modbus_slave_map_regs(modbus_slave_t *slave, uint16_t addr,
+int modbus_server_map_regs(modbus_server_t *slave, uint16_t addr,
                           uint16_t *data, uint16_t qty, modbus_reg_type_e type)
 {
     modbus_reg_range_t range;
@@ -333,16 +333,16 @@ int modbus_slave_map_regs(modbus_slave_t *slave, uint16_t addr,
     range.addr = addr;
     range.qty = qty;
     range.data = data;
-    return modbus_slave_register_range(slave, &range);
+    return modbus_server_register_range(slave, &range);
 }
 
 /*
  * 注册一段直接映射的位数组（每字节存 0/1，每元素对应一个线圈/离散输入）。
  * 参数：slave 从站；addr 起始地址；bits 位数组（长度 >= qty）；qty 数量；
  *       type 区间类型（通常为 COIL 或 DISCRETE）。
- * 返回：同 modbus_slave_register_range。
+ * 返回：同 modbus_server_register_range。
  */
-int modbus_slave_map_bits(modbus_slave_t *slave, uint16_t addr,
+int modbus_server_map_bits(modbus_server_t *slave, uint16_t addr,
                           uint8_t *bits, uint16_t qty, modbus_reg_type_e type)
 {
     modbus_reg_range_t range;
@@ -355,7 +355,7 @@ int modbus_slave_map_bits(modbus_slave_t *slave, uint16_t addr,
     range.addr = addr;
     range.qty = qty;
     range.bits = bits;
-    return modbus_slave_register_range(slave, &range);
+    return modbus_server_register_range(slave, &range);
 }
 
 /*
@@ -364,8 +364,8 @@ int modbus_slave_map_bits(modbus_slave_t *slave, uint16_t addr,
  *       read_cb/write_cb 读写回调（可置 NULL 表示不提供）；user 回调上下文。
  * 返回：0 成功；MODBUS_ERR_PARAM 参数非法；MODBUS_ERR_RANGE 未找到区间。
  */
-int modbus_slave_set_callback(modbus_slave_t *slave, modbus_reg_type_e type, uint16_t addr,
-                              modbus_slave_read_cb read_cb, modbus_slave_write_cb write_cb,
+int modbus_server_set_callback(modbus_server_t *slave, modbus_reg_type_e type, uint16_t addr,
+                              modbus_server_read_cb read_cb, modbus_server_write_cb write_cb,
                               void *user)
 {
     uint32_t i;
@@ -390,7 +390,7 @@ int modbus_slave_set_callback(modbus_slave_t *slave, modbus_reg_type_e type, uin
  * 参数：slave 从站；type 区间类型；addr 区间起始地址。
  * 返回：0 成功；MODBUS_ERR_PARAM 参数非法；MODBUS_ERR_RANGE 未找到区间。
  */
-int modbus_slave_unregister_range(modbus_slave_t *slave, modbus_reg_type_e type,
+int modbus_server_unregister_range(modbus_server_t *slave, modbus_reg_type_e type,
                                   uint16_t addr)
 {
     uint32_t i;
@@ -414,7 +414,7 @@ int modbus_slave_unregister_range(modbus_slave_t *slave, modbus_reg_type_e type,
  * 返回：命中的区间指针；未命中或 qty == 0 时返回 NULL。
  * 说明：地址必须整体落在单个区间内，不支持跨区间拼接访问。
  */
-static modbus_reg_range_t *map_find_range(modbus_slave_t *slave, modbus_reg_type_e type,
+static modbus_reg_range_t *map_find_range(modbus_server_t *slave, modbus_reg_type_e type,
                                           uint16_t addr, uint16_t qty)
 {
     uint32_t i;
@@ -498,7 +498,7 @@ static int map_write_values(modbus_reg_range_t *r, uint16_t addr, uint16_t qty,
 }
 
 /* 生成异常响应并累加异常计数，返回异常 PDU 长度（2）。 */
-static uint32_t map_exception(modbus_slave_t *slave, uint8_t fc, uint8_t code,
+static uint32_t map_exception(modbus_server_t *slave, uint8_t fc, uint8_t code,
                               uint8_t *out)
 {
     slave->exception_count++;
@@ -513,7 +513,7 @@ static uint32_t map_exception(modbus_slave_t *slave, uint8_t fc, uint8_t code,
  *       读操作按块访问（位最多 256 个/块，寄存器 125 个），
  *       写操作按 MODBUS_MAP_CHUNK 分块，避免大请求占用过多栈空间。
  */
-static uint32_t map_pdu(modbus_slave_t *slave, const uint8_t *pdu, uint32_t pdu_len,
+static uint32_t map_pdu(modbus_server_t *slave, const uint8_t *pdu, uint32_t pdu_len,
                         uint8_t *out, uint32_t capacity)
 {
     uint8_t fc;
@@ -763,7 +763,7 @@ static uint32_t map_pdu(modbus_slave_t *slave, const uint8_t *pdu, uint32_t pdu_
  * 返回：0 成功；MODBUS_ERR_PARAM 参数非法或输出容量不足；
  *       MODBUS_ERR_FRAME 帧非法；MODBUS_ERR_RANGE 非本机地址（不回复）。
  */
-int modbus_slave_poll(modbus_slave_t *slave, const uint8_t *in, uint32_t in_len,
+int modbus_server_poll(modbus_server_t *slave, const uint8_t *in, uint32_t in_len,
                       uint8_t *out, uint32_t out_capacity, uint32_t *out_len)
 {
     uint8_t addr;
@@ -813,14 +813,14 @@ int modbus_slave_poll(modbus_slave_t *slave, const uint8_t *in, uint32_t in_len,
 /* ============================== 流式从站 ============================== */
 
 /*
- * 流式从站：读一帧请求 -> modbus_slave_process -> 写回响应。
+ * 流式从站：读一帧请求 -> modbus_server_process -> 写回响应。
  * 参数：io 字节流；slave 从站地址；iface 数据访问接口；
  *       timeout_ms 等待请求的超时；gap_ms RTU 帧间隔（3.5T）。
  * 返回：0 成功（已回复）；MODBUS_ERR_PARAM 参数非法；
  *       MODBUS_ERR_TRANSPORT 收发失败；MODBUS_ERR_FRAME 请求帧非法（不回复）。
  */
-int modbus_slave_serve(stream_t *io, uint8_t slave,
-                       const modbus_slave_if_t *iface,
+int modbus_server_serve(stream_t *io, uint8_t slave,
+                       const modbus_server_if_t *iface,
                        uint32_t timeout_ms, uint32_t gap_ms)
 {
     uint8_t adu[MODBUS_RTU_MAX_ADU];
@@ -841,7 +841,7 @@ int modbus_slave_serve(stream_t *io, uint8_t slave,
     }
 
     /* 2) 处理（非法帧不回复） */
-    r = modbus_slave_process(slave, iface, adu, adu_len,
+    r = modbus_server_process(slave, iface, adu, adu_len,
                              rsp, sizeof(rsp), &rsp_len);
     if (r != 0) {
         return MODBUS_ERR_FRAME;

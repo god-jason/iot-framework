@@ -1,8 +1,10 @@
 /*
- * thing.h - 物模型定义（属性 / 事件 / 服务）与二进制寄存器编解码
+ * thing.h - 物模型定义（属性 / 事件 / 服务）与模型解析
  *
  * 模型结构与 var_t / JSON 的映射由 STRUCT_DEFINE 生成，可复用
- * struct_json / struct_flatten；编解码只处理“二进制寄存器”形态：
+ * struct_json / struct_flatten。
+ *
+ * 寄存器块 / 位图的二进制编解码在 src/modbus/modbus_decode.h：
  *   - 寄存器块（uint16_t 数组）与线圈/离散输入位图（uint8_t 位图）；
  *   - 支持格式：u8/i8/u16/i16/u32/i32/f32/f64/bcd；
  *   - 支持字/字节序（little_endian）、bit 位、倍率 rate 与偏移 correct。
@@ -204,7 +206,6 @@ int thing_model_from_json_file(thing_model_t *model, const char *id,
 int thing_model_from_bytes(thing_model_t *model, const char *id,
                            const void *buf, uint32_t len);
 
-#include "thing_decode.h"
 
 #ifdef __cplusplus
 }

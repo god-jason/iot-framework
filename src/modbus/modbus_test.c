@@ -209,7 +209,7 @@ void ut_modbus(void)
     /* ---------------- 从站 FC03 ---------------- */
     {
         slave_mock_t m;
-        modbus_slave_if_t iface;
+        modbus_server_if_t iface;
         uint8_t req[16];
         uint8_t rsp[64];
         uint32_t n;
@@ -226,7 +226,7 @@ void ut_modbus(void)
 
         n = build_req(1U, MODBUS_FC_READ_HOLDING_REGS, 0x0000U, 2U,
                       NULL, 0U, req);
-        TF_CHECK_INT(modbus_slave_process(1U, &iface, req, n,
+        TF_CHECK_INT(modbus_server_process(1U, &iface, req, n,
                                           rsp, sizeof(rsp), &out_len), 0);
         TF_CHECK_INT((int)out_len, 9);
         TF_CHECK_INT(rsp[0], 1);
@@ -242,7 +242,7 @@ void ut_modbus(void)
     /* ---------------- 从站 FC06 / FC10 ---------------- */
     {
         slave_mock_t m;
-        modbus_slave_if_t iface;
+        modbus_server_if_t iface;
         uint8_t req[32];
         uint8_t rsp[64];
         const uint8_t w2[4] = { 0x00, 0x01, 0x00, 0x02 };
@@ -258,7 +258,7 @@ void ut_modbus(void)
         /* FC06：写单个寄存器 0x002A */
         n = build_req(1U, MODBUS_FC_WRITE_SINGLE_REG, 0x0010U, 0x002AU,
                       NULL, 0U, req);
-        TF_CHECK_INT(modbus_slave_process(1U, &iface, req, n,
+        TF_CHECK_INT(modbus_server_process(1U, &iface, req, n,
                                           rsp, sizeof(rsp), &out_len), 0);
         TF_CHECK_INT((int)out_len, 8);
         TF_CHECK_INT(m.w_addr, 0x0010);
@@ -268,7 +268,7 @@ void ut_modbus(void)
         /* FC10：写 2 个寄存器 */
         n = build_req(1U, MODBUS_FC_WRITE_MULTI_REGS, 0x0020U, 2U,
                       w2, sizeof(w2), req);
-        TF_CHECK_INT(modbus_slave_process(1U, &iface, req, n,
+        TF_CHECK_INT(modbus_server_process(1U, &iface, req, n,
                                           rsp, sizeof(rsp), &out_len), 0);
         TF_CHECK_INT((int)out_len, 8);
         TF_CHECK_INT(m.w_addr, 0x0020);
@@ -283,7 +283,7 @@ void ut_modbus(void)
     /* ---------------- 从站：坏 CRC / 非本机地址 ---------------- */
     {
         slave_mock_t m;
-        modbus_slave_if_t iface;
+        modbus_server_if_t iface;
         uint8_t req[16];
         uint8_t rsp[32];
         uint32_t n;
@@ -296,11 +296,11 @@ void ut_modbus(void)
 
         n = build_req(1U, MODBUS_FC_READ_HOLDING_REGS, 0U, 1U, NULL, 0U, req);
         req[n - 1U] ^= 0xFFU;
-        TF_CHECK_INT(modbus_slave_process(1U, &iface, req, n,
+        TF_CHECK_INT(modbus_server_process(1U, &iface, req, n,
                                           rsp, sizeof(rsp), &out_len), -1);
 
         n = build_req(2U, MODBUS_FC_READ_HOLDING_REGS, 0U, 1U, NULL, 0U, req);
-        TF_CHECK_INT(modbus_slave_process(1U, &iface, req, n,
+        TF_CHECK_INT(modbus_server_process(1U, &iface, req, n,
                                           rsp, sizeof(rsp), &out_len), -1);
     }
 
@@ -331,19 +331,19 @@ void ut_modbus(void)
 
     /* ---------------- 映射式从站 ---------------- */
     {
-        modbus_slave_t s;
+        modbus_server_t s;
         uint16_t data[4] = { 0x1111U, 0x2222U, 0x3333U, 0x4444U };
         uint8_t req[16];
         uint8_t rsp[64];
         uint32_t n;
         uint32_t out_len = 0U;
 
-        modbus_slave_register_init(&s, 1U);
-        TF_CHECK_INT(modbus_slave_map_regs(&s, 0x0000U, data, 4U,
+        modbus_server_register_init(&s, 1U);
+        TF_CHECK_INT(modbus_server_map_regs(&s, 0x0000U, data, 4U,
                                            MODBUS_REG_HOLDING), 0);
         n = build_req(1U, MODBUS_FC_READ_HOLDING_REGS, 0x0001U, 2U,
                       NULL, 0U, req);
-        TF_CHECK_INT(modbus_slave_poll(&s, req, n, rsp, sizeof(rsp),
+        TF_CHECK_INT(modbus_server_poll(&s, req, n, rsp, sizeof(rsp),
                                        &out_len), 0);
         TF_CHECK_INT((int)out_len, 9);
         TF_CHECK_INT(modbus_get_be16(&rsp[3]), 0x2222);
@@ -351,7 +351,7 @@ void ut_modbus(void)
 
         n = build_req(1U, MODBUS_FC_WRITE_SINGLE_REG, 0x0002U, 0xABCDU,
                       NULL, 0U, req);
-        TF_CHECK_INT(modbus_slave_poll(&s, req, n, rsp, sizeof(rsp),
+        TF_CHECK_INT(modbus_server_poll(&s, req, n, rsp, sizeof(rsp),
                                        &out_len), 0);
         TF_CHECK_INT(data[2], 0xABCD);
         vec_deinit(&s.ranges);

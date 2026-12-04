@@ -1,7 +1,7 @@
 /*
  * app_modbus.c - STM32F103CBT6 Modbus RTU 从站
  *
- * 数据通路：UART1 轮询收字节 -> 按 3.5 字符静默判帧 -> modbus_slave_process
+ * 数据通路：UART1 轮询收字节 -> 按 3.5 字符静默判帧 -> modbus_server_process
  *           -> UART1 发送响应。
  *
  * 寄存器映射由 src/config 的注册表决定：按 config_item_t 的
@@ -180,7 +180,7 @@ static int mb_write_regs(uint16_t addr, const uint16_t *regs, uint16_t qty,
     return 0;
 }
 
-static const modbus_slave_if_t s_slave_if = {
+static const modbus_server_if_t s_slave_if = {
     .read_holding = mb_read_regs,
     .write_regs = mb_write_regs,
     .user = NULL
@@ -193,7 +193,7 @@ static void modbus_handle_frame(uint32_t len)
     uint32_t out_len = 0U;
     int rc;
 
-    rc = modbus_slave_process(s_slave_addr, &s_slave_if,
+    rc = modbus_server_process(s_slave_addr, &s_slave_if,
                               s_rx, len, s_tx, sizeof(s_tx), &out_len);
     if (rc == 0 && out_len > 0U) {
         (void)hal_uart_transmit(s_uart, s_tx, (size_t)out_len, 1000U);

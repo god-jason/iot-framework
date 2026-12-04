@@ -1,13 +1,13 @@
 /*
- * thing_decode.c - 物模型二进制寄存器/位图编解码
+ * modbus_decode.c - 物模型二进制寄存器/位图编解码
  */
 
-#include "thing_decode.h"
+#include "modbus_decode.h"
 
 #include <math.h>
 #include <string.h>
 
-uint16_t thing_fmt_regs(uint8_t fmt)
+uint16_t modbus_fmt_regs(uint8_t fmt)
 {
     switch (fmt) {
     case THING_FMT_U32:
@@ -52,7 +52,7 @@ static uint32_t decode_u32(const thing_property_t *p, const uint16_t *regs,
                             : (((uint32_t)a << 16) | b);
 }
 
-int thing_property_decode(const thing_property_t *p, uint16_t base,
+int modbus_property_decode(const thing_property_t *p, uint16_t base,
                  const uint16_t *regs, uint16_t nregs,
                  const uint8_t *bits, uint16_t nbits, float *out)
 {
@@ -76,7 +76,7 @@ int thing_property_decode(const thing_property_t *p, uint16_t base,
         return 0;
     }
 
-    need = thing_fmt_regs(p->format);
+    need = modbus_fmt_regs(p->format);
     if (regs == NULL || (uint32_t)off + need > nregs) {
         return -1;
     }
@@ -333,7 +333,7 @@ static int encode_bit(const thing_property_t *p, uint16_t off, float value,
     return 0;
 }
 
-int thing_property_encode(const thing_property_t *p, uint16_t base, float value,
+int modbus_property_encode(const thing_property_t *p, uint16_t base, float value,
                  uint16_t *regs, uint16_t nregs,
                  uint8_t *bits, uint16_t nbits)
 {
@@ -364,7 +364,7 @@ int thing_property_encode(const thing_property_t *p, uint16_t base, float value,
         return 0;
     }
 
-    need = thing_fmt_regs(p->format);
+    need = modbus_fmt_regs(p->format);
     if (regs == NULL || (uint32_t)off + need > nregs) {
         return -1;
     }

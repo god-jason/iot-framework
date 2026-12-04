@@ -8,6 +8,7 @@
  */
 
 #include "gateway_thing.h"
+#include "modbus_decode.h"
 #include "gateway.h"
 
 #include "ros.h"
@@ -43,7 +44,7 @@ static uint16_t prop_span(const thing_property_t *p)
         p->register_type == THING_REG_DISCRETE) {
         return 1U;
     }
-    return thing_fmt_regs(p->format);
+    return modbus_fmt_regs(p->format);
 }
 
 /* 属性是否已落在某个 poller 的区间内；返回下标，-1 表示未覆盖 */
