@@ -54,30 +54,33 @@
 SUPER 是分区的**提交点**：压缩时先复制全部有效记录，最后才写 SUPER。
 掉电发生在写 SUPER 之前，该分区不会被挂载选中。
 
-### 2.2 记录（Header 60B + Payload + 对齐 + Commit 4B）
+### 2.2 记录（Header 20B + Key + Padding + Payload + Padding + Commit 4B）
 
 | 字段 | 长度 | 说明 |
 |---|---|---|
 | magic | 4 | `'F','K','V','R'`（"FKVR"） |
 | version | 2 | `FKV_VERSION` |
-| length | 2 | Payload 字节数（0 ~ max_value） |
-| sequence | 4 | 全局递增序号，越大越新 |
-| crc32 | 4 | Header（本字段按 0）+ Payload 的 CRC32 |
-| key | 40 | 键：`char key[40]`，`'\0'` 结尾，有效字符 ≤ 39 |
+| key_len | 2 | Key 字节数（1 ~ `FKV_KEY_MAX`=128） |
+| payload_len | 2 | Payload 字节数（0 ~ max_value） |
 | flags | 1 | bit0 = 墓碑（删除） |
-| rsv | 3 | 保留 |
+| rsv | 1 | 保留 |
+| sequence | 4 | 全局递增序号，越大越新 |
+| crc32 | 4 | Header（本字段按 0）+ Key + Payload 的 CRC32 |
+
+Key 紧跟 Header，按 `key_len` 原样存储，**不保存结尾 `'\0'`**，最大 128 字节。
+Header/Key/Payload 各自扩展到 4B 对齐，填充字节统一写 **0**（不是擦除态 0xFF）。
 
 ```
-+----------+---------+------------------+----------+
-| Header   | Payload | Padding(0xFF)    | Commit   |
-| 60B      | Len B   | 对齐到编程粒度    | 4B "KVCM"|
-+----------+---------+------------------+----------+
++--------+--------+---------+---------+---------+----------+
+| Header | Key    | Padding | Payload | Padding | Commit   |
+| 20B    | KeyLen | 0..3B   | Len B   | 0..3B   | 4B       |
++--------+--------+---------+---------+---------+----------+
 ```
 
 写入顺序（单条记录掉电安全）：
 
-1. 写 Header + Payload；
-2. 回读 Header，并从介质重算 Payload CRC 复核；
+1. 写 Header + Key + Payload；
+2. 回读 Header，并从介质重算 Key + Payload CRC 复核；
 3. 最后写 Commit 4B —— 没有 Commit 的记录一律忽略。
 
 ## 3. 读、写、删除与压缩
@@ -224,7 +227,7 @@ fkv_foreach(&s_kv, dump_one, NULL);
 6. **只读模式**：`cfg.readonly = 1` 时禁止 put/del/format/gc，只允许读。
 7. **`fkv_check` 会读取整个分区数据**（校验每条记录 CRC），
    上电挂载只做结构与 Commit 快速扫描，不做全量 CRC。
-8. **键为字符串**（Flash 内固定 `char[40]`，有效字符 ≤ 39），建议用宏统一
+8. **键为字符串**（落盘按实际长度保存，最大 128 字节），建议用宏统一
    命名（如 `"wifi.ssid"`），升级时不要随意改名，否则旧记录会成为孤立数据。
 9. **魔术字**（定义见 `fkv_internal.h` 的 `FKV_MAGIC4`）：
    `FKVS`（分区 SUPER）、`FKVR`（记录头）、`FKVC`（提交标记）。
@@ -237,7 +240,7 @@ ARM Cortex-M4（`-Os`）实测：
 | 项目 | 大小 |
 |---|---|
 | 代码（fkv.c + fkv_log.c + fkv_store.c） | 约 3.9 KB Flash |
-| 键槽表（`FKV_MAX_KEYS` = 32） | 约 1792 B `.bss`（组件内静态） |
+| 键槽表（`FKV_MAX_KEYS` = 32） | 640 B `.bss`（组件内静态） |
 | `fkv_t` 实例 | 160 B（调用者静态分配） |
 | 工作缓冲 | `>= cfg.max_value`（调用者提供） |
 | 栈占用 | 无递归、无大局部数组（最大局部缓冲为 32B 的 CRC 分块） |

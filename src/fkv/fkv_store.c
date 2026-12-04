@@ -23,12 +23,21 @@ static fkv_slot_t s_slots[FKV_MAX_KEYS];
 
 /* ============================== 槽位表 ============================== */
 
-static fkv_slot_t *slot_of(const char *key)
+/* 按哈希+长度筛选槽位，命中后从 Flash 读回 key 做精确比较 */
+static fkv_slot_t *slot_of(fkv_t *fs, const char *key, uint32_t klen,
+                           uint32_t hash)
 {
+    char kb[FKV_KEY_MAX + 1U];
     uint32_t i;
 
     for (i = 0U; i < FKV_MAX_KEYS; i++) {
-        if (s_slots[i].used != 0U && fkv_key_cmp(s_slots[i].key, key) == 0) {
+        if (s_slots[i].used == 0U || s_slots[i].key_hash != hash ||
+            s_slots[i].key_len != (uint16_t)klen) {
+            continue;
+        }
+        if (fkv_rec_key_read(fs, s_slots[i].addr, s_slots[i].key_len,
+                             kb, sizeof(kb)) == FKV_OK &&
+            memcmp(kb, key, klen) == 0) {
             return &s_slots[i];
         }
     }
@@ -43,16 +52,25 @@ static int latest_cb(fkv_t *fs, const fkv_rec_hdr_t *hdr, uint32_t rec_addr,
                      void *ctx)
 {
     latest_ctx_t *c = (latest_ctx_t *)ctx;
-    fkv_slot_t *slot = slot_of(hdr->key);
+    char key[FKV_KEY_MAX + 1U];
+    uint32_t hash;
+    fkv_slot_t *slot;
+    int rc;
 
-    (void)fs;
+    rc = fkv_rec_key_read(fs, rec_addr, hdr->key_len, key, sizeof(key));
+    if (rc != FKV_OK) {
+        return rc;
+    }
+    hash = fkv_key_hash(key, hdr->key_len);
+    slot = slot_of(fs, key, hdr->key_len, hash);
     if (slot == NULL) {
         if (c->count >= FKV_MAX_KEYS) {
             return FKV_ERR_NOSPC;       /* 键数量超过槽位表容量 */
         }
         slot = &s_slots[c->count++];
         slot->used = 1U;
-        memcpy(slot->key, hdr->key, fkv_key_len(hdr->key) + 1U);
+        slot->key_hash = hash;
+        slot->key_len = hdr->key_len;
         slot->seq = 0U;
     }
     if (slot->seq != 0U && (int32_t)(hdr->sequence - slot->seq) <= 0) {
@@ -60,7 +78,7 @@ static int latest_cb(fkv_t *fs, const fkv_rec_hdr_t *hdr, uint32_t rec_addr,
     }
     slot->seq = hdr->sequence;
     slot->addr = rec_addr;
-    slot->len = hdr->length;
+    slot->len = hdr->payload_len;
     slot->alive = ((hdr->flags & FKV_REC_FLAG_DELETED) == 0U) ? 1U : 0U;
     return FKV_OK;
 }
@@ -93,7 +111,8 @@ int fkv_build_latest(fkv_t *fs, uint32_t *live_count)
 /* ============================== 单键查找 ============================== */
 
 typedef struct {
-    char key[FKV_KEY_MAX];
+    char key[FKV_KEY_MAX + 1U];
+    uint16_t key_len;
     uint8_t found;
     fkv_rec_hdr_t hdr;
     uint32_t addr;
@@ -103,9 +122,17 @@ static int key_cb(fkv_t *fs, const fkv_rec_hdr_t *hdr, uint32_t rec_addr,
                   void *ctx)
 {
     key_ctx_t *c = (key_ctx_t *)ctx;
+    char kb[FKV_KEY_MAX + 1U];
+    int rc;
 
-    (void)fs;
-    if (fkv_key_cmp(hdr->key, c->key) != 0) {
+    if (hdr->key_len != c->key_len) {
+        return FKV_OK;
+    }
+    rc = fkv_rec_key_read(fs, rec_addr, hdr->key_len, kb, sizeof(kb));
+    if (rc != FKV_OK) {
+        return rc;
+    }
+    if (memcmp(kb, c->key, c->key_len) != 0) {
         return FKV_OK;
     }
     if (c->found != 0U && (int32_t)(hdr->sequence - c->hdr.sequence) <= 0) {
@@ -123,11 +150,12 @@ static int key_find(fkv_t *fs, const char *key, key_ctx_t *out)
     uint32_t klen = fkv_key_len(key);
     int rc;
 
-    if (klen == 0U || klen >= FKV_KEY_MAX) {
+    if (klen == 0U || klen > FKV_KEY_MAX) {
         return FKV_ERR_PARAM;
     }
     memset(out, 0, sizeof(*out));
     memcpy(out->key, key, klen + 1U);
+    out->key_len = (uint16_t)klen;
     rc = fkv_walk(fs, fs->active, 0U, key_cb, out, NULL, NULL, NULL);
     if (rc != FKV_OK) {
         return rc;
@@ -149,7 +177,7 @@ int fkv_put(fkv_t *fs, const char *key, const void *value, uint32_t len)
     if (fs == NULL || !fs->mounted) {
         return FKV_ERR_STATE;
     }
-    if (klen == 0U || klen >= FKV_KEY_MAX) {
+    if (klen == 0U || klen > FKV_KEY_MAX) {
         return FKV_ERR_PARAM;
     }
     if (fs->readonly != 0U) {
@@ -178,7 +206,7 @@ int fkv_get(fkv_t *fs, const char *key, void *buf, uint32_t cap, uint32_t *len)
 
     rc = key_find(fs, key, &c);
     if (rc == FKV_OK) {
-        n = (uint32_t)c.hdr.length;
+        n = (uint32_t)c.hdr.payload_len;
         if (len != NULL) {
             *len = n;
         }
@@ -204,7 +232,7 @@ int fkv_size(fkv_t *fs, const char *key, uint32_t *len)
 
     rc = key_find(fs, key, &c);
     if (rc == FKV_OK) {
-        *len = (uint32_t)c.hdr.length;
+        *len = (uint32_t)c.hdr.payload_len;
     }
     return rc;
 }
@@ -255,6 +283,7 @@ int fkv_foreach(fkv_t *fs, fkv_visit_cb cb, void *ctx)
     for (i = 0U; rc == FKV_OK && i < FKV_MAX_KEYS; i++) {
         const fkv_slot_t *slot = &s_slots[i];
         fkv_rec_hdr_t hdr;
+        char key[FKV_KEY_MAX + 1U];
 
         if (slot->used == 0U || slot->alive == 0U) {
             continue;
@@ -267,6 +296,10 @@ int fkv_foreach(fkv_t *fs, fkv_visit_cb cb, void *ctx)
         if (rc != FKV_OK) {
             break;
         }
+        rc = fkv_rec_key_read(fs, slot->addr, hdr.key_len, key, sizeof(key));
+        if (rc != FKV_OK) {
+            break;
+        }
         if (slot->len > 0U) {
             rc = fkv_rec_read(fs, slot->addr, &hdr, 0U, fs->workbuf,
                                slot->len);
@@ -274,8 +307,9 @@ int fkv_foreach(fkv_t *fs, fkv_visit_cb cb, void *ctx)
                 break;
             }
         }
-        /* 注意：回调执行期间槽位表与工作缓冲仍在使用，回调内不要调用 fkv_* */
-        rc = cb(ctx, slot->key,
+        /* 注意：key 为栈上临时值，仅回调期间有效；
+         *       回调执行期间槽位表与工作缓冲仍在使用，回调内不要调用 fkv_* */
+        rc = cb(ctx, key,
                 (slot->len > 0U) ? (const void *)fs->workbuf : NULL,
                 slot->len);
         if (rc != FKV_OK) {
@@ -298,32 +332,38 @@ static int copy_cb(fkv_t *fs, const fkv_rec_hdr_t *hdr, uint32_t rec_addr,
                    void *ctx)
 {
     copy_ctx_t *c = (copy_ctx_t *)ctx;
-    const fkv_slot_t *slot = slot_of(hdr->key);
+    char key[FKV_KEY_MAX + 1U];
+    const fkv_slot_t *slot;
     int rc;
 
+    rc = fkv_rec_key_read(fs, rec_addr, hdr->key_len, key, sizeof(key));
+    if (rc != FKV_OK) {
+        return rc;
+    }
+    slot = slot_of(fs, key, hdr->key_len, fkv_key_hash(key, hdr->key_len));
     if (slot == NULL || slot->used == 0U || slot->alive == 0U ||
         slot->seq != hdr->sequence) {
         return FKV_OK;                  /* 非最新版本或已删除 */
     }
-    if (hdr->length > fs->workbuf_size) {
+    if (hdr->payload_len > fs->workbuf_size) {
         return FKV_ERR_NOMEM;
     }
-    if (hdr->length > 0U) {
-        rc = fkv_rec_read(fs, rec_addr, hdr, 0U, fs->workbuf, hdr->length);
+    if (hdr->payload_len > 0U) {
+        rc = fkv_rec_read(fs, rec_addr, hdr, 0U, fs->workbuf, hdr->payload_len);
         if (rc != FKV_OK) {
             return rc;
         }
     }
 
     rc = fkv_rec_write(fs, fkv_region_addr(fs, c->target), &c->off,
-                        hdr->key, hdr->flags,
-                        (hdr->length > 0U) ? (const void *)fs->workbuf : NULL,
-                        hdr->length, hdr->sequence);
+                        key, hdr->flags,
+                        (hdr->payload_len > 0U) ? (const void *)fs->workbuf : NULL,
+                        hdr->payload_len, hdr->sequence);
     if (rc != FKV_OK) {
         return rc;
     }
     c->copied++;
-    c->live_bytes += hdr->length;
+    c->live_bytes += hdr->payload_len;
     return FKV_OK;
 }
 

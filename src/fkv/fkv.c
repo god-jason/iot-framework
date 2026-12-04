@@ -100,7 +100,7 @@ int fkv_walk(fkv_t *fs, uint32_t index, uint8_t verify_crc,
             broken = 1U;
             break;
         }
-        total = fkv_rec_size(fs, hdr.length);
+        total = fkv_rec_size(fs, hdr.key_len, hdr.payload_len);
         if (off + total > fs->region_size) {
             broken = 1U;
             break;

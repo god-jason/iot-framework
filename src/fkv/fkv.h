@@ -22,15 +22,16 @@
  *   | 0xFF ...                  |  空尾
  *   +---------------------------+
  *
- * 记录逻辑格式：
+ * 记录逻辑格式（Header/Key/Payload 各自按 4B 对齐，填充字节为 0）：
  *
- *   +----------+---------+-------------+----------+
- *   | Header   | Payload | Padding     | Commit   |
- *   | 24B      | Len B   | 对齐到编程粒度 | 4B(最后写)|
- *   +----------+---------+-------------+----------+
+ *   +--------+--------+---------+---------+---------+----------+
+ *   | Header | Key    | Padding | Payload | Padding | Commit   |
+ *   | 20B    | KeyLen | 0..3B   | Len B   | 0..3B   | 4B(最后写)|
+ *   +--------+--------+---------+---------+---------+----------+
  *
- *   Header：magic/version/length/sequence/crc32/key[40]/flags
- *   CRC32 覆盖「Header（crc 字段按 0）+ Payload」。
+ *   Header：magic/version/key_len/payload_len/flags/sequence/crc32
+ *   Key 为变长字符串（不保存结尾 '\0'，最大 FKV_KEY_MAX 字节）。
+ *   CRC32 覆盖「Header（crc 字段按 0）+ Key + Payload」，不含填充。
  *
  * 掉电安全 / 滚动切换：
  *   - 单条记录：先写 Header+Payload 并回读校验，最后写 Commit；
@@ -55,14 +56,13 @@ extern "C" {
 
 /* ============================== 容量与限制 ============================== */
 
-#define FKV_VERSION             2u
+#define FKV_VERSION             3u
 
-/* 单条 value 最大长度（Header.length 为 16 位，这里取更保守的值） */
+/* 单条 value 最大长度（Header.payload_len 为 16 位，这里取更保守的值） */
 #define FKV_VALUE_MAX           1024u
 
-/* 键在 Flash 中固定占 FKV_KEY_MAX 字节（char[40]，含结尾 '\0'，
- * 因此有效字符数最多 FKV_KEY_MAX - 1） */
-#define FKV_KEY_MAX             40u
+/* 键最大字节数（不含结尾 '\0'；落盘按实际长度保存，不保存 '\0'） */
+#define FKV_KEY_MAX             128u
 
 /* 同时支持的键数量上限（压缩/遍历用的静态槽位表大小） */
 #ifndef FKV_MAX_KEYS
@@ -213,7 +213,7 @@ int fkv_gc(fkv_t *kv);
 /* ============================== 键值操作 ============================== */
 
 /*
- * 写入/覆盖一个键。key 为 '\0' 结尾字符串（长度 < FKV_KEY_MAX）；
+ * 写入/覆盖一个键。key 为 '\0' 结尾字符串（长度 1..FKV_KEY_MAX）；
  * value 可以为 NULL（len 必须为 0）。追加一条新记录，不覆盖旧记录。
  */
 int fkv_put(fkv_t *kv, const char *key, const void *value, uint32_t len);

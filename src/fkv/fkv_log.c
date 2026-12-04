@@ -13,16 +13,20 @@
 
 #include "fkv_internal.h"
 
-/* 记录 CRC：Header(crc 字段按 0) + Payload */
-static uint32_t rec_crc(const fkv_rec_hdr_t *hdr, const void *payload)
+/* 记录 CRC：Header(crc 字段按 0) + Key + Payload */
+static uint32_t rec_crc(const fkv_rec_hdr_t *hdr, const char *key,
+                        const void *payload)
 {
     fkv_rec_hdr_t h = *hdr;
     uint32_t crc;
 
     h.crc32 = 0U;
-    crc = crc32_update(0xFFFFFFFFU, &h, (uint32_t)sizeof(h));
-    if (payload != NULL) {
-        crc = crc32_update(crc, payload, h.length);
+    crc = crc32_update(0xFFFFFFFFU, &h, FKV_REC_HDR_SIZE);
+    if (key != NULL && h.key_len > 0U) {
+        crc = crc32_update(crc, key, h.key_len);
+    }
+    if (payload != NULL && h.payload_len > 0U) {
+        crc = crc32_update(crc, payload, h.payload_len);
     }
     return crc ^ 0xFFFFFFFFU;
 }
@@ -66,17 +70,13 @@ int fkv_hdr_sane(const fkv_t *fs, const fkv_rec_hdr_t *hdr)
     if ((hdr->flags & (uint8_t)~FKV_REC_FLAG_DELETED) != 0U) {
         return 0;
     }
-    if (hdr->length > fs->max_value) {
+    if (hdr->payload_len > fs->max_value) {
         return 0;
     }
-    {
-        uint32_t klen = fkv_key_len(hdr->key);
-
-        if (klen == 0U || klen >= FKV_KEY_MAX) {
-            return 0;                   /* 键为空或未以 '\0' 结尾 */
-        }
+    if (hdr->key_len == 0U || hdr->key_len > FKV_KEY_MAX) {
+        return 0;                       /* key 长度非法 */
     }
-    if ((hdr->flags & FKV_REC_FLAG_DELETED) != 0U && hdr->length != 0U) {
+    if ((hdr->flags & FKV_REC_FLAG_DELETED) != 0U && hdr->payload_len != 0U) {
         return 0;                       /* 墓碑记录不带数据 */
     }
     return 1;
@@ -100,7 +100,7 @@ int fkv_rec_committed(fkv_t *fs, uint32_t rec_addr,
                        const fkv_rec_hdr_t *hdr)
 {
     uint32_t commit = 0U;
-    uint32_t addr = rec_addr + fkv_commit_off(fs, hdr->length);
+    uint32_t addr = rec_addr + fkv_commit_off(fs, hdr->key_len, hdr->payload_len);
     int rc;
 
     rc = fkv_dev_read(fs, addr, &commit, FKV_COMMIT_SIZE);
@@ -110,23 +110,44 @@ int fkv_rec_committed(fkv_t *fs, uint32_t rec_addr,
     return (commit == FKV_COMMIT_MAGIC) ? FKV_OK : FKV_ERR_CORRUPT;
 }
 
-/* 回读 Payload 并校验 CRC（Header 的 crc 字段按 0 参与） */
-static int rec_payload_crc_ok(fkv_t *fs, uint32_t rec_addr,
-                              const fkv_rec_hdr_t *hdr)
+/* 回读 Key + Payload 并校验 CRC（Header 的 crc 字段按 0 参与） */
+static int rec_data_crc_ok(fkv_t *fs, uint32_t rec_addr,
+                           const fkv_rec_hdr_t *hdr)
 {
     fkv_rec_hdr_t h = *hdr;
     uint8_t chunk[32];
     uint32_t crc;
-    uint32_t left = (uint32_t)hdr->length;
-    uint32_t off = 0U;
+    uint32_t base;
+    uint32_t left;
+    uint32_t off;
     int rc;
 
     h.crc32 = 0U;
-    crc = crc32_update(0xFFFFFFFFU, &h, (uint32_t)sizeof(h));
+    crc = crc32_update(0xFFFFFFFFU, &h, FKV_REC_HDR_SIZE);
+
+    /* Key（紧跟 Header，不含填充） */
+    left = h.key_len;
+    off = 0U;
     while (left > 0U) {
         uint32_t n = (left > sizeof(chunk)) ? (uint32_t)sizeof(chunk) : left;
 
         rc = fkv_dev_read(fs, rec_addr + FKV_REC_HDR_SIZE + off, chunk, n);
+        if (rc != FKV_OK) {
+            return rc;
+        }
+        crc = crc32_update(crc, chunk, n);
+        off += n;
+        left -= n;
+    }
+
+    /* Payload（Key 之后按 4B 对齐） */
+    base = rec_addr + fkv_payload_off(fs, h.key_len);
+    left = h.payload_len;
+    off = 0U;
+    while (left > 0U) {
+        uint32_t n = (left > sizeof(chunk)) ? (uint32_t)sizeof(chunk) : left;
+
+        rc = fkv_dev_read(fs, base + off, chunk, n);
         if (rc != FKV_OK) {
             return rc;
         }
@@ -145,16 +166,34 @@ int fkv_rec_valid(fkv_t *fs, uint32_t rec_addr, const fkv_rec_hdr_t *hdr)
     if (rc != FKV_OK) {
         return rc;
     }
-    return rec_payload_crc_ok(fs, rec_addr, hdr);
+    return rec_data_crc_ok(fs, rec_addr, hdr);
 }
 
 int fkv_rec_read(fkv_t *fs, uint32_t rec_addr, const fkv_rec_hdr_t *hdr,
                   uint32_t off, void *buf, uint32_t len)
 {
-    if (off > (uint32_t)hdr->length || len > (uint32_t)hdr->length - off) {
+    if (off > (uint32_t)hdr->payload_len || len > (uint32_t)hdr->payload_len - off) {
         return FKV_ERR_PARAM;
     }
-    return fkv_dev_read(fs, rec_addr + FKV_REC_HDR_SIZE + off, buf, len);
+    return fkv_dev_read(fs, rec_addr + fkv_payload_off(fs, hdr->key_len) + off,
+                        buf, len);
+}
+
+int fkv_rec_key_read(fkv_t *fs, uint32_t rec_addr, uint16_t key_len,
+                     char *buf, uint32_t cap)
+{
+    int rc;
+
+    if (buf == NULL || key_len == 0U || key_len > FKV_KEY_MAX ||
+        cap < (uint32_t)key_len + 1U) {
+        return FKV_ERR_PARAM;
+    }
+    rc = fkv_dev_read(fs, rec_addr + FKV_REC_HDR_SIZE, buf, key_len);
+    if (rc != FKV_OK) {
+        return rc;
+    }
+    buf[key_len] = '\0';
+    return FKV_OK;
 }
 
 /* ============================== 记录写入 ============================== */
@@ -165,17 +204,21 @@ int fkv_rec_write(fkv_t *fs, uint32_t base, uint32_t *off, const char *key,
 {
     fkv_rec_hdr_t hdr;
     fkv_rec_hdr_t check;
-    uint32_t total = fkv_rec_size(fs, length);
-    uint32_t commit_off = fkv_commit_off(fs, length);
     uint32_t klen = fkv_key_len(key);
+    uint32_t payload_off;
+    uint32_t total;
+    uint32_t commit_off;
     uint32_t addr;
     uint32_t commit = FKV_COMMIT_MAGIC;
     int rc;
 
     if (off == NULL || length > fs->max_value || length > 0xFFFFU ||
-        klen == 0U || klen >= FKV_KEY_MAX) {
+        klen == 0U || klen > FKV_KEY_MAX) {
         return FKV_ERR_PARAM;
     }
+    payload_off = fkv_payload_off(fs, (uint16_t)klen);
+    total = fkv_rec_size(fs, (uint16_t)klen, length);
+    commit_off = fkv_commit_off(fs, (uint16_t)klen, length);
     if (*off + total > fs->region_size) {
         return FKV_ERR_NOSPC;
     }
@@ -183,24 +226,57 @@ int fkv_rec_write(fkv_t *fs, uint32_t base, uint32_t *off, const char *key,
     memset(&hdr, 0, sizeof(hdr));
     hdr.magic = FKV_REC_MAGIC;
     hdr.version = FKV_VERSION;
-    hdr.length = (uint16_t)length;
+    hdr.key_len = (uint16_t)klen;
+    hdr.payload_len = (uint16_t)length;
     hdr.sequence = seq;
-    memcpy(hdr.key, key, klen + 1U);    /* 含结尾 '\0'；其余字节保持 0 */
     hdr.flags = flags;
-    hdr.crc32 = rec_crc(&hdr, payload);
+    hdr.crc32 = rec_crc(&hdr, key, payload);
 
     addr = base + *off;
 
-    /* 1) Header + Payload */
+    /* 1) Header + Key(+padding) + Payload(+padding)，全部按 4B 对齐写入，填充为 0 */
     rc = fkv_dev_program(fs, addr, &hdr, FKV_REC_HDR_SIZE);
-    if (rc == FKV_OK && length > 0U) {
-        rc = fkv_dev_program(fs, addr + FKV_REC_HDR_SIZE, payload, length);
+    if (rc == FKV_OK) {
+        uint32_t key_addr = addr + FKV_REC_HDR_SIZE;
+        uint32_t kwords = klen / FKV_REC_ALIGN;
+        uint32_t krem = klen % FKV_REC_ALIGN;
+
+        if (kwords > 0U) {
+            rc = fkv_dev_program(fs, key_addr, key, kwords * FKV_REC_ALIGN);
+        }
+        if (rc == FKV_OK && krem > 0U) {
+            uint8_t word[FKV_REC_ALIGN] = { 0U, 0U, 0U, 0U };
+
+            memcpy(word, key + kwords * FKV_REC_ALIGN, krem);
+            rc = fkv_dev_program(fs, key_addr + kwords * FKV_REC_ALIGN,
+                                 word, FKV_REC_ALIGN);
+        }
+
+        if (rc == FKV_OK && length > 0U) {
+            uint32_t pwords = length / FKV_REC_ALIGN;
+            uint32_t prem = length % FKV_REC_ALIGN;
+
+            if (pwords > 0U) {
+                rc = fkv_dev_program(fs, addr + payload_off, payload,
+                                     pwords * FKV_REC_ALIGN);
+            }
+            if (rc == FKV_OK && prem > 0U) {
+                uint8_t word[FKV_REC_ALIGN] = { 0U, 0U, 0U, 0U };
+
+                memcpy(word, (const uint8_t *)payload +
+                                 pwords * FKV_REC_ALIGN, prem);
+                rc = fkv_dev_program(fs,
+                                     addr + payload_off +
+                                         pwords * FKV_REC_ALIGN,
+                                     word, FKV_REC_ALIGN);
+            }
+        }
     }
     if (rc != FKV_OK) {
         return rc;
     }
 
-    /* 2) 回读校验 Header 与 Payload CRC */
+    /* 2) 回读校验 Header 与 Key+Payload CRC */
     rc = fkv_dev_read(fs, addr, &check, FKV_REC_HDR_SIZE);
     if (rc != FKV_OK) {
         return rc;
@@ -208,7 +284,7 @@ int fkv_rec_write(fkv_t *fs, uint32_t base, uint32_t *off, const char *key,
     if (memcmp(&check, &hdr, FKV_REC_HDR_SIZE) != 0) {
         return FKV_ERR_IO;
     }
-    rc = rec_payload_crc_ok(fs, addr, &check);
+    rc = rec_data_crc_ok(fs, addr, &check);
     if (rc != FKV_OK) {
         return FKV_ERR_IO;              /* 编程校验失败，不写 Commit */
     }
@@ -228,7 +304,8 @@ int fkv_rec_write(fkv_t *fs, uint32_t base, uint32_t *off, const char *key,
 int fkv_append(fkv_t *fs, const char *key, uint8_t flags,
                 const void *payload, uint32_t length)
 {
-    uint32_t need = fkv_rec_size(fs, length);
+    uint32_t klen = fkv_key_len(key);
+    uint32_t need;
     uint32_t off;
     int rc;
 
@@ -238,7 +315,11 @@ int fkv_append(fkv_t *fs, const char *key, uint8_t flags,
     if (fs->readonly) {
         return FKV_ERR_READONLY;
     }
+    if (klen == 0U || klen > FKV_KEY_MAX) {
+        return FKV_ERR_PARAM;
+    }
 
+    need = fkv_rec_size(fs, (uint16_t)klen, length);
     rc = fkv_ensure_space(fs, need);
     if (rc != FKV_OK) {
         return rc;

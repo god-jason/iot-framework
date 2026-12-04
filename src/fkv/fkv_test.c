@@ -207,19 +207,21 @@ void ut_fkv(void)
     TF_CHECK_INT(kv_format_open(), FKV_OK);
     TF_CHECK_INT(fkv_put(&s_kv, "k7", "hello", 5U), FKV_OK);
     {
-        /* 在日志尾部伪造“Header+Payload 已写、Commit 未写”的半成品 */
+        /* 在日志尾部伪造“Header+Key+Payload 已写、Commit 未写”的半成品 */
         fkv_rec_hdr_t hdr;
         uint32_t addr = s_kv.region_base[s_kv.active] + s_kv.write_off;
 
         memset(&hdr, 0, sizeof(hdr));
         hdr.magic = FKV_REC_MAGIC;
         hdr.version = FKV_VERSION;
-        hdr.length = 5U;
+        hdr.key_len = 2U;
+        hdr.payload_len = 5U;
         hdr.sequence = 999U;
-        memcpy(hdr.key, "k7", 3U);
         hdr.flags = 0U;
         TF_CHECK_INT(t_program(NULL, addr, &hdr, sizeof(hdr)), 0);
-        TF_CHECK_INT(t_program(NULL, addr + sizeof(hdr), "world", 5U), 0);
+        TF_CHECK_INT(t_program(NULL, addr + FKV_REC_HDR_SIZE, "k7", 2U), 0);
+        TF_CHECK_INT(t_program(NULL, addr + fkv_payload_off(&s_kv, 2U),
+                               "world", 5U), 0);
     }
 
     /* 重新上电：半成品不可见，旧值仍可读；该区被标记为需要压缩 */

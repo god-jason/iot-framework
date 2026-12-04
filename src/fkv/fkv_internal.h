@@ -33,7 +33,7 @@
 #define FKV_ERASED_U32          0xFFFFFFFFu
 
 #define FKV_SUPER_SIZE          32u
-#define FKV_REC_HDR_SIZE        60u     /* 含 char key[FKV_KEY_MAX] */
+#define FKV_REC_HDR_SIZE        20u     /* 不含 key/payload，二者按 header 中的长度跟随 */
 #define FKV_COMMIT_SIZE         4u
 
 /* 记录标志：bit0 = 墓碑（删除该键） */
@@ -57,28 +57,31 @@ typedef struct __attribute__((packed)) {
     uint32_t crc32;             /* 前 28B 的 CRC32 */
 } fkv_super_t;
 
-/* 记录头（60B） */
+/* 记录头（20B，4 字节对齐）：后面紧跟 Key、Payload（各自按 4B 对齐） */
 typedef struct __attribute__((packed)) {
     uint32_t magic;             /* FKV_REC_MAGIC */
     uint16_t version;           /* FKV_VERSION */
-    uint16_t length;            /* Payload 字节数 */
-    uint32_t sequence;          /* 全局递增序号，越大越新 */
-    uint32_t crc32;             /* Header(本字段按 0) + Payload 的 CRC32 */
-    char     key[FKV_KEY_MAX];  /* 键（'\0' 结尾，定长存储） */
+    uint16_t key_len;           /* Key 字节数（1..FKV_KEY_MAX） */
+    uint16_t payload_len;       /* Payload 字节数 */
     uint8_t  flags;             /* FKV_REC_FLAG_* */
-    uint8_t  rsv[3];
+    uint8_t  rsv;
+    uint32_t sequence;          /* 全局递增序号，越大越新 */
+    uint32_t crc32;             /* Header(本字段按 0) + Key + Payload 的 CRC32 */
 } fkv_rec_hdr_t;
 
 /* 扫描回调：返回非 0 可中止扫描，其值原样返回 */
 typedef int (*fkv_scan_cb_t)(fkv_t *fs, const fkv_rec_hdr_t *hdr,
                              uint32_t rec_addr, void *ctx);
 
-/* 键槽位：压缩与遍历时用于判定“该键的最新记录” */
+/* 键槽位：压缩与遍历时用于判定“该键的最新记录”。
+ * 不保存 key 本身（最长 128B × 32 槽太占 RAM），只存长度与哈希；
+ * 哈希命中时再从 Flash 读回 key 做精确比较。 */
 typedef struct {
-    char     key[FKV_KEY_MAX];
+    uint32_t key_hash;
     uint32_t seq;
     uint32_t addr;
     uint32_t len;
+    uint16_t key_len;
     uint8_t  alive;
     uint8_t  used;
 } fkv_slot_t;
@@ -94,46 +97,56 @@ static inline uint32_t fkv_align_up(uint32_t value, uint32_t align)
     return ((value + align - 1u) / align) * align;
 }
 
-/* 键长度（不含 '\0'）：返回 FKV_KEY_MAX 表示 key 为 NULL 或未以 '\0' 结尾 */
+/* 键长度（不含 '\0'）：返回 FKV_KEY_MAX + 1 表示 key 非法（NULL/超长） */
 static inline uint32_t fkv_key_len(const char *key)
 {
     uint32_t n = 0U;
 
     if (key == NULL) {
-        return FKV_KEY_MAX;
+        return FKV_KEY_MAX + 1U;
     }
-    while (n < FKV_KEY_MAX && key[n] != '\0') {
+    while (n <= FKV_KEY_MAX && key[n] != '\0') {
         n++;
     }
     return n;
 }
 
-/* 键比较（Bootloader 为 -nostdlib，不能依赖 libc strcmp） */
-static inline int fkv_key_cmp(const char *a, const char *b)
+/* 键哈希（FNV-1a 32；仅用于槽位快速筛选，命中后仍会比较 key 原文） */
+static inline uint32_t fkv_key_hash(const char *key, uint32_t len)
 {
-    while (*a != '\0' && *a == *b) {
-        a++;
-        b++;
+    uint32_t h = 2166136261U;
+    uint32_t i;
+
+    for (i = 0U; i < len; i++) {
+        h ^= (uint8_t)key[i];
+        h *= 16777619U;
     }
-    return (int)(uint8_t)*a - (int)(uint8_t)*b;
+    return h;
 }
 
-static inline uint32_t fkv_prog_size(const fkv_t *fs)
+/* 记录内各段统一按 4B 对齐，填充字节写 0 */
+#define FKV_REC_ALIGN           4u
+
+/* Payload 起始偏移：Header + Key + Key 的 4B 填充 */
+static inline uint32_t fkv_payload_off(const fkv_t *fs, uint16_t key_len)
 {
-    return (fs->dev.program_size < 4u) ? 4u : fs->dev.program_size;
+    (void)fs;
+    return FKV_REC_HDR_SIZE + fkv_align_up(key_len, FKV_REC_ALIGN);
 }
 
-/* Commit 在记录内的偏移 */
-static inline uint32_t fkv_commit_off(const fkv_t *fs, uint32_t payload)
+/* Commit 在记录内的偏移：Payload + Payload 的 4B 填充 */
+static inline uint32_t fkv_commit_off(const fkv_t *fs, uint16_t key_len,
+                                      uint32_t payload_len)
 {
-    return FKV_REC_HDR_SIZE + fkv_align_up(payload, fkv_prog_size(fs));
+    return fkv_payload_off(fs, key_len) +
+           fkv_align_up(payload_len, FKV_REC_ALIGN);
 }
 
-/* 整条记录占用（含尾对齐） */
-static inline uint32_t fkv_rec_size(const fkv_t *fs, uint32_t payload)
+/* 整条记录占用（Commit 本身 4B） */
+static inline uint32_t fkv_rec_size(const fkv_t *fs, uint16_t key_len,
+                                    uint32_t payload_len)
 {
-    return fkv_align_up(fkv_commit_off(fs, payload) + FKV_COMMIT_SIZE,
-                         fkv_prog_size(fs));
+    return fkv_commit_off(fs, key_len, payload_len) + FKV_COMMIT_SIZE;
 }
 
 /* ============================== 块设备封装 ============================== */
@@ -160,6 +173,10 @@ int fkv_rec_write(fkv_t *fs, uint32_t base, uint32_t *off, const char *key,
 /* 读取记录 Payload 的 [off, off+len) 区间 */
 int fkv_rec_read(fkv_t *fs, uint32_t rec_addr, const fkv_rec_hdr_t *hdr,
                   uint32_t off, void *buf, uint32_t len);
+
+/* 读取记录 Key 并补 '\0'（buf 容量需 >= key_len + 1） */
+int fkv_rec_key_read(fkv_t *fs, uint32_t rec_addr, uint16_t key_len,
+                     char *buf, uint32_t cap);
 
 /* 读取记录头；返回 FKV_OK / FKV_ERR_IO / FKV_ERR_CORRUPT（头部不合理） */
 int fkv_hdr_read(fkv_t *fs, uint32_t addr, fkv_rec_hdr_t *hdr);
