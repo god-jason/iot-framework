@@ -30,16 +30,18 @@ extern "C" {
 
 /* 设备实体 */
 #define DEVICE_FIELDS(X) \
-    X(uint16, pid, 0) \
+    X(uint16, index, 0) \
+    X(uint16, product_index, 0) \
     X(uint16, address, 1) \
     X(uint16, disabled, 0) \
     X(uint16, interval, DEVICE_DEFAULT_PERIOD) \
     X(string, id, "", DEVICE_ID_MAX) \
+    X(string, product_id, "", DEVICE_ID_MAX) \
     X(string, extra, "", DEVICE_EXTRA_MAX)
 STRUCT_DEFINE(device_t, DEVICE_FIELDS)
 #undef DEVICE_FIELDS
 
-/* 设备数组（配置文件 devices 段） */
+/* 设备数组（配置文件 devices 段）,直接保存在配置 0x0000FF00 */
 #define DEVICES_FIELDS(X) \
     X(vec_obj, devices, device_t)
 STRUCT_DEFINE(devices_t, DEVICES_FIELDS)

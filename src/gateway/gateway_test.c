@@ -23,9 +23,9 @@ static const char S_LINKS[] =
 
 static const char S_DEVICES[] =
     "["
-    "{\"id\":\"dev-1\",\"pid\":1,"
+    "{\"id\":\"dev-1\",\"product_id\":\"m1\","
     "\"link_id\":\"rtu-1\",\"address\":\"1\",\"interval\":1000},"
-    "{\"id\":\"dev-2\",\"pid\":2,"
+    "{\"id\":\"dev-2\",\"product_id\":\"m2\","
     "\"link_id\":\"rtu-1\",\"address\":\"H2\"}"
     "]";
 
@@ -103,18 +103,18 @@ static void load_all(void)
     /* 3) 物模型 + 绑定 */
     var_init(&root);
     TF_CHECK(var_from_json_ex(S_MODEL1, &root, sb, sizeof(sb)));
-    TF_CHECK(gateway_model_from_var("1", &root) != NULL);
+    TF_CHECK(gateway_model_from_var("m1", &root) != NULL);
     var_free(&root);
 
     var_init(&root);
     TF_CHECK(var_from_json_ex(S_MODEL2, &root, sb, sizeof(sb)));
-    TF_CHECK(gateway_model_from_var("2", &root) != NULL);
+    TF_CHECK(gateway_model_from_var("m2", &root) != NULL);
     var_free(&root);
 
     TF_CHECK_INT(gateway_dev_bind(gateway_dev_find("dev-1"),
-                                  gateway_model_find("1")), GATEWAY_OK);
+                                  gateway_model_find("m1")), GATEWAY_OK);
     TF_CHECK_INT(gateway_dev_bind(gateway_dev_find("dev-2"),
-                                  gateway_model_find("2")), GATEWAY_OK);
+                                  gateway_model_find("m2")), GATEWAY_OK);
 }
 
 void ut_gateway(void)
@@ -148,7 +148,7 @@ void ut_gateway(void)
     TF_CHECK(d1 != NULL);
     TF_CHECK_INT(d1->base.address, 1);
     TF_CHECK_INT(d1->base.interval, 1000);
-    TF_CHECK_INT(d1->base.pid, 1);
+    TF_CHECK_STR(d1->base.product_id, "m1");
     TF_CHECK(d1->master == m);
 
     m1 = d1->model;
@@ -415,10 +415,10 @@ static void conc_load_entry(void *arg)
 
         var_init(&root);
         if (var_from_json_ex(S_MODEL1, &root, sb, sizeof(sb))) {
-            (void)gateway_model_from_var("1", &root);
+            (void)gateway_model_from_var("m1", &root);
             var_free(&root);
             (void)gateway_dev_bind(gateway_dev_find("dev-1"),
-                                   gateway_model_find("1"));
+                                   gateway_model_find("m1"));
         }
 
         s_load_runs++;

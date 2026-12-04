@@ -1,0 +1,23 @@
+{
+  "protocol": "modbus",
+  "properties": [
+    {"key": "temperature", "precision": 1,
+     "register_type": "holding_register", "address": "0",
+     "format": "int16", "rate": 0.1, "min": -40, "max": 85},
+    {"key": "humidity", "precision": 1,
+     "register_type": "holding_register", "address": "1",
+     "format": "uint16", "rate": 0.1, "min": 0, "max": 100},
+    {"key": "voltage", "precision": 2,
+     "register_type": "holding_register", "address": "2",
+     "format": "float32", "little_endian": 1},
+    {"key": "current", "precision": 3,
+     "register_type": "holding_register", "address": "4",
+     "format": "float32", "little_endian": 1},
+    {"key": "relay",
+     "register_type": "holding_register", "address": "8",
+     "format": "uint16", "bit": 0},
+    {"key": "status",
+     "register_type": "holding_register", "address": "9",
+     "format": "uint16"}
+  ]
+}

@@ -1,6 +1,6 @@
 # FKV - 双区滚动日志键值存储
 
-面向 MCU 的**小数据键值存储**：`u32 key → 一段小数据`，用于保存配置、标定参数、
+面向 MCU 的**小数据键值存储**：`字符串 key → 一段小数据`，用于保存配置、标定参数、
 运行计数等场景。所有更新都是追加写，不原地覆盖；两个分区 A/B 轮流使用，
 写满时把有效数据搬到另一区并擦除旧区。
 
@@ -54,7 +54,7 @@
 SUPER 是分区的**提交点**：压缩时先复制全部有效记录，最后才写 SUPER。
 掉电发生在写 SUPER 之前，该分区不会被挂载选中。
 
-### 2.2 记录（Header 24B + Payload + 对齐 + Commit 4B）
+### 2.2 记录（Header 60B + Payload + 对齐 + Commit 4B）
 
 | 字段 | 长度 | 说明 |
 |---|---|---|
@@ -63,14 +63,14 @@ SUPER 是分区的**提交点**：压缩时先复制全部有效记录，最后�
 | length | 2 | Payload 字节数（0 ~ max_value） |
 | sequence | 4 | 全局递增序号，越大越新 |
 | crc32 | 4 | Header（本字段按 0）+ Payload 的 CRC32 |
-| key | 4 | 键 |
+| key | 40 | 键：`char key[40]`，`'\0'` 结尾，有效字符 ≤ 39 |
 | flags | 1 | bit0 = 墓碑（删除） |
 | rsv | 3 | 保留 |
 
 ```
 +----------+---------+------------------+----------+
 | Header   | Payload | Padding(0xFF)    | Commit   |
-| 24B      | Len B   | 对齐到编程粒度    | 4B "KVCM"|
+| 60B      | Len B   | 对齐到编程粒度    | 4B "KVCM"|
 +----------+---------+------------------+----------+
 ```
 
@@ -121,11 +121,11 @@ int fkv_gc(fkv_t *kv);          // 手动压缩
 键值操作：
 
 ```c
-int fkv_put(fkv_t *kv, uint32_t key, const void *value, uint32_t len);
-int fkv_get(fkv_t *kv, uint32_t key, void *buf, uint32_t cap, uint32_t *len);
-int fkv_size(fkv_t *kv, uint32_t key, uint32_t *len);
-int fkv_exists(fkv_t *kv, uint32_t key);   // 1=存在，0=不存在，负值=错误
-int fkv_del(fkv_t *kv, uint32_t key);
+int fkv_put(fkv_t *kv, const char *key, const void *value, uint32_t len);
+int fkv_get(fkv_t *kv, const char *key, void *buf, uint32_t cap, uint32_t *len);
+int fkv_size(fkv_t *kv, const char *key, uint32_t *len);
+int fkv_exists(fkv_t *kv, const char *key);   // 1=存在，0=不存在，负值=错误
+int fkv_del(fkv_t *kv, const char *key);
 int fkv_foreach(fkv_t *kv, fkv_visit_cb cb, void *ctx);
 const char *fkv_strerror(int error);
 ```
@@ -135,9 +135,9 @@ const char *fkv_strerror(int error);
 ```c
 #include "fkv.h"
 
-#define KEY_WIFI_SSID   0x00010001u
-#define KEY_WIFI_PASS   0x00010002u
-#define KEY_BOOT_COUNT  0x00020001u
+#define KEY_WIFI_SSID   "wifi.ssid"
+#define KEY_WIFI_PASS   "wifi.pass"
+#define KEY_BOOT_COUNT  "boot.count"
 
 static uint8_t s_work[128];       /* 工作缓冲：>= cfg.max_value */
 static fkv_t  s_kv;
@@ -198,9 +198,9 @@ int load_ssid(char *out, uint32_t cap)
 遍历：
 
 ```c
-static int dump_one(void *ctx, uint32_t key, const void *value, uint32_t len)
+static int dump_one(void *ctx, const char *key, const void *value, uint32_t len)
 {
-    printf("key=0x%08X len=%u\n", key, len);
+    printf("key=%s len=%u\n", key, len);
     return 0;             /* 非 0 可提前结束遍历 */
 }
 
@@ -224,8 +224,8 @@ fkv_foreach(&s_kv, dump_one, NULL);
 6. **只读模式**：`cfg.readonly = 1` 时禁止 put/del/format/gc，只允许读。
 7. **`fkv_check` 会读取整个分区数据**（校验每条记录 CRC），
    上电挂载只做结构与 Commit 快速扫描，不做全量 CRC。
-8. **键建议用宏/枚举**（如 `0x0001xxxx` 按模块分段），不要用字符串哈希，
-   避免升级后 key 冲突。
+8. **键为字符串**（Flash 内固定 `char[40]`，有效字符 ≤ 39），建议用宏统一
+   命名（如 `"wifi.ssid"`），升级时不要随意改名，否则旧记录会成为孤立数据。
 9. **魔术字**（定义见 `fkv_internal.h` 的 `FKV_MAGIC4`）：
    `FKVS`（分区 SUPER）、`FKVR`（记录头）、`FKVC`（提交标记）。
    格式不兼容时会返回 `FKV_ERR_FORMAT`（按未格式化处理）。
@@ -237,7 +237,7 @@ ARM Cortex-M4（`-Os`）实测：
 | 项目 | 大小 |
 |---|---|
 | 代码（fkv.c + fkv_log.c + fkv_store.c） | 约 3.9 KB Flash |
-| 键槽表（`FKV_MAX_KEYS` = 32） | 640 B `.bss`（组件内静态） |
+| 键槽表（`FKV_MAX_KEYS` = 32） | 约 1792 B `.bss`（组件内静态） |
 | `fkv_t` 实例 | 160 B（调用者静态分配） |
 | 工作缓冲 | `>= cfg.max_value`（调用者提供） |
 | 栈占用 | 无递归、无大局部数组（最大局部缓冲为 32B 的 CRC 分块） |

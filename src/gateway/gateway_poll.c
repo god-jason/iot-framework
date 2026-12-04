@@ -371,9 +371,9 @@ static int gateway_poll_status_impl(char *buf, uint32_t cap)
                 continue;
             }
             y = str_printf(buf + n, cap - (uint32_t)n,
-                           "       %-12s pid=%u addr=%u values=%u "
+                           "       %-12s product=%-12s addr=%u values=%u "
                            "polls=%u err=%u %s\n",
-                           d->base.id, (unsigned)d->base.pid,
+                           d->base.id, d->base.product_id,
                            (unsigned)d->base.address,
                            (unsigned)d->value_count, (unsigned)d->polls,
                            (unsigned)d->errors,

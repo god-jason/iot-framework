@@ -23,9 +23,9 @@
 /* 单条 value 上限：需覆盖 boot_state_t 与应用配置结构体（含平台连接参数） */
 #define BOOT_KV_MAX_VALUE       192U
 
-/* KV 键值（'BST1' / 'CFG1'） */
-#define BOOT_KV_KEY_STATE       0x42535431U
-#define BOOT_KV_KEY_CONFIG      0x43464731U
+/* KV 字符串键（Flash 内以 char[FKV_KEY_MAX] 存储） */
+#define BOOT_KV_KEY_STATE       "state"
+#define BOOT_KV_KEY_CONFIG      "config"
 
 /* 实例指针（供诊断/统计使用，boot_kv_init 之后有效） */
 fkv_t *boot_kv(void);
@@ -34,17 +34,17 @@ fkv_t *boot_kv(void);
 int boot_kv_init(void);
 
 /* 写入 / 读取 / 删除（返回 0 成功，-1 失败） */
-int boot_kv_put(uint32_t key, const void *data, uint32_t len);
+int boot_kv_put(const char *key, const void *data, uint32_t len);
 
 /*
  * 读取：0 成功；-2 键不存在；-3 缓冲区不足（*len 输出实际长度）；
  *       -1 其它错误。
  */
-int boot_kv_get(uint32_t key, void *buf, uint32_t cap, uint32_t *len);
+int boot_kv_get(const char *key, void *buf, uint32_t cap, uint32_t *len);
 
-int boot_kv_del(uint32_t key);
+int boot_kv_del(const char *key);
 
 /* 是否存在：1=存在，0=不存在，-1=错误 */
-int boot_kv_exists(uint32_t key);
+int boot_kv_exists(const char *key);
 
 #endif /* BOOT_KV_H */

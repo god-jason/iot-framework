@@ -33,7 +33,7 @@
 #define FKV_ERASED_U32          0xFFFFFFFFu
 
 #define FKV_SUPER_SIZE          32u
-#define FKV_REC_HDR_SIZE        24u
+#define FKV_REC_HDR_SIZE        60u     /* 含 char key[FKV_KEY_MAX] */
 #define FKV_COMMIT_SIZE         4u
 
 /* 记录标志：bit0 = 墓碑（删除该键） */
@@ -57,14 +57,14 @@ typedef struct __attribute__((packed)) {
     uint32_t crc32;             /* 前 28B 的 CRC32 */
 } fkv_super_t;
 
-/* 记录头（24B） */
+/* 记录头（60B） */
 typedef struct __attribute__((packed)) {
     uint32_t magic;             /* FKV_REC_MAGIC */
     uint16_t version;           /* FKV_VERSION */
     uint16_t length;            /* Payload 字节数 */
     uint32_t sequence;          /* 全局递增序号，越大越新 */
     uint32_t crc32;             /* Header(本字段按 0) + Payload 的 CRC32 */
-    uint32_t key;               /* 键 */
+    char     key[FKV_KEY_MAX];  /* 键（'\0' 结尾，定长存储） */
     uint8_t  flags;             /* FKV_REC_FLAG_* */
     uint8_t  rsv[3];
 } fkv_rec_hdr_t;
@@ -75,7 +75,7 @@ typedef int (*fkv_scan_cb_t)(fkv_t *fs, const fkv_rec_hdr_t *hdr,
 
 /* 键槽位：压缩与遍历时用于判定“该键的最新记录” */
 typedef struct {
-    uint32_t key;
+    char     key[FKV_KEY_MAX];
     uint32_t seq;
     uint32_t addr;
     uint32_t len;
@@ -92,6 +92,30 @@ typedef struct {
 static inline uint32_t fkv_align_up(uint32_t value, uint32_t align)
 {
     return ((value + align - 1u) / align) * align;
+}
+
+/* 键长度（不含 '\0'）：返回 FKV_KEY_MAX 表示 key 为 NULL 或未以 '\0' 结尾 */
+static inline uint32_t fkv_key_len(const char *key)
+{
+    uint32_t n = 0U;
+
+    if (key == NULL) {
+        return FKV_KEY_MAX;
+    }
+    while (n < FKV_KEY_MAX && key[n] != '\0') {
+        n++;
+    }
+    return n;
+}
+
+/* 键比较（Bootloader 为 -nostdlib，不能依赖 libc strcmp） */
+static inline int fkv_key_cmp(const char *a, const char *b)
+{
+    while (*a != '\0' && *a == *b) {
+        a++;
+        b++;
+    }
+    return (int)(uint8_t)*a - (int)(uint8_t)*b;
 }
 
 static inline uint32_t fkv_prog_size(const fkv_t *fs)
@@ -129,7 +153,7 @@ static inline uint32_t fkv_region_addr(const fkv_t *fs, uint32_t index)
  * 在指定分区的 *off 处追加一条记录。
  * 成功后 *off 前进到记录末尾；seq 为写入序号（压缩拷贝时沿用原序号）。
  */
-int fkv_rec_write(fkv_t *fs, uint32_t base, uint32_t *off, uint32_t key,
+int fkv_rec_write(fkv_t *fs, uint32_t base, uint32_t *off, const char *key,
                    uint8_t flags, const void *payload, uint32_t length,
                    uint32_t seq);
 
@@ -164,7 +188,7 @@ int fkv_walk(fkv_t *fs, uint32_t index, uint8_t verify_crc,
              uint32_t *write_off, uint32_t *count, uint32_t *max_seq);
 
 /* 追加一条记录到活动区（必要时触发分区滚动），并更新实例状态 */
-int fkv_append(fkv_t *fs, uint32_t key, uint8_t flags,
+int fkv_append(fkv_t *fs, const char *key, uint8_t flags,
                 const void *payload, uint32_t length);
 
 /* 确保活动区还能放下 need 字节；不足时滚动到另一分区 */

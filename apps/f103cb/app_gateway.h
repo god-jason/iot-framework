@@ -24,7 +24,7 @@
  *
  *   devices_cfg_t [1B count] + N × {
  *                  [16B id]
- *                  [2B  pid]
+ *                  [32B product_id]
  *                  [16B link_id]
  *                  [1B  address]
  *                  [2B  interval] }
@@ -46,12 +46,12 @@
 extern "C" {
 #endif
 
-/* KV 键：与 app_config.h 的 CFG2/CFG3 对齐，这里用 CFG4/CFG5/CFG6 */
-#define APP_CFG_KEY_GW_LINKS      0x43464734U     /* 'CFG4' */
-#define APP_CFG_KEY_GW_DEVICES    0x43464735U     /* 'CFG5' */
-#define APP_CFG_KEY_GW_MODEL      0x43464736U     /* 'CFG6' */
-#define APP_CFG_KEY_GW_MODEL2     0x43464737U     /* 'CFG7' */
-#define APP_CFG_KEY_GW_MODEL3     0x43464738U     /* 'CFG8' */
+/* KV 字符串键：与 app_config.h 的 cfg.* 同一命名空间 */
+#define APP_CFG_KEY_GW_LINKS      "gw.links"
+#define APP_CFG_KEY_GW_DEVICES    "gw.devices"
+#define APP_CFG_KEY_GW_MODEL1     "gw.model1"
+#define APP_CFG_KEY_GW_MODEL2     "gw.model2"
+#define APP_CFG_KEY_GW_MODEL3     "gw.model3"
 
 /* 初始化：把 links/devices/model loader 注册到 gateway 核心层。
  * 不调用 gateway_load/start（f103cb 资源有限，运行由应用层决定）。 */

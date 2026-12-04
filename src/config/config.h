@@ -46,27 +46,32 @@ extern "C" {
 int config_init(fkv_t *kv, uint16_t version, uint32_t max_size);
 
 /* 检查指定键的配置是否存在：CONFIG_OK / CONFIG_NONE / 错误码 */
-int config_check(uint32_t key);
+int config_check(const char *key);
 
 /* ============================ 配置类型注册 ============================ */
 
 /*
  * 一个已注册的配置类型：
- *   id               KV 键，记录以该键存放在 config_init 绑定的 fkv 上；
+ *   id               KV 字符串键，记录以该键存放在 config_init 绑定的 fkv 上；
  *   name             命令行使用的名称（同时是结构体类型名）；
  *   register_address 起始保持寄存器地址（Modbus 映射用）；
  *   size             结构体字节数，读写长度必须完全一致，
  *                    映射时占用 (size + 1) / 2 个寄存器；
- *   to_json          name##_to_json（结构体 -> JSON 文本，var_free_json 释放）；
- *   from_json        name##_from_json（JSON -> 结构体，缺失字段填默认值）。
+ *   to_json_stream   name##_to_json_stream（结构体 -> JSON stream）；
+ *   from_json_stream name##_from_json_stream（JSON stream -> 结构体，
+ *                    缺失字段填默认值）；
+ *   flatten          name##_flatten（扁平化为连续字节）；
+ *   unflatten        name##_unflatten（从连续字节还原）。
  */
 typedef struct {
-    uint32_t id;
+    const char *id;
     const char *name;
     uint16_t register_address;  // 寄存器地址
     uint16_t size;
-    char *(*to_json)(const void *data);
-    bool (*from_json)(void *data, const char *text, char *buf, uint32_t cap);
+    int (*to_json_stream)(const void *data, stream_t *out);
+    bool (*from_json_stream)(void *data, stream_t *in);
+    int (*flatten)(const void *data, void *buf, uint32_t cap);
+    int (*unflatten)(void *data, const void *buf, uint32_t len);
 } config_item_t;
 
 /*
@@ -84,10 +89,12 @@ typedef struct {
     do { \
         static const config_item_t s_cfg_item_##name = { \
             (id), #name, (uint16_t)(addr), (uint16_t)sizeof(name), \
-            name##_to_json, name##_from_json \
+            name##_to_json_stream, name##_from_json_stream, \
+            name##_flatten, name##_unflatten \
         }; \
         (void)config_register(&s_cfg_item_##name); \
     } while (0)
+/* 说明：id 需为静态生命周期字符串（通常直接传字符串字面量）。 */
 
 /* 注册配置项：CONFIG_OK / CONFIG_ERR_PARAM（参数错、id/名称冲突）/ CONFIG_ERR_SIZE（表满） */
 int config_register(const config_item_t *item);
@@ -100,14 +107,24 @@ uint32_t config_item_count(void);
 const config_item_t *config_item_at(uint32_t index);
 
 /*
- * 按 KV 键直接读写原始结构体（多配置项共用同一个 fkv 实例）：
- *   load：长度必须与 size 完全一致，否则返回 CONFIG_ERR_SIZE；
- *   save：追加一条记录；
- *   delete：删除该键（不存在也算成功）。
+ * 按 KV 键读写已注册配置项（必须先用 CFG_REGISTER 注册）：
+ *   load：用 item->unflatten 从记录还原结构体，size 必须等于 item->size；
+ *   save：用 item->flatten 把结构体编码后追加一条记录。
+ * 目标结构体在 load 前需清零或已初始化（同 struct_unflatten 约定）。
  */
-int config_load(uint32_t key, void *data, uint32_t size);
-int config_save(uint32_t key, const void *data, uint32_t size);
-int config_delete(uint32_t key);
+int config_load(const char *key, void *data, uint32_t size);
+int config_save(const char *key, const void *data, uint32_t size);
+
+/*
+ * 原始字节读写（未注册的 blob，如网关二进制配置/JSON 文本）：
+ *   load：最多读 cap 字节，*len 输出实际长度（可空）；
+ *   save：按给定长度原样写入。
+ */
+int config_load_raw(const char *key, void *data, uint32_t cap, uint32_t *len);
+int config_save_raw(const char *key, const void *data, uint32_t size);
+
+/* 删除该键（不存在也算成功） */
+int config_delete(const char *key);
 
 #ifdef __cplusplus
 }

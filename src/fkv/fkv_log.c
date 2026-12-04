@@ -69,6 +69,13 @@ int fkv_hdr_sane(const fkv_t *fs, const fkv_rec_hdr_t *hdr)
     if (hdr->length > fs->max_value) {
         return 0;
     }
+    {
+        uint32_t klen = fkv_key_len(hdr->key);
+
+        if (klen == 0U || klen >= FKV_KEY_MAX) {
+            return 0;                   /* 键为空或未以 '\0' 结尾 */
+        }
+    }
     if ((hdr->flags & FKV_REC_FLAG_DELETED) != 0U && hdr->length != 0U) {
         return 0;                       /* 墓碑记录不带数据 */
     }
@@ -152,7 +159,7 @@ int fkv_rec_read(fkv_t *fs, uint32_t rec_addr, const fkv_rec_hdr_t *hdr,
 
 /* ============================== 记录写入 ============================== */
 
-int fkv_rec_write(fkv_t *fs, uint32_t base, uint32_t *off, uint32_t key,
+int fkv_rec_write(fkv_t *fs, uint32_t base, uint32_t *off, const char *key,
                    uint8_t flags, const void *payload, uint32_t length,
                    uint32_t seq)
 {
@@ -160,11 +167,13 @@ int fkv_rec_write(fkv_t *fs, uint32_t base, uint32_t *off, uint32_t key,
     fkv_rec_hdr_t check;
     uint32_t total = fkv_rec_size(fs, length);
     uint32_t commit_off = fkv_commit_off(fs, length);
+    uint32_t klen = fkv_key_len(key);
     uint32_t addr;
     uint32_t commit = FKV_COMMIT_MAGIC;
     int rc;
 
-    if (off == NULL || length > fs->max_value || length > 0xFFFFU) {
+    if (off == NULL || length > fs->max_value || length > 0xFFFFU ||
+        klen == 0U || klen >= FKV_KEY_MAX) {
         return FKV_ERR_PARAM;
     }
     if (*off + total > fs->region_size) {
@@ -176,7 +185,7 @@ int fkv_rec_write(fkv_t *fs, uint32_t base, uint32_t *off, uint32_t key,
     hdr.version = FKV_VERSION;
     hdr.length = (uint16_t)length;
     hdr.sequence = seq;
-    hdr.key = key;
+    memcpy(hdr.key, key, klen + 1U);    /* 含结尾 '\0'；其余字节保持 0 */
     hdr.flags = flags;
     hdr.crc32 = rec_crc(&hdr, payload);
 
@@ -216,7 +225,7 @@ int fkv_rec_write(fkv_t *fs, uint32_t base, uint32_t *off, uint32_t key,
 
 /* ============================== 追加与空间 ============================== */
 
-int fkv_append(fkv_t *fs, uint32_t key, uint8_t flags,
+int fkv_append(fkv_t *fs, const char *key, uint8_t flags,
                 const void *payload, uint32_t length)
 {
     uint32_t need = fkv_rec_size(fs, length);

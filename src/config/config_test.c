@@ -13,14 +13,14 @@
 #define T_ERASE     1024U
 #define T_TOTAL     (T_ERASE * 2U)
 #define T_MAX_VALUE 64U
-#define T_KEY       0x43464731U     /* 'CFG1' */
+#define T_KEY       "cfg1"
 #define T_VERSION   1U
 
-typedef struct {
-    uint32_t value;
-    uint16_t tag;
-    uint16_t pad;
-} sample_t;
+#define T_SAMPLE_FIELDS(X) \
+    X(uint32, value, 0) \
+    X(uint16, tag, 0) \
+    X(uint16, pad, 0)
+STRUCT_DEFINE(sample_t, T_SAMPLE_FIELDS)
 
 static uint8_t s_flash[T_TOTAL];
 static uint32_t s_erase_count;
@@ -110,6 +110,7 @@ static void kv_open(void)
 
 static int cfg_init(void)
 {
+    CFG_REGISTER(T_KEY, sample_t, 0U);
     return config_init(&s_kv, T_VERSION, T_MAX_VALUE);
 }
 

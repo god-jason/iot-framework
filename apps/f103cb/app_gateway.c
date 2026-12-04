@@ -49,7 +49,7 @@ typedef struct {
 
 typedef struct {
     char     id[16];
-    uint16_t pid;
+    char     product_id[GATEWAY_ID_MAX];
     char     link_id[16];
     uint8_t  address;
     uint16_t interval;
@@ -82,11 +82,13 @@ static void v_put_u16(var_t *obj, const char *key, uint16_t val)
 static int gw_links_loader(void *user)
 {
     gw_links_bin_t bin;
+    uint32_t len = 0U;
     uint8_t i;
 
     (void)user;
     memset(&bin, 0, sizeof(bin));
-    if (config_load(APP_CFG_KEY_GW_LINKS, &bin, sizeof(bin)) != CONFIG_OK) {
+    if (config_load_raw(APP_CFG_KEY_GW_LINKS, &bin, sizeof(bin), &len)
+            != CONFIG_OK || len != sizeof(bin)) {
         LOG_W("gw", "links config missing, using defaults");
         /* 默认：一条 RTU 链路，UART1 9600 8N1 */
         bin.count = 1U;
@@ -99,7 +101,7 @@ static int gw_links_loader(void *user)
         bin.items[0].stop_bits = 0U;
         bin.items[0].timeout_ms = 500U;
         bin.items[0].gap_ms = 50U;
-        (void)config_save(APP_CFG_KEY_GW_LINKS, &bin, sizeof(bin));
+        (void)config_save_raw(APP_CFG_KEY_GW_LINKS, &bin, sizeof(bin));
     }
 
     for (i = 0U; i < bin.count && i < GATEWAY_MAX_LINKS; i++) {
@@ -137,11 +139,13 @@ static int gw_links_loader(void *user)
 static int gw_devices_loader(void *user)
 {
     gw_devices_bin_t bin;
+    uint32_t len = 0U;
     uint8_t i;
 
     (void)user;
     memset(&bin, 0, sizeof(bin));
-    if (config_load(APP_CFG_KEY_GW_DEVICES, &bin, sizeof(bin)) != CONFIG_OK) {
+    if (config_load_raw(APP_CFG_KEY_GW_DEVICES, &bin, sizeof(bin), &len)
+            != CONFIG_OK || len != sizeof(bin)) {
         LOG_W("gw", "devices config missing");
         return GATEWAY_OK;
     }
@@ -164,7 +168,7 @@ static int gw_devices_loader(void *user)
         (void)var_init(&obj);
         (void)var_object_new(&obj);
         v_put_str(&obj, "id", db->id);
-        v_put_u16(&obj, "pid", db->pid);
+        v_put_str(&obj, "product_id", db->product_id);
         v_put_str(&obj, "link_id", db->link_id);
 
         /* address: var_string, 支持 "H1"/"1" 等写法，gateway_dev_add 自己 parse */
@@ -197,9 +201,13 @@ static int gw_devices_loader(void *user)
  */
 static gateway_model_t *gw_model_loader(const char *product_id, void *user)
 {
+    static const char *const model_keys[3] = {
+        APP_CFG_KEY_GW_MODEL1, APP_CFG_KEY_GW_MODEL2, APP_CFG_KEY_GW_MODEL3
+    };
+    const char *key;
     char *json;
     char *arena;
-    uint32_t key;
+    uint32_t index;
     uint32_t len;
     int rc;
     var_t root;
@@ -210,11 +218,11 @@ static gateway_model_t *gw_model_loader(const char *product_id, void *user)
         return NULL;
     }
 
-    /* pid（十进制字符串）-> KV key 映射：1->CFG6, 2->CFG7, 3->CFG8 */
-    if (!strconv_to_uint(product_id, &key) || key < 1U || key > 3U) {
+    /* pid（十进制字符串）-> KV key 映射：1->gw.model1, 2->gw.model2, 3->gw.model3 */
+    if (!strconv_to_uint(product_id, &index) || index < 1U || index > 3U) {
         return NULL;
     }
-    key = APP_CFG_KEY_GW_MODEL + key - 1U;
+    key = model_keys[index - 1U];
 
     /* JSON 文本放堆上：GATEWAY_JSON_MAX 远超 app 任务栈（1KB） */
     json = (char *)ros_mem_malloc(GATEWAY_JSON_MAX);
@@ -222,7 +230,7 @@ static gateway_model_t *gw_model_loader(const char *product_id, void *user)
         return NULL;
     }
     memset(json, 0, GATEWAY_JSON_MAX);
-    rc = config_load(key, json, GATEWAY_JSON_MAX);
+    rc = config_load_raw(key, json, GATEWAY_JSON_MAX, NULL);
     if (rc != CONFIG_OK || json[0] == '\0') {
         /* 无配置：无法加载模型 */
         LOG_W("gw", "model %s not in config", product_id);

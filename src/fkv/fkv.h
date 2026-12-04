@@ -2,7 +2,7 @@
 #define FKV_H
 
 /*
- * fkv.h - 双区滚动日志键值存储（u32 key → 小数据）
+ * fkv.h - 双区滚动日志键值存储（字符串 key → 小数据）
  * ============================================================================
  *
  * 设计参照：
@@ -29,7 +29,7 @@
  *   | 24B      | Len B   | 对齐到编程粒度 | 4B(最后写)|
  *   +----------+---------+-------------+----------+
  *
- *   Header：magic/version/length/sequence/crc32/key/flags
+ *   Header：magic/version/length/sequence/crc32/key[40]/flags
  *   CRC32 覆盖「Header（crc 字段按 0）+ Payload」。
  *
  * 掉电安全 / 滚动切换：
@@ -55,10 +55,14 @@ extern "C" {
 
 /* ============================== 容量与限制 ============================== */
 
-#define FKV_VERSION             1u
+#define FKV_VERSION             2u
 
 /* 单条 value 最大长度（Header.length 为 16 位，这里取更保守的值） */
 #define FKV_VALUE_MAX           1024u
+
+/* 键在 Flash 中固定占 FKV_KEY_MAX 字节（char[40]，含结尾 '\0'，
+ * 因此有效字符数最多 FKV_KEY_MAX - 1） */
+#define FKV_KEY_MAX             40u
 
 /* 同时支持的键数量上限（压缩/遍历用的静态槽位表大小） */
 #ifndef FKV_MAX_KEYS
@@ -143,7 +147,7 @@ typedef struct {
 } fkv_statfs_t;
 
 /* 遍历回调：返回值非 0 时提前结束遍历 */
-typedef int (*fkv_visit_cb)(void *ctx, uint32_t key,
+typedef int (*fkv_visit_cb)(void *ctx, const char *key,
                             const void *value, uint32_t len);
 
 /* ============================== 实例 ============================== */
@@ -209,10 +213,10 @@ int fkv_gc(fkv_t *kv);
 /* ============================== 键值操作 ============================== */
 
 /*
- * 写入/覆盖一个键。value 可以为 NULL（len 必须为 0）。
- * 追加一条新记录，不覆盖旧记录。
+ * 写入/覆盖一个键。key 为 '\0' 结尾字符串（长度 < FKV_KEY_MAX）；
+ * value 可以为 NULL（len 必须为 0）。追加一条新记录，不覆盖旧记录。
  */
-int fkv_put(fkv_t *kv, uint32_t key, const void *value, uint32_t len);
+int fkv_put(fkv_t *kv, const char *key, const void *value, uint32_t len);
 
 /*
  * 读取键的最新值。
@@ -220,16 +224,16 @@ int fkv_put(fkv_t *kv, uint32_t key, const void *value, uint32_t len);
  *   len     ：可空，返回实际长度；
  * cap 不足以容纳时返回 FKV_ERR_NOMEM，并仍然输出实际长度。
  */
-int fkv_get(fkv_t *kv, uint32_t key, void *buf, uint32_t cap, uint32_t *len);
+int fkv_get(fkv_t *kv, const char *key, void *buf, uint32_t cap, uint32_t *len);
 
 /* 查询键是否存在：1=存在，0=不存在，负值=错误 */
-int fkv_exists(fkv_t *kv, uint32_t key);
+int fkv_exists(fkv_t *kv, const char *key);
 
 /* 查询值的长度；键不存在返回 FKV_ERR_NOENT */
-int fkv_size(fkv_t *kv, uint32_t key, uint32_t *len);
+int fkv_size(fkv_t *kv, const char *key, uint32_t *len);
 
 /* 删除键：追加一条墓碑记录；键不存在返回 FKV_ERR_NOENT */
-int fkv_del(fkv_t *kv, uint32_t key);
+int fkv_del(fkv_t *kv, const char *key);
 
 /*
  * 遍历当前所有存活的键（顺序由记录序号决定）。

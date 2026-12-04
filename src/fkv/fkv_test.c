@@ -107,7 +107,7 @@ static int kv_format_open(void)
 }
 
 /* 读取并比较；返回 FKV_OK 表示一致 */
-static int expect_value(uint32_t key, const void *want, uint32_t len)
+static int expect_value(const char *key, const void *want, uint32_t len)
 {
     uint8_t buf[64];
     uint32_t got = 0U;
@@ -119,21 +119,27 @@ static int expect_value(uint32_t key, const void *want, uint32_t len)
     return FKV_OK;
 }
 
-/* 遍历回调：统计存活键数量与键值之和 */
+/* 遍历回调：统计存活键数量，并确认两个期望的键都出现 */
 typedef struct {
     uint32_t count;
-    uint32_t key_sum;
     uint32_t bytes;
+    uint8_t saw_a;
+    uint8_t saw_b;
 } visit_ctx_t;
 
-static int visit_cb(void *ctx, uint32_t key, const void *value, uint32_t len)
+static int visit_cb(void *ctx, const char *key, const void *value, uint32_t len)
 {
     visit_ctx_t *v = (visit_ctx_t *)ctx;
 
     (void)value;
     v->count++;
-    v->key_sum += key;
     v->bytes += len;
+    if (strcmp(key, "k10") == 0) {
+        v->saw_a = 1U;
+    }
+    if (strcmp(key, "k30") == 0) {
+        v->saw_b = 1U;
+    }
     return 0;
 }
 
@@ -149,7 +155,7 @@ void ut_fkv(void)
     kv_reset();
     TF_CHECK_INT(kv_open(0U), FKV_OK);
     TF_CHECK_INT(fkv_mount(&s_kv), FKV_ERR_FORMAT);
-    TF_CHECK_INT(fkv_put(&s_kv, 1U, "x", 1U), FKV_ERR_STATE);
+    TF_CHECK_INT(fkv_put(&s_kv, "k1", "x", 1U), FKV_ERR_STATE);
     tf_end();
 
     tf_begin("fkv/格式化与读写");
@@ -163,43 +169,43 @@ void ut_fkv(void)
         TF_CHECK_INT(st.free_bytes, T_ERASE - FKV_SUPER_SIZE);
         TF_CHECK_INT(st.total_blocks, 2U);
     }
-    TF_CHECK_INT(fkv_put(&s_kv, 1U, "abc", 3U), FKV_OK);
-    TF_CHECK_INT(expect_value(1U, "abc", 3U), FKV_OK);
-    TF_CHECK_INT(fkv_size(&s_kv, 1U, &len), FKV_OK);
+    TF_CHECK_INT(fkv_put(&s_kv, "k1", "abc", 3U), FKV_OK);
+    TF_CHECK_INT(expect_value("k1", "abc", 3U), FKV_OK);
+    TF_CHECK_INT(fkv_size(&s_kv, "k1", &len), FKV_OK);
     TF_CHECK_INT(len, 3U);
-    TF_CHECK_INT(fkv_exists(&s_kv, 1U), 1);
+    TF_CHECK_INT(fkv_exists(&s_kv, "k1"), 1);
 
     /* 覆盖写：读取返回最新值 */
-    TF_CHECK_INT(fkv_put(&s_kv, 1U, "xy", 2U), FKV_OK);
-    TF_CHECK_INT(expect_value(1U, "xy", 2U), FKV_OK);
+    TF_CHECK_INT(fkv_put(&s_kv, "k1", "xy", 2U), FKV_OK);
+    TF_CHECK_INT(expect_value("k1", "xy", 2U), FKV_OK);
 
     /* 不存在 / 缓冲不足 / 超长 */
-    TF_CHECK_INT(fkv_get(&s_kv, 2U, NULL, 0U, &len), FKV_ERR_NOENT);
-    TF_CHECK_INT(fkv_exists(&s_kv, 2U), 0);
-    TF_CHECK_INT(fkv_get(&s_kv, 1U, val, 1U, &len), FKV_ERR_NOMEM);
+    TF_CHECK_INT(fkv_get(&s_kv, "k2", NULL, 0U, &len), FKV_ERR_NOENT);
+    TF_CHECK_INT(fkv_exists(&s_kv, "k2"), 0);
+    TF_CHECK_INT(fkv_get(&s_kv, "k1", val, 1U, &len), FKV_ERR_NOMEM);
     TF_CHECK_INT(len, 2U);
     {
         uint8_t big[80];
 
         memset(big, 0x5A, sizeof(big));
-        TF_CHECK_INT(fkv_put(&s_kv, 3U, big, sizeof(big)), FKV_ERR_INVAL);
+        TF_CHECK_INT(fkv_put(&s_kv, "k3", big, sizeof(big)), FKV_ERR_INVAL);
     }
     TF_CHECK_INT(fkv_check(&s_kv), FKV_OK);
     tf_end();
 
     tf_begin("fkv/删除与墓碑");
-    TF_CHECK_INT(fkv_del(&s_kv, 1U), FKV_OK);
-    TF_CHECK_INT(fkv_exists(&s_kv, 1U), 0);
-    TF_CHECK_INT(fkv_get(&s_kv, 1U, NULL, 0U, NULL), FKV_ERR_NOENT);
-    TF_CHECK_INT(fkv_del(&s_kv, 1U), FKV_ERR_NOENT);
-    TF_CHECK_INT(fkv_put(&s_kv, 1U, "new", 3U), FKV_OK);
-    TF_CHECK_INT(expect_value(1U, "new", 3U), FKV_OK);
+    TF_CHECK_INT(fkv_del(&s_kv, "k1"), FKV_OK);
+    TF_CHECK_INT(fkv_exists(&s_kv, "k1"), 0);
+    TF_CHECK_INT(fkv_get(&s_kv, "k1", NULL, 0U, NULL), FKV_ERR_NOENT);
+    TF_CHECK_INT(fkv_del(&s_kv, "k1"), FKV_ERR_NOENT);
+    TF_CHECK_INT(fkv_put(&s_kv, "k1", "new", 3U), FKV_OK);
+    TF_CHECK_INT(expect_value("k1", "new", 3U), FKV_OK);
     tf_end();
 
     tf_begin("fkv/掉电未提交记录");
     kv_reset();
     TF_CHECK_INT(kv_format_open(), FKV_OK);
-    TF_CHECK_INT(fkv_put(&s_kv, 7U, "hello", 5U), FKV_OK);
+    TF_CHECK_INT(fkv_put(&s_kv, "k7", "hello", 5U), FKV_OK);
     {
         /* 在日志尾部伪造“Header+Payload 已写、Commit 未写”的半成品 */
         fkv_rec_hdr_t hdr;
@@ -210,7 +216,7 @@ void ut_fkv(void)
         hdr.version = FKV_VERSION;
         hdr.length = 5U;
         hdr.sequence = 999U;
-        hdr.key = 7U;
+        memcpy(hdr.key, "k7", 3U);
         hdr.flags = 0U;
         TF_CHECK_INT(t_program(NULL, addr, &hdr, sizeof(hdr)), 0);
         TF_CHECK_INT(t_program(NULL, addr + sizeof(hdr), "world", 5U), 0);
@@ -219,14 +225,14 @@ void ut_fkv(void)
     /* 重新上电：半成品不可见，旧值仍可读；该区被标记为需要压缩 */
     TF_CHECK_INT(kv_open(0U), FKV_OK);
     TF_CHECK_INT(fkv_mount(&s_kv), FKV_OK);
-    TF_CHECK_INT(expect_value(7U, "hello", 5U), FKV_OK);
+    TF_CHECK_INT(expect_value("k7", "hello", 5U), FKV_OK);
     TF_CHECK_INT(s_kv.write_off, T_ERASE);
     {
         uint32_t before = s_erase_count;
 
-        TF_CHECK_INT(fkv_put(&s_kv, 7U, "world", 5U), FKV_OK);
+        TF_CHECK_INT(fkv_put(&s_kv, "k7", "world", 5U), FKV_OK);
         TF_CHECK(s_erase_count > before);       /* 触发滚动压缩 */
-        TF_CHECK_INT(expect_value(7U, "world", 5U), FKV_OK);
+        TF_CHECK_INT(expect_value("k7", "world", 5U), FKV_OK);
     }
     tf_end();
 
@@ -234,6 +240,9 @@ void ut_fkv(void)
     kv_reset();
     TF_CHECK_INT(kv_format_open(), FKV_OK);
     {
+        static const char *const keys[6] = {
+            "k0", "k1", "k2", "k3", "k4", "k5"
+        };
         uint32_t seq_no;
 
         for (seq_no = 0U; seq_no < 80U; seq_no++) {
@@ -242,7 +251,7 @@ void ut_fkv(void)
             memset(buf, 0, sizeof(buf));
             buf[0] = (uint8_t)seq_no;
             buf[1] = (uint8_t)(seq_no >> 8);
-            TF_CHECK_INT(fkv_put(&s_kv, seq_no % 6U, buf, sizeof(buf)),
+            TF_CHECK_INT(fkv_put(&s_kv, keys[seq_no % 6U], buf, sizeof(buf)),
                          FKV_OK);
         }
         TF_CHECK(s_kv.generation > 1U);
@@ -260,7 +269,7 @@ void ut_fkv(void)
             memset(buf, 0, sizeof(buf));
             buf[0] = (uint8_t)last;
             buf[1] = (uint8_t)(last >> 8);
-            TF_CHECK_INT(expect_value(i, buf, sizeof(buf)), FKV_OK);
+            TF_CHECK_INT(expect_value(keys[i], buf, sizeof(buf)), FKV_OK);
         }
         TF_CHECK_INT(fkv_check(&s_kv), FKV_OK);
     }
@@ -269,10 +278,10 @@ void ut_fkv(void)
     tf_begin("fkv/手动压缩与遍历");
     kv_reset();
     TF_CHECK_INT(kv_format_open(), FKV_OK);
-    TF_CHECK_INT(fkv_put(&s_kv, 10U, "aaa", 3U), FKV_OK);
-    TF_CHECK_INT(fkv_put(&s_kv, 20U, "bb", 2U), FKV_OK);
-    TF_CHECK_INT(fkv_put(&s_kv, 30U, "c", 1U), FKV_OK);
-    TF_CHECK_INT(fkv_del(&s_kv, 20U), FKV_OK);
+    TF_CHECK_INT(fkv_put(&s_kv, "k10", "aaa", 3U), FKV_OK);
+    TF_CHECK_INT(fkv_put(&s_kv, "k20", "bb", 2U), FKV_OK);
+    TF_CHECK_INT(fkv_put(&s_kv, "k30", "c", 1U), FKV_OK);
+    TF_CHECK_INT(fkv_del(&s_kv, "k20"), FKV_OK);
     {
         uint32_t gen = s_kv.generation;
         uint32_t before = s_erase_count;
@@ -281,15 +290,16 @@ void ut_fkv(void)
         TF_CHECK_INT(fkv_gc(&s_kv), FKV_OK);
         TF_CHECK_INT(s_kv.generation, gen + 1U);
         TF_CHECK(s_erase_count > before);
-        TF_CHECK_INT(expect_value(10U, "aaa", 3U), FKV_OK);
-        TF_CHECK_INT(expect_value(30U, "c", 1U), FKV_OK);
-        TF_CHECK_INT(fkv_exists(&s_kv, 20U), 0);
+        TF_CHECK_INT(expect_value("k10", "aaa", 3U), FKV_OK);
+        TF_CHECK_INT(expect_value("k30", "c", 1U), FKV_OK);
+        TF_CHECK_INT(fkv_exists(&s_kv, "k20"), 0);
 
-        /* 遍历：只剩 10 与 30 两个存活键 */
+        /* 遍历：只剩 k10 与 k30 两个存活键 */
         memset(&v, 0, sizeof(v));
         TF_CHECK_INT(fkv_foreach(&s_kv, visit_cb, &v), FKV_OK);
         TF_CHECK_INT(v.count, 2U);
-        TF_CHECK_INT(v.key_sum, 40U);
+        TF_CHECK_INT(v.saw_a, 1U);
+        TF_CHECK_INT(v.saw_b, 1U);
         TF_CHECK_INT(v.bytes, 4U);
     }
     tf_end();
@@ -297,10 +307,10 @@ void ut_fkv(void)
     tf_begin("fkv/只读挂载");
     TF_CHECK_INT(kv_open(1U), FKV_OK);
     TF_CHECK_INT(fkv_mount(&s_kv), FKV_OK);
-    TF_CHECK_INT(fkv_put(&s_kv, 10U, "zzz", 3U), FKV_ERR_READONLY);
-    TF_CHECK_INT(fkv_del(&s_kv, 10U), FKV_ERR_READONLY);
+    TF_CHECK_INT(fkv_put(&s_kv, "k10", "zzz", 3U), FKV_ERR_READONLY);
+    TF_CHECK_INT(fkv_del(&s_kv, "k10"), FKV_ERR_READONLY);
     TF_CHECK_INT(fkv_format(&s_kv), FKV_ERR_READONLY);
-    TF_CHECK_INT(expect_value(10U, "aaa", 3U), FKV_OK);
+    TF_CHECK_INT(expect_value("k10", "aaa", 3U), FKV_OK);
     TF_CHECK_INT(fkv_check(&s_kv), FKV_OK);
     tf_end();
 }

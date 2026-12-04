@@ -899,6 +899,14 @@ int struct_json_from_stream(const st_desc_t *desc, void *obj, stream_t *in,
             return false; \
         } \
         return name##_from_json_stream(p, (stream_t *)&ss); \
+    } \
+    \
+    static inline int name##_flatten(const void *p, void *buf, uint32_t cap) { \
+        return struct_flatten(name##_desc(), p, buf, cap); \
+    } \
+    \
+    static inline int name##_unflatten(void *p, const void *buf, uint32_t len) { \
+        return struct_unflatten(name##_desc(), p, buf, len); \
     }
 
 /* ============================== 调用入口 ============================== */
@@ -934,5 +942,8 @@ int struct_json_from_stream(const st_desc_t *desc, void *obj, stream_t *in,
 #ifdef __cplusplus
 }
 #endif
+
+/* 扁平化接口供 STRUCT_DEFINE 生成的 name##_flatten/_unflatten 使用 */
+#include "struct_flatten.h"
 
 #endif /* STRUCT_H */

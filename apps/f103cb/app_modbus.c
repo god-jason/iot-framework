@@ -90,6 +90,7 @@ static const config_item_t *mb_item_find(uint16_t reg, uint16_t *offset)
 static uint8_t *mb_item_data(const config_item_t *item)
 {
     if (s_cfg_item != item) {
+        memset(s_cfg_buf, 0, item->size);
         if (config_load(item->id, s_cfg_buf, item->size) != CONFIG_OK) {
             s_cfg_item = NULL;
             return NULL;
@@ -170,7 +171,7 @@ static int mb_write_regs(uint16_t addr, const uint16_t *regs, uint16_t qty,
 
     /* 刷新应用内存副本：从站地址立即生效，波特率等重启后生效 */
     (void)app_config_reload();
-    if (item->id == APP_CFG_KEY_MODBUS) {
+    if (strcmp(item->id, APP_CFG_KEY_MODBUS) == 0) {
         const modbus_cfg_t *mb = app_config_modbus();
 
         s_slave_addr = (mb->address >= 1U && mb->address <= 247U) ?

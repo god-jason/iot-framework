@@ -133,7 +133,7 @@ static int gateway_load_impl(void)
         }
     }
 
-    /* 3) 物模型：按 pid 逐台绑定（pid 转十进制字符串作 key，同产品共用一份） */
+    /* 3) 物模型：按 product_id 逐台绑定（同产品共用一份） */
     if (s_model_loader != NULL) {
         for (i = 0U; i < gateway_master_count(); i++) {
             gateway_master_t *m = gateway_master_at(i);
@@ -145,15 +145,13 @@ static int gateway_load_impl(void)
             for (k = 0U; k < vec_size(&m->devs); k++) {
                 gateway_dev_t *dev = (gateway_dev_t *)vec_at(&m->devs, k);
                 gateway_model_t *model;
-                char key[8];
 
-                if (dev == NULL || dev->base.pid == 0U) {
+                if (dev == NULL || dev->base.product_id[0] == '\0') {
                     continue;
                 }
-                (void)str_printf(key, sizeof(key), "%u", (unsigned)dev->base.pid);
-                model = gateway_model_find(key);
+                model = gateway_model_find(dev->base.product_id);
                 if (model == NULL) {
-                    model = s_model_loader(key, s_model_user);
+                    model = s_model_loader(dev->base.product_id, s_model_user);
                 }
                 if (model != NULL) {
                     (void)gateway_dev_bind(dev, model);

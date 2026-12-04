@@ -23,12 +23,12 @@ static fkv_slot_t s_slots[FKV_MAX_KEYS];
 
 /* ============================== 槽位表 ============================== */
 
-static fkv_slot_t *slot_of(uint32_t key)
+static fkv_slot_t *slot_of(const char *key)
 {
     uint32_t i;
 
     for (i = 0U; i < FKV_MAX_KEYS; i++) {
-        if (s_slots[i].used != 0U && s_slots[i].key == key) {
+        if (s_slots[i].used != 0U && fkv_key_cmp(s_slots[i].key, key) == 0) {
             return &s_slots[i];
         }
     }
@@ -52,7 +52,7 @@ static int latest_cb(fkv_t *fs, const fkv_rec_hdr_t *hdr, uint32_t rec_addr,
         }
         slot = &s_slots[c->count++];
         slot->used = 1U;
-        slot->key = hdr->key;
+        memcpy(slot->key, hdr->key, fkv_key_len(hdr->key) + 1U);
         slot->seq = 0U;
     }
     if (slot->seq != 0U && (int32_t)(hdr->sequence - slot->seq) <= 0) {
@@ -93,7 +93,7 @@ int fkv_build_latest(fkv_t *fs, uint32_t *live_count)
 /* ============================== 单键查找 ============================== */
 
 typedef struct {
-    uint32_t key;
+    char key[FKV_KEY_MAX];
     uint8_t found;
     fkv_rec_hdr_t hdr;
     uint32_t addr;
@@ -105,7 +105,7 @@ static int key_cb(fkv_t *fs, const fkv_rec_hdr_t *hdr, uint32_t rec_addr,
     key_ctx_t *c = (key_ctx_t *)ctx;
 
     (void)fs;
-    if (hdr->key != c->key) {
+    if (fkv_key_cmp(hdr->key, c->key) != 0) {
         return FKV_OK;
     }
     if (c->found != 0U && (int32_t)(hdr->sequence - c->hdr.sequence) <= 0) {
@@ -118,12 +118,16 @@ static int key_cb(fkv_t *fs, const fkv_rec_hdr_t *hdr, uint32_t rec_addr,
 }
 
 /* 取某键最新记录；最新为墓碑时返回 FKV_ERR_NOENT */
-static int key_find(fkv_t *fs, uint32_t key, key_ctx_t *out)
+static int key_find(fkv_t *fs, const char *key, key_ctx_t *out)
 {
+    uint32_t klen = fkv_key_len(key);
     int rc;
 
+    if (klen == 0U || klen >= FKV_KEY_MAX) {
+        return FKV_ERR_PARAM;
+    }
     memset(out, 0, sizeof(*out));
-    out->key = key;
+    memcpy(out->key, key, klen + 1U);
     rc = fkv_walk(fs, fs->active, 0U, key_cb, out, NULL, NULL, NULL);
     if (rc != FKV_OK) {
         return rc;
@@ -137,12 +141,16 @@ static int key_find(fkv_t *fs, uint32_t key, key_ctx_t *out)
 
 /* ============================== 对外键值接口 ============================== */
 
-int fkv_put(fkv_t *fs, uint32_t key, const void *value, uint32_t len)
+int fkv_put(fkv_t *fs, const char *key, const void *value, uint32_t len)
 {
+    uint32_t klen = fkv_key_len(key);
     int rc;
 
     if (fs == NULL || !fs->mounted) {
         return FKV_ERR_STATE;
+    }
+    if (klen == 0U || klen >= FKV_KEY_MAX) {
+        return FKV_ERR_PARAM;
     }
     if (fs->readonly != 0U) {
         return FKV_ERR_READONLY;
@@ -158,7 +166,7 @@ int fkv_put(fkv_t *fs, uint32_t key, const void *value, uint32_t len)
     return rc;
 }
 
-int fkv_get(fkv_t *fs, uint32_t key, void *buf, uint32_t cap, uint32_t *len)
+int fkv_get(fkv_t *fs, const char *key, void *buf, uint32_t cap, uint32_t *len)
 {
     key_ctx_t c;
     uint32_t n;
@@ -185,7 +193,7 @@ int fkv_get(fkv_t *fs, uint32_t key, void *buf, uint32_t cap, uint32_t *len)
     return rc;
 }
 
-int fkv_size(fkv_t *fs, uint32_t key, uint32_t *len)
+int fkv_size(fkv_t *fs, const char *key, uint32_t *len)
 {
     key_ctx_t c;
     int rc;
@@ -201,7 +209,7 @@ int fkv_size(fkv_t *fs, uint32_t key, uint32_t *len)
     return rc;
 }
 
-int fkv_exists(fkv_t *fs, uint32_t key)
+int fkv_exists(fkv_t *fs, const char *key)
 {
     key_ctx_t c;
     int rc;
@@ -214,7 +222,7 @@ int fkv_exists(fkv_t *fs, uint32_t key)
     return (rc == FKV_OK) ? 1 : ((rc == FKV_ERR_NOENT) ? 0 : rc);
 }
 
-int fkv_del(fkv_t *fs, uint32_t key)
+int fkv_del(fkv_t *fs, const char *key)
 {
     key_ctx_t c;
     int rc;

@@ -97,7 +97,7 @@ int boot_kv_init(void)
     return 0;
 }
 
-int boot_kv_put(uint32_t key, const void *data, uint32_t len)
+int boot_kv_put(const char *key, const void *data, uint32_t len)
 {
     if (boot_kv_init() != 0) {
         return -1;
@@ -105,7 +105,7 @@ int boot_kv_put(uint32_t key, const void *data, uint32_t len)
     return (fkv_put(&s_kv, key, data, len) == FKV_OK) ? 0 : -1;
 }
 
-int boot_kv_get(uint32_t key, void *buf, uint32_t cap, uint32_t *len)
+int boot_kv_get(const char *key, void *buf, uint32_t cap, uint32_t *len)
 {
     uint32_t n = 0U;
     int rc;
@@ -129,7 +129,7 @@ int boot_kv_get(uint32_t key, void *buf, uint32_t cap, uint32_t *len)
     return (rc == FKV_ERR_NOMEM) ? -3 : -1;
 }
 
-int boot_kv_del(uint32_t key)
+int boot_kv_del(const char *key)
 {
     int rc;
 
@@ -140,7 +140,7 @@ int boot_kv_del(uint32_t key)
     return (rc == FKV_OK || rc == FKV_ERR_NOENT) ? 0 : -1;
 }
 
-int boot_kv_exists(uint32_t key)
+int boot_kv_exists(const char *key)
 {
     int rc;
 

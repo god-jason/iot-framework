@@ -23,9 +23,9 @@
 extern "C" {
 #endif
 
-/* KV 键：避开 Bootloader 的 STATE/CONFIG 键 */
-#define APP_CFG_KEY_MASTER      0x43464732U     /* 'CFG2' */
-#define APP_CFG_KEY_MODBUS      0x43464733U     /* 'CFG3' */
+/* KV 字符串键：避开 Bootloader 的 state/config 键 */
+#define APP_CFG_KEY_MASTER      "cfg.master"
+#define APP_CFG_KEY_MODBUS      "cfg.modbus"
 #define APP_CFG_VERSION         1U
 
 #define MASTER_CFG_MAGIC        0x4D415331U     /* 'MAS1' */
