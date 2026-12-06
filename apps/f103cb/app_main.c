@@ -6,7 +6,7 @@
  *   2. version_print()    版本信息
  *   3. app_config_init()  KV 配置加载（master 平台参数 / modbus 从站参数）
  *   5. app_master_init()  平台参数校验（4G/MQTT 链路后续接入）
- *   6. app_modbus_init()  Modbus RTU 从站任务，常驻
+ *   6. app_modbus_init()  Modbus RTU 服务端任务，常驻
  *   7. app_gateway_init() 初始化并启动网关（加载 link/device/model、周期采集）
  *
  * 本目标为精简固件：不编译 roshell / 文件系统 / shell 命令 / 终端
@@ -15,6 +15,7 @@
 
 #include "app.h"
 #include "app_config.h"
+#include "app_device.h"
 #include "app_master.h"
 #include "app_modbus.h"
 #include "app_gateway.h"
@@ -29,6 +30,7 @@ void app_main(void *arg)
     (void)arg;
 
     app_uart_init();
+    app_device_buzzer_init();       /* PB12 蜂鸣器：响 1s / 停 10s 循环 */
     version_print();
 
     if (app_config_init() != 0) {

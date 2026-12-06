@@ -8,6 +8,7 @@
 #include "app_device.h"
 
 #include "board.h"
+#include "buzzer.h"
 #include "ros.h"
 #include "fan.h"
 #include "stepper.h"
@@ -66,6 +67,12 @@ static void app_fan_init(void)
 /* 步进电机：STEP=PA4，DIR=PA5 */
 #define STEPPER_STEP_PIN   HAL_PIN(0, 4)    /* PA4: STEP 脉冲 */
 #define STEPPER_DIR_PIN    HAL_PIN(0, 5)    /* PA5: DIR 方向 */
+
+/* PB12：蜂鸣器（低电平鸣叫） */
+#define APP_BUZZER_PIN          HAL_PIN(1, 12)
+#define APP_BUZZER_ACTIVE       0U          /* 0 = 低电平鸣叫 */
+#define APP_BUZZER_ON_MS        1000U       /* 鸣叫时长 */
+#define APP_BUZZER_OFF_MS       10000U      /* 停止时长 */
 
 static stepper_t s_stepper;
 
@@ -164,6 +171,35 @@ static void blink_entry(void *arg)
         app_led_toggle();
         ros_sleep_ms(500U);
     }
+}
+
+/* ==========================================================================
+ * 蜂鸣器（PB12）：开机后"响 1s / 停 10s"循环
+ * ========================================================================== */
+
+static buzzer_t   s_buzzer;
+static ros_task_t s_buzzer_task;
+static uint8_t    s_buzzer_stack[BOARD_BLINK_STACK_SIZE];
+
+static void buzzer_entry(void *arg)
+{
+    (void)arg;
+
+    for (;;) {
+        (void)buzzer_start(&s_buzzer);
+        ros_sleep_ms(APP_BUZZER_ON_MS);
+        (void)buzzer_stop(&s_buzzer);
+        ros_sleep_ms(APP_BUZZER_OFF_MS);
+    }
+}
+
+void app_device_buzzer_init(void)
+{
+    if (buzzer_init(&s_buzzer, APP_BUZZER_PIN, APP_BUZZER_ACTIVE) != 0) {
+        return;                                 /* 引脚不可用：保持静音 */
+    }
+    (void)ros_task_create(&s_buzzer_task, "buzzer", 2U, buzzer_entry, NULL,
+                          s_buzzer_stack, sizeof(s_buzzer_stack));
 }
 
 void app_device_init(void)
