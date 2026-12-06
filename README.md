@@ -37,7 +37,7 @@ robotos/
 ├── platforms/      pc / stm32 / avr 平台实现
 │   ├── pc/         PC 平台与示例入口
 │   ├── stm32/      STM32 共用层（启动流程、Boot、内存/移植）
-│   ├── stm32f1/    F1 外设 HAL + F103CB 板级/固件/Bootloader
+│   ├── stm32f1/    F1 外设 HAL + F103RC 板级/固件/Bootloader
 │   └── stm32f4/    F4 外设 HAL + F407VE 板级/固件/Bootloader
 ├── vendor/         tlsf、littlefs、arena
 ├── docs/           设计文档
@@ -227,12 +227,12 @@ xmake build ros-lib-stm32
 xmake f -p cross --stm32_family=f1 --cube_hal_dir=<STM32CubeF1 路径> -c
 xmake build ros-lib-stm32
 
-# 可烧录固件（F1 / 128KB Flash）
+# 可烧录固件（F1 / 256KB Flash）
 xmake f -p cross --stm32_family=f1 \
         --dfp_inc=<STM32F1xx_DFP>/Device/Include \
         --cmsis_inc=<CMSIS>/Core/Include -c
-xmake build app-fw-f103cb
-# Bootloader：xmake build app-fw-f103cb-boot
+xmake build app-fw-f103rc
+# Bootloader：xmake build app-fw-f103rc-boot
 ```
 
 `stm32_family` 支持 `f1` / `f4` / `h7`。

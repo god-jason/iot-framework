@@ -7,7 +7,8 @@
 
 #include "boot_uart.h"
 
-#if defined(STM32F10X_MD)
+#if defined(STM32F10X_LD) || defined(STM32F10X_MD) || \
+    defined(STM32F10X_HD) || defined(STM32F10X_CL) || defined(STM32F10X_XL)
 #include "stm32f10x.h"
 #define BOOT_SYSCLK_HZ      8000000U
 #define BOOT_UART_BRR       69U         /* 8MHz / 115200 ≈ 69.44 */
@@ -46,7 +47,8 @@ void boot_uart_init(void)
 {
     (void)SysTick_Config(BOOT_SYSCLK_HZ / 1000U);
 
-#if defined(STM32F10X_MD)
+#if defined(STM32F10X_LD) || defined(STM32F10X_MD) || \
+    defined(STM32F10X_HD) || defined(STM32F10X_CL) || defined(STM32F10X_XL)
     RCC->APB2ENR |= (1UL << 2) | (1UL << 14);       /* IOPAEN | USART1EN */
 
     /* PA9 -> 复用推挽 50MHz，PA10 -> 上拉输入 */

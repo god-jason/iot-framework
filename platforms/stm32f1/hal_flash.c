@@ -1,8 +1,8 @@
 /*
  * hal_flash.c - STM32F1 片内 Flash 寄存器实现（不依赖 Cube HAL）
  *
- * F103 中容量产品按 1KB 页擦除、16 位半字写入。本模块只操作主存储区，
- * 不处理选项字节与写保护。
+ * F103 中容量产品按 1KB 页擦除；高容量（RCT6 等）按 2KB 页擦除。
+ * 本模块只操作主存储区，不处理选项字节与写保护。
  */
 
 #if defined(ROS_STM32_F1)
@@ -13,10 +13,18 @@
 #include <string.h>
 
 #ifndef ROS_STM32_FLASH_SIZE
+#if defined(STM32F10X_HD) || defined(STM32F10X_XL)
+#define ROS_STM32_FLASH_SIZE (256U * 1024U)
+#else
 #define ROS_STM32_FLASH_SIZE (128U * 1024U)
 #endif
+#endif
 
+#if defined(STM32F10X_HD) || defined(STM32F10X_XL)
+#define STM32_FLASH_PAGE_SIZE   2048U
+#else
 #define STM32_FLASH_PAGE_SIZE   1024U
+#endif
 #define STM32_FLASH_HALFWORD    2U
 
 #define STM32_FLASH_CR_PG       (1UL << 0)

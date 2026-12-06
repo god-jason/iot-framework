@@ -1,17 +1,17 @@
 /*
- * stm32f103cb.ld - STM32F1 128KB Flash 板 App 固件链接脚本（GNU ld）
+ * stm32f103rc.ld - STM32F103RCT6（256KB Flash / 48KB SRAM）App 链接脚本
  *
- * App 区：FLASH 0x08006000 起 52KB；SRAM 20KB @ 0x20000000。
+ * App 区：FLASH 0x08006000 起 116KB；SRAM 48KB @ 0x20000000。
  * Bootloader 占 0x08000000..0x08001FFF（8KB），KV 双区 8KB×2 紧随其后，
- * 升级包区在 0x08013000（52KB）。App 启动时把 SCB->VTOR 指向 App 区基址。
+ * 升级包区在 0x08023000（116KB）。App 启动时把 SCB->VTOR 指向 App 区基址。
  */
 
 ENTRY(Reset_Handler)
 
 MEMORY
 {
-    FLASH (rx)  : ORIGIN = 0x08006000, LENGTH = 100K
-    RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 20K
+    FLASH (rx)  : ORIGIN = 0x08006000, LENGTH = 116K
+    RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 48K
 }
 
 /* 主栈（MSP）从 SRAM 顶端向下增长 */

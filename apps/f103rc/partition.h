@@ -2,14 +2,16 @@
 #define BOARD_PARTITION_H
 
 /*
- * partition.h - STM32F103CBT6（128KB Flash）单 App 槽分区
+ * partition.h - STM32F103RCT6（256KB Flash / 48KB SRAM）单 App 槽分区
  *
  * 顺序  区域              起始地址        大小
  * 1     Bootloader        0x08000000      8KB
  * 2     KV 区 A           0x08002000      8KB
  * 3     KV 区 B           0x08004000      8KB
- * 4     主程序 App        0x08006000      52KB
- * 5     升级包 OTA        0x08013000      52KB
+ * 4     主程序 App        0x08006000      116KB
+ * 5     升级包 OTA        0x08023000      116KB
+ *
+ * 总计：8K + 8K + 8K + 116K + 116K = 256KB。
  *
  * KV 区由 src/fkv 使用（双区滚动日志、掉电安全）：
  *   - A/B 两区轮流追加，写满后把有效记录搬到另一区并擦除旧区；
@@ -23,7 +25,8 @@
  *   3. 校验通过后擦除 OTA 区；升级中断则包头仍在，下次启动重新升级。
  *
  * 修改后需同步：
- *   - apps/f103cb/stm32f103cb.ld（App=0x08006000，52KB）/ bootloader.ld
+ *   - apps/f103rc/stm32f103rc.ld（App=0x08006000，116KB）
+ *   - apps/f103rc/bootloader.ld（BOOT_RAM_LEN=48KB）
  *   - board.h 的 BOARD_APP_VECTOR_BASE=0x08006000U
  */
 
@@ -36,19 +39,19 @@
 #define FLASH_KV_SIZE            (8U * 1024U)
 
 #define FLASH_APP_BASE           0x08006000U
-#define FLASH_APP_SIZE           (52U * 1024U)
+#define FLASH_APP_SIZE           (116U * 1024U)
 
-#define FLASH_OTA_BASE           0x08013000U
-#define FLASH_OTA_SIZE           (52U * 1024U)
+#define FLASH_OTA_BASE           0x08023000U
+#define FLASH_OTA_SIZE           (116U * 1024U)
 
 /* ---- 共享 boot_meta 使用的板级参数 ---- */
-#define FLASH_SRAM_END           0x20005000U     /* CBT6 20KB SRAM 顶端 */
+#define FLASH_SRAM_END           0x2000C000U     /* RCT6 48KB SRAM 顶端 */
 
 #define FLASH_CRASH_TAG          ""              /* 单槽，无 slot 前缀 */
 
 /* ---- Bootloader 板级参数（platforms/stm32/bootloader/bootloader.c） ---- */
-#define FLASH_BANNER             "f103cb single-slot OTA"
-#define FLASH_PROGRESS_STEP      (8U * 1024U)    /* 写入进度点间隔 */
-#define FLASH_OTA_HDR_ERASE      (1U * 1024U)    /* 升级成功后擦 1 页即可去掉包头 */
+#define FLASH_BANNER             "f103rc single-slot OTA"
+#define FLASH_PROGRESS_STEP      (8U * 1024U)    /* 写入进度点间隔（2KB 页对齐） */
+#define FLASH_OTA_HDR_ERASE      (2U * 1024U)    /* 升级成功后擦 1 页（2KB）去掉包头 */
 
 #endif /* BOARD_PARTITION_H */

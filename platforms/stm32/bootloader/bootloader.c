@@ -30,7 +30,8 @@
 #include <stddef.h>
 
 /* 芯片头：仅跳转 APP 前关闭 SysTick / 设置 VTOR 用 */
-#if defined(STM32F10X_MD)
+#if defined(STM32F10X_LD) || defined(STM32F10X_MD) || \
+    defined(STM32F10X_HD) || defined(STM32F10X_CL) || defined(STM32F10X_XL)
 #include "stm32f10x.h"
 #elif defined(STM32F4xx) || defined(STM32F407xx)
 #include "stm32f4xx.h"

@@ -20,6 +20,7 @@
 #include "version.h"
 
 #include "ros.h"
+#include "log.h"
 #include "ros_mem.h"
 #include "ros_stats.h"
 #include "ros_task.h"
@@ -525,6 +526,65 @@ static int builtin_exit_start(cmd_ctx_t *ctx, const char *args)
     return CMD_EXIT_RC;
 }
 
+/* ============================== log ============================== */
+
+static const char *log_level_name(int level)
+{
+    switch (level) {
+    case LOG_LEVEL_DEBUG: return "debug";
+    case LOG_LEVEL_INFO:  return "info";
+    case LOG_LEVEL_WARN:  return "warn";
+    case LOG_LEVEL_ERROR: return "error";
+    case LOG_LEVEL_FATAL: return "fatal";
+    case LOG_LEVEL_NONE:  return "none";
+    default:              return "?";
+    }
+}
+
+/*
+ * log [level] - 查看/设置日志等级
+ *
+ *   log                              显示当前等级
+ *   log debug|info|warn|error|fatal|none
+ *   log 0..5                         对应 LOG_LEVEL_*
+ */
+static int builtin_log_start(cmd_ctx_t *ctx, const char *args)
+{
+    int level = -1;
+
+    if (args == NULL || args[0] == '\0') {
+        cmd_printf(ctx, "log: %s (%d)\n",
+                   log_level_name(log_get_level()), log_get_level());
+        return 0;
+    }
+    if (str_icmp(args, "debug")) {
+        level = LOG_LEVEL_DEBUG;
+    } else if (str_icmp(args, "info")) {
+        level = LOG_LEVEL_INFO;
+    } else if (str_icmp(args, "warn") || str_icmp(args, "warning")) {
+        level = LOG_LEVEL_WARN;
+    } else if (str_icmp(args, "error")) {
+        level = LOG_LEVEL_ERROR;
+    } else if (str_icmp(args, "fatal")) {
+        level = LOG_LEVEL_FATAL;
+    } else if (str_icmp(args, "none") || str_icmp(args, "off")) {
+        level = LOG_LEVEL_NONE;
+    } else {
+        uint32_t v;
+
+        if (strconv_to_uint(args, &v) && v <= (uint32_t)LOG_LEVEL_NONE) {
+            level = (int)v;
+        }
+    }
+    if (level < 0) {
+        cmd_printf(ctx, "usage: log [debug|info|warn|error|fatal|none|0-5]\n");
+        return -1;
+    }
+    log_set_level(level);
+    cmd_printf(ctx, "log: %s (%d)\n", log_level_name(level), level);
+    return 0;
+}
+
 /* ============================== 命令表 ============================== */
 
 /*
@@ -550,6 +610,7 @@ static const cmd_t s_builtin[] = {
     { "resume", "resume <job-id|name|#tid>",              builtin_resume_start,NULL,   NULL,    NULL,     NULL },
     { "mem",    "show heap info",                         builtin_mem_start,   NULL,   NULL,    NULL,     NULL },
     { "state",  "show system state (tasks/cpu/mem)",      builtin_state_start, NULL,   NULL,    NULL,     NULL },
+    { "log",    "show/set log level [debug|info|warn|error|fatal|none|0-5]", builtin_log_start, NULL, NULL, NULL, NULL },
     { "sleep",  "sleep <ms> (pausable async job)",        builtin_sleep_start, builtin_sleep_tick, builtin_sleep_pause, builtin_sleep_resume, NULL },
     { "wait",   "wait (not supported in terminal)",       builtin_wait_start,  NULL,   NULL,    NULL,     NULL },
     { "exit",   "exit terminal",                          builtin_exit_start,  NULL,   NULL,    NULL,     NULL },

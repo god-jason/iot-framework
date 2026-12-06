@@ -12,7 +12,12 @@
 
 #include "stm32f10x.h"
 
-#define BOARD_FLASH_PAGE         1024U           /* F103 中容量：1KB/页 */
+/* F103 中容量 1KB/页；高容量（RC/VC/ZC 等）2KB/页 */
+#if defined(STM32F10X_HD) || defined(STM32F10X_XL)
+#define BOARD_FLASH_PAGE         2048U
+#else
+#define BOARD_FLASH_PAGE         1024U
+#endif
 
 /* Flash 寄存器位（避免与设备头宏重名） */
 #define BOARD_FLASH_SR_BSY       (1UL << 0)

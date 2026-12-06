@@ -13,7 +13,7 @@
         xmake f -p cross --stm32_family=f1 --cube_hal_dir="" ^
                 --sdk=C:\xpack-arm-none-eabi-gcc-15.2.1-1.1 ^
                 --bin=C:\xpack-arm-none-eabi-gcc-15.2.1-1.1\bin -c
-        xmake b app-fw-f103cb
+        xmake b app-fw-f103rc
 
         # F4 固件（需要 Cube HAL 源码）
         xmake f -p cross --stm32_family=f4 --stm32_chip=STM32F407xx ^

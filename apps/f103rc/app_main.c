@@ -1,5 +1,5 @@
 /*
- * app_main.c - STM32F103CBT6 开发板应用入口
+ * app_main.c - STM32F103RCT6 开发板应用入口
  *
  * 由平台 main 创建为 app 任务，依次完成：
  *   1. app_uart_init()    UART1 9600（Modbus RTU + 日志）、UART2 ML307
@@ -9,8 +9,8 @@
  *   6. app_modbus_init()  Modbus RTU 服务端任务，常驻
  *   7. app_gateway_init() 初始化并启动网关（加载 link/device/model、周期采集）
  *
- * 本目标为精简固件：不编译 roshell / 文件系统 / shell 命令 / 终端
- * （app_cmd.c、app_term.c 未加入构建），UART1 只跑 Modbus RTU 与日志。
+ * 本目标为精简固件：不编译 roshell / 文件系统 / shell 命令
+ * （app_cmd.c 不参与）；UART1 上运行终端（app_term.c）。
  */
 
 #include "app.h"
@@ -20,6 +20,7 @@
 #include "app_modbus.h"
 #include "app_gateway.h"
 #include "app_ml307.h"
+#include "app_term.h"
 #include "app_uart.h"
 #include "modbus_protocol.h"
 #include "ros.h"
@@ -32,6 +33,7 @@ void app_main(void *arg)
     app_uart_init();
     app_device_buzzer_init();       /* PB12 蜂鸣器：响 1s / 停 10s 循环 */
     version_print();
+    (void)app_term_init(app_uart_console());   /* UART1 终端 */
 
     if (app_config_init() != 0) {
         ros_puts("app: config init failed");

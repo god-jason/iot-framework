@@ -1,9 +1,9 @@
 /*
- * startup_stm32f10x_md.S - STM32F103CBT6 (Medium Density) GCC 启动文件
+ * startup_stm32f10x_hd.S - STM32F103RCT6 (High Density) GCC 启动文件
  *
  * Keil STM32F1xx_DFP 只提供 ARMASM 格式的启动文件，本文件为等价的
  * GNU as 版本，供 arm-none-eabi-gcc 使用：
- *   - 向量表位于 .isr_vector（链接脚本把它放在 0x08000000）；
+ *   - 向量表位于 .isr_vector（链接脚本把它放在 App 区基址）；
  *   - Reset_Handler 完成 .data 复制、.bss 清零后调用 SystemInit() / main()；
  *   - PendSV_Handler / SysTick_Handler 由 libros-stm32-f1.a 提供弱定义，
  *     向量表引用它们会把 RTOS 移植层对象从静态库中拉入链接。
@@ -36,14 +36,14 @@ g_pfnVectors:
     .word 0                             /* 13: 保留 */
     .word PendSV_Handler                /* 14: PendSV（RTOS 切换） */
     .word SysTick_Handler               /* 15: SysTick（RTOS tick） */
-    /* STM32F10x MD 共 43 个外部中断：默认落在 Default_Handler，
+    /* STM32F10x HD 共 60 个外部中断：默认落在 Default_Handler，
      * IRQ37/IRQ38（USART1/USART2）保留可覆盖入口，供板级中断接收使用 */
     .rept 37
     .word Default_Handler
     .endr
     .word USART1_IRQHandler             /* 37: USART1 */
     .word USART2_IRQHandler             /* 38: USART2（ML307 AT 通道） */
-    .rept 4
+    .rept 21
     .word Default_Handler
     .endr
     .size g_pfnVectors, . - g_pfnVectors
