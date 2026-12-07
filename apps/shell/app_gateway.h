@@ -7,8 +7,12 @@
  * 网关服务读取 <dir>/links.json、devices.json、{pid}.json，
  * 建立连接、按周期轮询采集、并按配置上报。
  *
- * 注意：Modbus 库已改为 RTU-only，原本机 Modbus TCP 模拟设备已移除；
- *       links.json 中的链路需配置为 RTU。
+ * 启动时 app_gateway_init() 会：
+ *   1. 拉起本机 Modbus RTU 从站模拟器（TCP 65501，对应 uart1）；
+ *   2. 启动网关采集任务，持续轮询；
+ *   3. 启动一次性自检，打印 PASS/FAIL 后不停机。
+ *
+ * 注意：Modbus 库已改为 RTU-only，links.json 中的链路需配置为 RTU。
  *
  * 配置文件放在当前工作目录（由 app_fs.c 挂载到 VFS 根 "/"),例如：
  *   ./gw/links.json

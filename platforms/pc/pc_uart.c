@@ -2,10 +2,10 @@
  * PC 平台 UART 模拟实现。
  *
  * 实例映射（config.id 为 0 基编号，由 hal_uart_init 转换为内部编码）：
- *   - instance 0（内部编码 1）：UART1，默认映射 stdin/stdout；
+ *   - instance 0（内部编码 1）：UART0，默认映射 stdin/stdout（shell 控制台）；
  *     定义 PC_UART1_TCP=1 时改为 TCP 127.0.0.1:65501；
- *   - instance 1..N（内部编码 2..N+1）：UART2..N，TCP 模拟串口，
- *     端口分别为 65502..65505；
+ *   - instance 1..5（内部编码 2..6）：UART1..UART5，TCP 模拟串口，
+ *     端口分别为 65501..65505；
  *   - 若 base.instance 为 NULL（测试注入等场景）：自动分配一个空闲虚拟串口。
  *
  * TCP 串口为客户端模式（连接本机端口），非阻塞连接/收发；
@@ -35,14 +35,16 @@
 #include <errno.h>
 #endif
 
-/* UART1 传输选择：0 = stdin/stdout（默认）；1 = TCP 127.0.0.1:65501。
- * 可在此修改，或用 -DPC_UART1_TCP=1 覆盖。 */
+/* UART0 传输选择：0 = stdin/stdout（默认，作为 shell 控制台）；
+ * 1 = TCP 127.0.0.1:65501。可在此修改，或用 -DPC_UART1_TCP=1 覆盖。 */
 #ifndef PC_UART1_TCP
 #define PC_UART1_TCP        0
 #endif
-/* UART2..UART5 固定映射到 65502..65505（65501 + uart_index） */
+/* UART1..UART5 固定映射到 65501..65505（65501 + uart_id - 1） */
 #define PC_UART_TCP_PORT_BASE   65501U
 #define PC_UART_TCP_RETRY_MS    1000U
+/* 发送时等待建链的上限：避免启动阶段第一帧因 connect 未完成被丢弃 */
+#define PC_UART_TCP_CONNECT_WAIT_MS 200U
 
 #define PC_UART_MAX        8
 #define PC_UART_BUF_SIZE   4096U
@@ -61,6 +63,7 @@ typedef struct {
     bool tcp;                   /* true: TCP 模拟串口 */
     bool connected;             /* TCP 已连接 */
     bool connecting;            /* TCP 连接中（非阻塞 connect 未完成） */
+    bool tried;                 /* 是否已发起过连接（避免 tick=0 时被重试周期拦住） */
     uint8_t port_index;         /* 0 = UART1 → 65501, 1 = UART2 → 65502 ... */
     uint32_t last_try;          /* 上次发起连接的时刻（ms） */
     pc_sock_t sock;             /* PC_SOCK_INVALID 表示未建立 */
@@ -149,7 +152,7 @@ static pc_uart_ctx_t *pc_uart_alloc(hal_uart_t *handle)
             s_uart[index].used = true;
             s_uart[index].owner = handle;
             s_uart[index].tcp = true;
-            s_uart[index].port_index = (uint8_t)(index + 1);
+            s_uart[index].port_index = (uint8_t)index;
             s_uart[index].sock = PC_SOCK_INVALID;
         }
         return &s_uart[index];
@@ -162,7 +165,7 @@ static pc_uart_ctx_t *pc_uart_alloc(hal_uart_t *handle)
             s_uart[index].used = true;
             s_uart[index].owner = handle;
             s_uart[index].tcp = true;
-            s_uart[index].port_index = (uint8_t)(index + 1);
+            s_uart[index].port_index = (uint8_t)index;
             s_uart[index].sock = PC_SOCK_INVALID;
             handle->base.instance = (void *)(uintptr_t)(index + 2);
             return &s_uart[index];
@@ -288,9 +291,10 @@ static void pc_uart_tcp_start(pc_uart_ctx_t *ctx)
     int rc;
     uint32_t now = ros_tick_get();
 
-    if ((uint32_t)(now - ctx->last_try) < PC_UART_TCP_RETRY_MS) {
+    if (ctx->tried && (uint32_t)(now - ctx->last_try) < PC_UART_TCP_RETRY_MS) {
         return;
     }
+    ctx->tried = true;
     ctx->last_try = now;
 
     if (!pc_sock_ready()) {
@@ -387,9 +391,22 @@ static void pc_uart_write_tcp(pc_uart_ctx_t *ctx, const uint8_t *data,
 {
     size_t off = 0U;
 
+    /* 首次发送时连接可能仍在建立：短暂等待，避免第一帧被丢弃 */
     if (!ctx->connected) {
-        pc_uart_poll_tcp(ctx);
+        uint32_t start = ros_tick_get();
+
+        while (!ctx->connected) {
+            pc_uart_poll_tcp(ctx);
+            if (ctx->connected) {
+                break;
+            }
+            if ((uint32_t)(ros_tick_get() - start) >= PC_UART_TCP_CONNECT_WAIT_MS) {
+                break;
+            }
+            ros_sleep_ms(1U);
+        }
     }
+
     while (ctx->connected && off < length) {
         int n = send(ctx->sock, (const char *)data + off,
                      (int)(length - off), 0);

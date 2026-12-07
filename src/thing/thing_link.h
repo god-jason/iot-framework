@@ -26,9 +26,19 @@ typedef enum {
 
 extern const st_enum_t link_parity_enum;
 
+/* 协议类型：1 = modbus，2 = dlt645，3 = cjt188（按需继续扩展） */
+typedef enum {
+    LINK_PROTO_NONE = 0,
+    LINK_PROTO_MODBUS = 1,
+    LINK_PROTO_DLT645 = 2,
+    LINK_PROTO_CJT188 = 3
+} link_proto_t;
+
+extern const st_enum_t link_protocol_enum;
+
 /*
  * id          链路标识（设备通过 link_id 归属到主站）
- * protocol    协议名（默认 modbus）
+ * protocol    协议类型（LINK_PROTO_*，默认 0 = 未指定，网关按 modbus 处理）
  * uart        串口编号（0 基）
  * baudrate    波特率
  * parity      校验方式
@@ -38,7 +48,7 @@ extern const st_enum_t link_parity_enum;
  */
 #define LINK_FIELDS(X) \
     X(string,  id, "", THING_ID_MAX) \
-    X(string,  protocol, "modbus", 16) \
+    X(enum8,   protocol, &link_protocol_enum) \
     X(uint8,   uart, 0) \
     X(uint32,  baudrate, 9600) \
     X(enum16,  parity, &link_parity_enum) \

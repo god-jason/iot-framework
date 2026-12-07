@@ -1,9 +1,9 @@
 [
   {
-    "id": "tcp-1",
-    "type": "tcp",
-    "host": "127.0.0.1",
-    "port": 15020,
-    "timeout_ms": 800
+    "id": "uart-1",
+    "protocol": "modbus",
+    "uart": 1,
+    "baudrate": 9600,
+    "timeout_ms": 500
   }
 ]

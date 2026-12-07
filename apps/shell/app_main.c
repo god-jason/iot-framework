@@ -2,9 +2,13 @@
  * app_main.c - PC 平台交互示例（terminal 命令行）
  *
  * 本文件实现 app_main()，由 platforms/pc/pc_main.c 创建为独立任务。
- * 终端走 apps/shell/app_term.c（与 f103rc 结构一致）：把 PC 平台默认
- * stdio（stdin/stdout）包装成 stream，在独立任务里跑 terminal_tick。
+ * 终端走 apps/shell/app_term.c（与 f103rc 结构一致）：打开 uart0
+ * （PC 映射 stdin/stdout）并在独立任务里跑 terminal_tick。
  * 不再依赖 roshell：无 hello 口令，上电即可输入命令。
+ *
+ * 网关：uart1..uart5 为 TCP 模拟串口（65501..65505）；app_gateway_init()
+ * 会先拉起本机 Modbus 从站模拟器，再启动采集任务持续轮询，并做一次
+ * 启动自检（PASS/FAIL 打印后不停机）。
  *
  * 额外创建两个测试任务，用于验证 ps / state 的统计：
  *   cpu_load : 每轮把模拟时间推进 3 tick 再睡 15 tick → CPU 约 25%
@@ -38,8 +42,11 @@
 #include "app_term.h"
 #include "modbus_protocol.h"
 #include "version.h"
+#include "pc.h"
 
 /* ------------------------------ 测试任务 ------------------------------ */
+
+static hal_uart_t s_uart;                 /* uart0：shell 控制台 */
 
 static ros_task_t s_cpu_task;
 static uint8_t    s_cpu_stack[1024];
@@ -102,6 +109,10 @@ void app_main(void *arg)
 {
     (void)arg;
 
+    /* 交互演示：模拟时间跟随墙钟（1 tick ≈ 1ms），
+     * 否则 PC 空闲会把 tick 瞬间推进，采集周期会失真 */
+    ros_pc_set_real_time(true);
+
     /* 日志默认等级取 xmake 中指定的 LOG_LEVEL（apps/shell 为 0 = DEBUG） */
     log_set_level(LOG_LEVEL);
 
@@ -116,7 +127,8 @@ void app_main(void *arg)
     app_modbus_init();
     (void)modbus_protocol_register();
 
-    /* 采集网关服务：本机模拟设备 + 读取 ./gw 下的配置并周期轮询 */
+    /* 采集网关：内部先启动本机 Modbus 从站模拟器（65501），
+     * 再启动网关服务，采集任务随之持续轮询 */
     (void)app_gateway_init();
 
     /* 准备两路 PWM 演示通道（PC 平台为模拟实现），并包装成风扇实例 */
@@ -149,11 +161,24 @@ void app_main(void *arg)
     (void)ros_task_create(&s_mem_task, "mem_load", 5U, mem_load_entry, NULL,
                           s_mem_stack, sizeof(s_mem_stack));
 
-    /* 终端：使用 PC 平台默认 stdio（stdin/stdout），与旧 shell 一致，
-     * 不占用被网关/Modbus 使用的 hal_uart UART1 */
-    if (app_term_init(NULL) != 0) {
-        ros_printf("term: init failed\n");
-        app_set_exit_code(1);
-        return;
+    /* 终端：uart0（PC 映射 stdin/stdout），shell 与网关互不占用 */
+    {
+        hal_uart_config_t ucfg;
+
+        memset(&ucfg, 0, sizeof(ucfg));
+        ucfg.baudrate     = 115200U;
+        ucfg.word_length  = HAL_UART_WORD_8BIT;
+        ucfg.parity       = HAL_UART_PARITY_NONE;
+        ucfg.stop_bits    = HAL_UART_STOP_1;
+        ucfg.flow_control = HAL_UART_FLOW_NONE;
+        ucfg.mode         = HAL_UART_MODE_TX_RX;
+        ucfg.id           = 0U;             /* uart0 → stdin/stdout */
+
+        if (hal_uart_init(&s_uart, &ucfg) != HAL_OK ||
+            app_term_init(&s_uart) != 0) {
+            ros_printf("term: init failed\n");
+            app_set_exit_code(1);
+            return;
+        }
     }
 }

@@ -1,29 +1,27 @@
 /*
- * app_term.c - 终端接入（结构与 apps/f103rc/app_term.c 一致）
+ * app_term.c - UART 终端接入（与 apps/f103rc/app_term.c 一致）
  *
  * 流程：
- *   app_term_init(io)
- *     ├─ terminal_init(&term, io, io, "> ")
+ *   app_main 初始化 uart0 → app_term_init(&s_uart)
+ *     ├─ uart_stream_attach 把已初始化的 UART 嵌成 stream（不接管所有权）
+ *     ├─ terminal_init(&term, in, out, "> ")
  *     └─ ros_task_create(app_term_task, "term", ...)
  *
  *   app_term_task
  *     └─ while (running) { terminal_tick(&term); ros_sleep_ms(1); }
- *        terminal_tick 内部：
- *          1. 驱动持续命令（如 sleep）
- *          2. stream_read(..., timeout=0) 只取已缓存的数据，逐行执行
- *             → terminal_exec_line（命令解析 + cmd_run + exit/error 打印）
  *
- * PC 平台 io 取 ros_io_platform_default()（stdin/stdout），
- * 避免和网关/Modbus 占用的 hal_uart UART1 冲突。
+ * PC 平台 uart0（id 0）就是 stdin/stdout；uart1..5 是 TCP 模拟串口，
+ * 供网关采集使用，二者互不占用。
  */
 
 #include "app_term.h"
 
 #include "terminal.h"
+#include "uart_stream.h"
 #include "ros.h"
-#include "ros_io.h"
 
 /* 单例：应用只有一个终端控制台 */
+static uart_stream_t  s_term_stream;
 static terminal_t     s_term;
 static ros_task_t     s_term_task;
 static bool           s_inited;
@@ -64,23 +62,28 @@ static void app_term_task(void *arg)
 /*
  * app_term_init - 启动终端
  *
- * @io 终端流；NULL 时取平台默认 stdio
+ * @uart 已初始化的 UART 句柄（uart0）
  *
  * 返回：
  *   0  成功
- *  -1  io 不可用 / terminal_init 失败
+ *  -1  uart NULL / uart_stream_attach 失败 / terminal_init 失败
  *  -2  ros_task_create 失败
  */
-int app_term_init(stream_t *io)
+int app_term_init(hal_uart_t *uart)
 {
-    if (io == NULL) {
-        io = ros_io_platform_default();
-    }
-    if (io == NULL) {
+    if (uart == NULL) {
         return -1;
     }
 
-    if (terminal_init(&s_term, io, io, "> ") != 0) {
+    /* attach 模式：不接管 UART 所有权，close 只解绑
+     * 3000ms 为写超时；读超时由 terminal_tick 每次传 0（只取缓存） */
+    if (uart_stream_attach(&s_term_stream, uart, 3000U) != 0) {
+        return -1;
+    }
+
+    if (terminal_init(&s_term, (stream_t *)&s_term_stream,
+                      (stream_t *)&s_term_stream, "> ") != 0) {
+        uart_stream_close(&s_term_stream);
         return -1;
     }
 
@@ -89,6 +92,7 @@ int app_term_init(stream_t *io)
                         app_term_task, NULL,
                         s_term_stack, sizeof(s_term_stack)) != ROS_OK) {
         terminal_deinit(&s_term);
+        uart_stream_close(&s_term_stream);
         return -2;
     }
 

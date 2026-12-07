@@ -2,14 +2,14 @@
   {
     "id": "meter-1",
     "product_id": "1",
-    "link_id": "tcp-1",
+    "link_id": "uart-1",
     "address": "1",
     "interval": 2000
   },
   {
     "id": "meter-2",
     "product_id": "1",
-    "link_id": "tcp-1",
+    "link_id": "uart-1",
     "address": "2",
     "interval": 3000
   }

@@ -21,6 +21,7 @@
 #include "config.h"
 #include "uart_stream.h"
 #include "hal_uart.h"
+#include "log.h"
 
 #ifdef FS_ENABLE
 #include "var_json_file.h"
@@ -171,15 +172,35 @@ static uint16_t link_parity_from(const var_t *v)
 static void link_from_var(const var_t *obj, link_t *l)
 {
     const char *s;
+    const var_t *pv;
 
     link_t_defaults(l);
     s = v_obj_str(obj, "id");
     if (s != NULL) {
         str_copy(l->id, sizeof(l->id), s);
     }
-    s = v_obj_str(obj, "protocol");
-    if (s != NULL) {
-        str_copy(l->protocol, sizeof(l->protocol), s);
+    /* protocol：字符串按名字匹配，数字直接取枚举值 */
+    pv = var_object_get(obj, "protocol");
+    if (pv != NULL) {
+        if (pv->type == VAR_STRING) {
+            const char *name = pv->value.s;
+
+            if (str_icmp(name, "modbus")) {
+                l->protocol = LINK_PROTO_MODBUS;
+            } else if (str_icmp(name, "dlt645")) {
+                l->protocol = LINK_PROTO_DLT645;
+            } else if (str_icmp(name, "cjt188")) {
+                l->protocol = LINK_PROTO_CJT188;
+            } else {
+                l->protocol = LINK_PROTO_NONE;
+            }
+        } else {
+            int32_t n;
+
+            if (var_to_int32(pv, &n)) {
+                l->protocol = (int8_t)n;
+            }
+        }
     }
     l->uart = (uint8_t)v_obj_num(obj, "uart", (double)l->uart);
     l->baudrate = (uint32_t)v_obj_num(obj, "baudrate",
@@ -284,6 +305,19 @@ static stream_t *gw_link_open(const link_t *l)
     return &s_uarts[s_uart_n++].base;
 }
 
+/* 协议枚举 → 协议注册名（0/未知按 modbus，与历史配置兼容） */
+static const char *link_proto_name(int8_t proto)
+{
+    switch (proto) {
+    case LINK_PROTO_DLT645:
+        return "dlt645";
+    case LINK_PROTO_CJT188:
+        return "cjt188";
+    default:
+        return "modbus";
+    }
+}
+
 /* ============================== 主站创建 ============================== */
 
 static int gw_masters_create(void)
@@ -307,7 +341,9 @@ static int gw_masters_create(void)
         if (io == NULL) {
             return GATEWAY_ERR_BUS;
         }
-        proto = (l->protocol[0] != '\0') ? l->protocol : "modbus";
+        proto = link_proto_name(l->protocol);
+        LOG_I("gw", "link %s: uart%u %ubps protocol=%s", l->id,
+              (unsigned)l->uart, (unsigned)l->baudrate, proto);
 
         (void)var_init(&opts);
         (void)var_object_new(&opts);
@@ -711,21 +747,28 @@ int gateway_load(void)
 
     rc = gateway_load_link();
     if (rc != GATEWAY_OK) {
+        LOG_E("gw", "load links failed (%d)", rc);
         return rc;
     }
     rc = gw_masters_create();
     if (rc != GATEWAY_OK) {
+        LOG_E("gw", "create masters failed (%d)", rc);
         return rc;
     }
     rc = gateway_load_model();
     if (rc != GATEWAY_OK) {
+        LOG_E("gw", "load models failed (%d)", rc);
         return rc;
     }
     rc = gateway_load_devices();
     if (rc != GATEWAY_OK) {
+        LOG_E("gw", "load devices failed (%d)", rc);
         return rc;
     }
     s_loaded = true;
+    LOG_I("gw", "loaded: masters=%u devices=%u models=%u",
+          (unsigned)gateway_master_count(), (unsigned)gateway_device_count(),
+          (unsigned)thing_model_count());
     return GATEWAY_OK;
 }
 
@@ -849,13 +892,23 @@ int gateway_start(void)
     s_report_at = ros_tick_get() + gateway_report_period_ms();
     s_task = ros_task_create_dynamic("gateway", 6U, gateway_task_entry, NULL,
                                      3072U);
-    return (s_task != NULL) ? GATEWAY_OK : GATEWAY_ERR_IO;
+    if (s_task == NULL) {
+        LOG_E("gw", "collect task create failed");
+        return GATEWAY_ERR_IO;
+    }
+    LOG_I("gw", "collect task started (report=%ums)", 
+          (unsigned)gateway_report_period_ms());
+    return GATEWAY_OK;
 }
 
 void gateway_stop(void)
 {
     int i;
 
+    if (s_task == NULL) {
+        return;
+    }
+    LOG_I("gw", "collect task stopping");
     s_stop = true;
     for (i = 0; i < 50 && s_task != NULL; i++) {
         ros_sleep_ms(10U);

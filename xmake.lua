@@ -525,6 +525,8 @@ function ros_host_app(name, opts)
         if opts.includedirs then
             add_includedirs(opts.includedirs)
         end
+        -- xmake run 默认在可执行文件目录启动；应用按工程根目录读写 ./gw 等配置
+        set_rundir(opts.rundir or os.projectdir())
         -- 内核 + 组件 + 驱动 + 第三方 + 平台层（沿用对象目标依赖，保证链接顺序）
         local skip = opts.skip_deps or {}
         for _, dep in ipairs(ROS_OBJ_HOST) do

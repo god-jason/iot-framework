@@ -8,11 +8,62 @@
 
 #include "ros.h"
 #include "modbus_decode.h"
+#include "log.h"
 
 #include <string.h>
 
+#define GW_TAG "gw"
+
 static vec_t s_masters;                   /* gateway_master_t* */
 static bool  s_ready;
+
+/* ============================== 采集日志 ============================== */
+
+/* 值转毫单位整数（避免 %f：newlib-nano 下不可用） */
+static long gw_float_milli(float f)
+{
+    double scaled = (double)f * 1000.0;
+
+    return (long)((scaled >= 0.0) ? (scaled + 0.5) : (scaled - 0.5));
+}
+
+static long gw_value_milli(const value_t *v)
+{
+    if (v == NULL) {
+        return 0;
+    }
+    if (v->value.type == VAR_INT32) {
+        return (long)v->value.value.i32 * 1000L;
+    }
+    if (v->value.type == VAR_FLOAT32) {
+        return gw_float_milli(v->value.value.f32);
+    }
+    return 0;
+}
+
+/* 采集结果明细：每个属性一行（DEBUG 级；INFO 级保留设备汇总） */
+static void gw_log_values(const gateway_dev_t *dev)
+{
+    map_iter_t it;
+    map_item_t item;
+
+    if (dev == NULL) {
+        return;
+    }
+    map_iter_begin(&dev->values, &it);
+    while (map_iter_next(&it, &item)) {
+        const value_t *v = (const value_t *)item.value;
+        long m;
+
+        if (v == NULL) {
+            continue;
+        }
+        m = gw_value_milli(v);
+        LOG_I(GW_TAG, "  %s.%s=%ld.%03ld q=%u%s", dev->base.id, item.key,
+              m / 1000L, (m < 0 ? -m : m) % 1000L, (unsigned)v->qual,
+              v->dirty ? " *" : "");
+    }
+}
 
 static void masters_ensure(void)
 {
@@ -267,6 +318,8 @@ static void poll_device(gateway_master_t *m, gateway_dev_t *dev)
         if (rc != PROTOCOL_OK) {
             m->errors++;
             dev->errors++;
+            LOG_W(GW_TAG, "%s poller %u read failed rc=%d", dev->base.id,
+                  (unsigned)i, rc);
             for (k = 0U; k < vec_size(&dev->model->properties); k++) {
                 const thing_property_t *pr =
                     (const thing_property_t *)vec_at(&dev->model->properties, k);
@@ -305,12 +358,22 @@ static void poll_device(gateway_master_t *m, gateway_dev_t *dev)
         dev->fail++;
         gateway_dev_values_mark_bad(dev);
         dev->online = false;
+        LOG_W(GW_TAG, "%s addr=%u offline (fail=%u errors=%u)",
+              dev->base.id, (unsigned)dev->base.address,
+              (unsigned)dev->fail, (unsigned)dev->errors);
+        gw_log_values(dev);
         goto backoff;
     }
     dev->fail = 0U;
     dev->online = true;
     dev->last_ok = ros_tick_get();
     period = dev->base.interval;
+
+    LOG_I(GW_TAG, "%s addr=%u online polls=%u errors=%u values=%u",
+          dev->base.id, (unsigned)dev->base.address,
+          (unsigned)dev->polls, (unsigned)dev->errors,
+          (unsigned)dev->value_count);
+    gw_log_values(dev);
 
 backoff:
     if (!dev->online) {
@@ -410,6 +473,12 @@ int gateway_master_read(gateway_master_t *m, const char *dev_id,
     if (slot == NULL) {
         return GATEWAY_ERR_IO;
     }
+    {
+        long mv = gw_float_milli(v);
+
+        LOG_D(GW_TAG, "%s.%s read=%ld.%03ld", dev->base.id, key,
+              mv / 1000L, (mv < 0 ? -mv : mv) % 1000L);
+    }
     if (value != NULL) {
         *value = slot->value;
     }
@@ -477,5 +546,11 @@ int gateway_master_write(gateway_master_t *m, const char *dev_id,
         return (rc < 0) ? GATEWAY_ERR_IO : GATEWAY_ERR_BUS;
     }
     gateway_dev_value_update(dev, p, f, now_sec());
+    {
+        long mv = gw_float_milli(f);
+
+        LOG_I(GW_TAG, "%s.%s write=%ld.%03ld ok", dev->base.id, key,
+              mv / 1000L, (mv < 0 ? -mv : mv) % 1000L);
+    }
     return GATEWAY_OK;
 }

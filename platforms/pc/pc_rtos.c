@@ -286,8 +286,27 @@ static void pc_sleep_ms(uint32_t ms)
 #endif
 }
 
-static bool s_real_time;
+static bool s_real_time;    /* 由 ros_pc_set_real_time() 运行时打开 */
 static uint64_t s_wall_base_us;
+static bool     s_wall_ready;
+
+/* 首次进入实时等待时，把模拟 tick 对齐到墙钟并提升 Sleep 精度 */
+static void pc_real_time_init(void)
+{
+    if (s_wall_ready) {
+        return;
+    }
+    {
+        uint64_t now = pc_now_us();
+        uint64_t t = (uint64_t)ros_tick_count * 1000ULL;
+
+        s_wall_base_us = (now > t) ? (now - t) : 0U;
+    }
+    s_wall_ready = true;
+#if defined(_WIN32)
+    (void)timeBeginPeriod(1);       /* 提升 Sleep 粒度到 ~1ms */
+#endif
+}
 
 /*
  * 运行时开关：开启后模拟 tick 跟随墙钟（1 tick ≈ 1ms 真实时间），
@@ -299,18 +318,14 @@ void ros_pc_set_real_time(bool on)
         return;
     }
     s_real_time = on;
-#if defined(_WIN32)
     if (on) {
-        (void)timeBeginPeriod(1);       /* 提升 Sleep 粒度到 ~1ms */
+        pc_real_time_init();
     } else {
+        s_wall_ready = false;
+        s_wall_base_us = 0U;
+#if defined(_WIN32)
         (void)timeEndPeriod(1);
-    }
 #endif
-    if (on) {
-        uint64_t now = pc_now_us();
-        uint64_t t = (uint64_t)ros_tick_count * 1000ULL;
-
-        s_wall_base_us = (now > t) ? (now - t) : 0U;
     }
 }
 
@@ -331,6 +346,7 @@ static void pc_wait_until_tick(uint32_t tick)
     if (!s_real_time) {
         return;
     }
+    pc_real_time_init();
     target = s_wall_base_us + (uint64_t)tick * 1000ULL;
     for (;;) {
         now = pc_now_us();
