@@ -10,6 +10,7 @@
 
 #include "app_master.h"
 
+#include "app_config.h"
 #include "master.h"
 #include "net.h"
 #include "ros.h"
@@ -137,6 +138,40 @@ static void on_other(const master_msg_t *msg, void *user)
 {
     (void)user;
     print_msg("other", msg);
+}
+
+/* ------------------------------------------------------- 应用启动入口 */
+
+int app_master_start(void)
+{
+    const master_cfg_t *cc = app_config_master();
+    master_config_t cfg;
+
+    if (cc == NULL) {
+        return -1;
+    }
+    if (net_init() != NET_OK) {
+        return -1;
+    }
+
+    cfg.host = cc->host;
+    cfg.port = (cc->port != 0U) ? cc->port : 1883U;
+    cfg.device_id = cc->device_id;
+    cfg.model_id = cc->model_id;
+    cfg.model_secret = cc->model_secret;
+    cfg.keepalive_s = cc->keepalive_s;
+    cfg.clean_session = cc->clean_session;
+
+    /* 不注册演示回调：下行由 gateway_uplink_attach 的 fallback 处理 */
+    if (master_init(&cfg, NULL) != 0) {
+        return -1;
+    }
+    return (master_start() == NET_OK) ? 0 : -1;
+}
+
+int app_master_tick(uint32_t timeout_ms)
+{
+    return master_tick(timeout_ms);
 }
 
 /* --------------------------------------------------------------- 命令实现 */

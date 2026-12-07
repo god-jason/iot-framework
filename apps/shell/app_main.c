@@ -9,6 +9,10 @@
  * 网关：uart1..uart5 为 TCP 模拟串口（65501..65505）；app_gateway_init()
  * 启动采集任务持续轮询。需要从站时先运行 gw/modbus_slave.py。
  *
+ * 平台接入：app_master_start() 按 app_config 中的 master 参数连接 IoT-DMP，
+ * app 任务循环调用 app_master_tick() 维持连接；master 上线后，
+ * gateway_uplink 的周期上报（$thing/<device_id>/property/report）真正发出。
+ *
  * 本目标定义了 ROS_PC_REAL_TIME：模拟时间跟随墙钟，1 tick ≈ 1ms 真实时间。
  *
  * 交互测试：
@@ -31,6 +35,7 @@
 #include "app_config.h"
 #include "app_fs.h"
 #include "app_gateway.h"
+#include "app_master.h"
 #include "app_modbus.h"
 #include "app_term.h"
 #include "modbus_protocol.h"
@@ -135,8 +140,15 @@ void app_main(void *arg)
         }
     }
 
-    /* app 任务保持存活：ps 里可看到文件系统/终端等初始化期的堆占用 */
+    /* 平台接入：master 上线后 gateway_uplink 的周期上报才会真正发出 */
+    if (app_master_start() != 0) {
+        ros_printf("master: connect failed, uplink data kept dirty\n");
+    }
+
+    /* app 任务兼作平台收发循环：master_* 需在同一任务上下文调用；
+     * 任务保持存活，ps 里也能看到文件系统/终端等初始化期的堆占用 */
     for (;;) {
-        ros_sleep_ms(1000U);
+        (void)app_master_tick(200U);
+        ros_sleep_ms(10U);
     }
 }
