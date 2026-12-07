@@ -48,19 +48,22 @@ void modbus_server_deinit(modbus_server_t *srv)
 
 modbus_server_t *modbus_server_create(stream_t *io)
 {
-    modbus_server_io_t *inst;
+    modbus_server_t *srv;
+    uint8_t *buf;
 
     if (io == NULL) {
         return NULL;
     }
-    inst = (modbus_server_io_t *)ros_mem_calloc(1U, sizeof(*inst));
-    if (inst == NULL) {
+    srv = (modbus_server_t *)ros_mem_calloc(1U, MODBUS_SERVER_ALLOC_SIZE);
+    if (srv == NULL) {
         return NULL;
     }
-    (void)modbus_server_init(&inst->srv, io, 1U);
-    inst->srv.rx = inst->rx;
-    inst->srv.tx = inst->tx;
-    return &inst->srv;
+    (void)modbus_server_init(srv, io, 1U);
+    /* 收发缓冲紧跟在实例之后，与实例同块分配、同块释放 */
+    buf = (uint8_t *)(srv + 1U);
+    srv->rx = buf;
+    srv->tx = buf + MODBUS_SERVER_RX_MAX;
+    return srv;
 }
 
 void modbus_server_destroy(modbus_server_t *srv)
