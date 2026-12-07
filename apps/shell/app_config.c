@@ -12,7 +12,7 @@
 #include "config.h"
 #include "file_stream.h"
 #include "master_config.h"
-#include "modbus-server-config.h"
+#include "modbus_server_config.h"
 #include "ros_mem.h"
 #include "strings.h"
 #include "vfs.h"

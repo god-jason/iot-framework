@@ -13,7 +13,7 @@
 #include "config.h"
 #include "log.h"
 #include "master_config.h"
-#include "modbus-server-config.h"
+#include "modbus_server_config.h"
 #include "modbus.h"
 #include "net.h"
 #include "ros.h"

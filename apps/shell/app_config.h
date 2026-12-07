@@ -6,7 +6,7 @@
  *
  * 配置类型由组件定义：
  *   master_cfg_t         -> src/master/master_config.h（master_init 注册）
- *   modbus_server_cfg_t  -> src/modbus_server/modbus-server-config.h
+ *   modbus_server_cfg_t  -> src/modbus_server/modbus_server_config.h
  *
  * PC 上没有内部 Flash，app_config.c 把配置项存成文件 "/cfg/<key>.json"，
  * 通过 VFS 落到 PC 测试文件系统 files/（app_fs_init 挂载的根），

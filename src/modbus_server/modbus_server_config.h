@@ -2,7 +2,7 @@
 #define MODBUS_SERVER_CONFIG_H
 
 /*
- * modbus-server-config.h - Modbus 从站设备配置
+ * modbus_server_config.h - Modbus 从站设备配置
  *
  * 描述一路 RTU 从站的硬件与协议参数：串口号、从站地址、波特率、
  * 校验方式、字长、停止位、事务超时与帧间静默时间。
