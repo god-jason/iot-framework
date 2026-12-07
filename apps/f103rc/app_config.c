@@ -20,6 +20,10 @@
 
 /* ============================== fkv 后端适配 ============================== */
 
+/* 配置项寄存器地址（统一在此分配） */
+#define APP_CFG_REG_MASTER  0x0100U
+#define APP_CFG_REG_MODBUS  0x0000U
+
 /* 类型化写入：flatten 成连续字节后存 fkv */
 static int kv_set(const config_item_t *item, const void *data)
 {
@@ -136,8 +140,8 @@ int app_config_init(void)
     /* 注入 fkv 回调：后续 config_* 复用该实例 */
     (void)config_init(&s_kv_ops);
 
-    /* master 类型由 src/master 注册；modbus 在本应用注册 */
-    (void)master_cfg_register();
+    /* 注册配置类型：寄存器地址在此统一分配 */
+    CFG_REGISTER(MASTER_CFG_KEY, master_cfg_t, APP_CFG_REG_MASTER);
     CFG_REGISTER(APP_CFG_KEY_MODBUS, modbus_cfg_t, APP_CFG_REG_MODBUS);
 
     master_defaults();

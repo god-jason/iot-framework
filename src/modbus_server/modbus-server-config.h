@@ -8,7 +8,8 @@
  * 校验方式、字长、停止位、事务超时与帧间静默时间。
  *
  * 字段表供 src/config 的 STRUCT_DEFINE 使用，可直接用 cfg 命令按 JSON
- * 读写；本文件不实现读写逻辑，由应用按需注册（CFG_REGISTER）。
+ * 读写；配置类型由应用在 app_config.c 中用 CFG_REGISTER 注册，
+ * 寄存器起始地址也在那里统一分配。
  */
 
 #include "struct.h"
@@ -17,9 +18,8 @@
 extern "C" {
 #endif
 
-/* 配置键与保持寄存器映射起始地址（注册到 src/config 时使用） */
+/* 配置键（寄存器地址由应用分配） */
 #define MODBUS_SERVER_CFG_KEY       "modbus"
-#define MODBUS_SERVER_CFG_REG_ADDR  0x0000U
 
 /* 取值范围 */
 #define MODBUS_SERVER_UART_MIN      0U
@@ -52,12 +52,6 @@ extern "C" {
     X(uint16, silent_ms,    4)
 
 STRUCT_DEFINE(modbus_server_cfg_t, MODBUS_SERVER_CFG_FIELDS)
-
-/*
- * 注册 modbus_server_cfg_t 配置类型（幂等：内部只有一份 config_item_t）。
- * 返回 CONFIG_OK 或 config_register 的错误码。
- */
-int modbus_server_cfg_register(void);
 
 #ifdef __cplusplus
 }

@@ -6,7 +6,7 @@
  * （PC 映射 stdin/stdout）并在独立任务里跑 terminal_tick。
  * 不再依赖 roshell：无 hello 口令，上电即可输入命令。
  *
- * 网关：uart1..uart5 为 TCP 模拟串口（65501..65505）；app_gateway_init()
+ * 网关：uart1..uart5 为 TCP 模拟串口（65501..65505）；gateway_start()
  * 启动采集任务持续轮询。需要从站时先运行 files/modbus_slave.py。
  *
  * 平台接入：app_master_start() 按 app_config 中的 master 参数连接 IoT-DMP，
@@ -27,17 +27,28 @@
  */
 
 #include "hal.h"
-#include "fan.h"
 #include "ros.h"
 #include "common.h"
 #include "app.h"
-#include "app_cmd.h"
+#include "command.h"
+#include "config_cmd.h"
+#include "datetime_cmd.h"
+#include "fs_cmd.h"
+#include "gpio_cmd.h"
+#include "net_cmd.h"
+#include "fan_cmd.h"
+#include "encoder_cmd.h"
+#include "motor_cmd.h"
+#include "servo_cmd.h"
+#include "stepper_cmd.h"
+#include "gateway_cmd.h"
 #include "app_config.h"
 #include "app_fs.h"
-#include "app_gateway.h"
+#include "gateway.h"
 #include "app_master.h"
 #include "app_modbus.h"
 #include "app_term.h"
+#include "uart_stream.h"
 #include "modbus_protocol.h"
 #include "version.h"
 #include "pc.h"
@@ -47,22 +58,49 @@
 #define APP_MEM_POOL_SIZE   (2U * 1024U * 1024U)
 static uint64_t s_mem_pool[(APP_MEM_POOL_SIZE + 7U) / 8U];
 
-/* ------------------------------ 硬件演示 ------------------------------ */
-
 static hal_uart_t s_uart;                 /* uart0：shell 控制台 */
+static uart_stream_t s_term_stream;       /* uart0 -> stream，交给 app_term */
 
-/* 演示用 PWM 通道：由应用准备句柄，风扇实例直接使用 */
-static hal_pwm_t s_demo_pwm[2];
+/* ------------------------------ 命令注册 ------------------------------ */
 
-/* 演示用风扇：把 PWM 通道包装成 fan 实例，fan 命令里用 fan 0 / fan 1 操作 */
-static fan_t     s_demo_fan[2];
-static fan_ops_t s_demo_fan_ops[2];
-
-static int demo_fan_duty(void *ctx, uint16_t duty)
+static int cmd_quit(cmd_ctx_t *ctx, const char *args)
 {
-    hal_pwm_t *pwm = (hal_pwm_t *)ctx;
+    (void)args;
+    app_fs_deinit();
+    cmd_printf(ctx, "bye\n");
+    ros_stop();
+    return 0;
+}
 
-    return (hal_pwm_set_duty(pwm, (uint32_t)duty * 10U) == HAL_OK) ? 0 : -1;
+static const cmd_t s_quit_def = {
+    "quit", "stop the shell demo", cmd_quit, NULL, NULL, NULL, NULL
+};
+
+/* 全部 shell 命令在此集中注册；各组件不再隐式注册 */
+static void app_register_commands(void)
+{
+    /* 通用组件命令 */
+    (void)config_cmd_register();        /* cfg */
+    (void)datetime_cmd_register();      /* date */
+    (void)fs_cmd_register();            /* ls/cat/put/... */
+    (void)gpio_cmd_register();          /* gpio */
+    (void)net_cmd_register();           /* ping */
+
+    /* 执行器命令（实例通过 *_cmd_add 登记，命令本身先注册好） */
+    fan_cmd_register();                 /* fan */
+    encoder_cmd_register();             /* encoder */
+    motor_cmd_register();               /* motor */
+    servo_cmd_register();               /* servo */
+    stepper_cmd_register();             /* stepper */
+
+    /* 采集网关调试命令 */
+    (void)gateway_cmd_register();       /* gw status/load/poll/report */
+
+    /* 应用模块命令 */
+    app_master_register();              /* master */
+
+    /* 应用自有命令 */
+    (void)cmd_register(&s_quit_def);    /* quit */
 }
 
 void app_main(void *arg)
@@ -81,7 +119,7 @@ void app_main(void *arg)
 
     version_print();
 
-    app_cmd_register();                 /* 命令统一注册（app_cmd.c） */
+    app_register_commands();            /* 命令统一注册（本文件） */
     /* 文件系统：把 ./files 挂载为 VFS 根（配置、网关 JSON 都在这里） */
     (void)app_fs_init(NULL);
 
@@ -92,31 +130,9 @@ void app_main(void *arg)
 
     /* 采集网关：内部先启动本机 Modbus 从站模拟器（65501），
      * 再启动网关服务，采集任务随之持续轮询 */
-    (void)app_gateway_init();
-
-    /* 准备两路 PWM 演示通道（PC 平台为模拟实现），并包装成风扇实例 */
-    {
-        hal_pwm_config_t pcfg = {
-            .id = 0U,
-            .channel = 1U,
-            .frequency = 1000U,
-            .duty = 5000U,
-            .polarity = HAL_PWM_POLARITY_HIGH
-        };
-        uint32_t i;
-
-        for (i = 0U; i < 2U; i++) {
-            pcfg.channel = (uint8_t)(i + 1U);
-            pcfg.id = (uint8_t)i;
-            if (hal_pwm_init(&s_demo_pwm[i], &pcfg) != HAL_OK) {
-                continue;
-            }
-
-            /* 同一个 PWM 通道再包装成风扇实例（fan_init 会注册 fan 命令） */
-            s_demo_fan_ops[i].set_duty = demo_fan_duty;
-            s_demo_fan_ops[i].ctx = &s_demo_pwm[i];
-            (void)fan_init(&s_demo_fan[i], &s_demo_fan_ops[i]);
-        }
+    /* 采集网关：内部加载配置并创建采集任务 */
+    if (gateway_start() != GATEWAY_OK) {
+        ros_printf("gateway: start failed\n");
     }
 
     /* 终端：uart0（PC 映射 stdin/stdout），shell 与网关互不占用 */
@@ -132,8 +148,11 @@ void app_main(void *arg)
         ucfg.mode         = HAL_UART_MODE_TX_RX;
         ucfg.id           = 0U;             /* uart0 → stdin/stdout */
 
+        /* 打开串口流后交给终端：终端本身不直接访问 UART */
         if (hal_uart_init(&s_uart, &ucfg) != HAL_OK ||
-            app_term_init(&s_uart) != 0) {
+            uart_stream_attach(&s_term_stream, &s_uart, 3000U) != 0 ||
+            app_term_init((stream_t *)&s_term_stream) != 0 ||
+            app_term_start() != 0) {
             ros_printf("term: init failed\n");
             app_set_exit_code(1);
             return;

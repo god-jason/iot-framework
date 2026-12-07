@@ -4,8 +4,8 @@
 /*
  * master_config.h - 平台接入配置结构（由 master 组件持有）
  *
- * 配置项以 MASTER_CFG_KEY 注册到 src/config，应用通过 cfg 命令或
- * config_load/config_save 读写；master_start() 启动时自动读取。
+ * 配置项以 MASTER_CFG_KEY 注册到 src/config；寄存器地址由应用在
+ * app_config.c 中用 CFG_REGISTER 统一分配。master_start() 启动时读取。
  */
 
 #include "struct.h"
@@ -14,9 +14,8 @@
 extern "C" {
 #endif
 
-/* 配置键与保持寄存器映射起始地址 */
+/* 配置键（寄存器地址由应用分配） */
 #define MASTER_CFG_KEY          "master"
-#define MASTER_CFG_REG_ADDR     0x0100U
 
 /* 平台连接参数 */
 #define MASTER_CFG_FIELDS(X) \
@@ -29,12 +28,6 @@ extern "C" {
     X(bool,   clean_session,  true)
 
 STRUCT_DEFINE(master_cfg_t, MASTER_CFG_FIELDS)
-
-/*
- * 注册 master 配置类型（幂等：内部只有一份 config_item_t）。
- * 返回 CONFIG_OK 或 config_register 的错误码。
- */
-int master_cfg_register(void);
 
 #ifdef __cplusplus
 }

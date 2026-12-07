@@ -881,22 +881,6 @@ typedef struct {
 
 static modbus_server_svc_t s_svc;
 
-/* 注册配置类型（静态项保证重复调用幂等） */
-int modbus_server_cfg_register(void)
-{
-    static const config_item_t item = {
-        MODBUS_SERVER_CFG_KEY, "modbus_server_cfg_t",
-        (uint16_t)MODBUS_SERVER_CFG_REG_ADDR,
-        (uint16_t)sizeof(modbus_server_cfg_t),
-        modbus_server_cfg_t_to_json_stream,
-        modbus_server_cfg_t_from_json_stream,
-        modbus_server_cfg_t_flatten,
-        modbus_server_cfg_t_unflatten
-    };
-
-    return config_register(&item);
-}
-
 /* 读取配置并做取值钳制；无记录时使用字段表默认值 */
 static int svc_load_config(void)
 {
@@ -1015,9 +999,6 @@ int modbus_server_init(void)
 {
     if (s_svc.uart_ready) {
         return 0;                           /* 已初始化 */
-    }
-    if (modbus_server_cfg_register() != CONFIG_OK) {
-        return MODBUS_ERR_PARAM;
     }
     if (svc_load_config() != 0) {
         return MODBUS_ERR_PARAM;

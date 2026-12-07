@@ -154,9 +154,9 @@ int modbus_server_poll(modbus_server_t *slave, const uint8_t *in, uint32_t in_le
 
 /*
  * 初始化从站服务：
- *   1) 注册 modbus_server_cfg_t 配置类型；
- *   2) 读取配置（键 MODBUS_SERVER_CFG_KEY，无记录用默认值）；
- *   3) 按 uart/baudrate/parity/字长/停止位打开串口。
+ *   1) 读取配置（键 MODBUS_SERVER_CFG_KEY，无记录用默认值）；
+ *   2) 按 uart/baudrate/parity/字长/停止位打开串口。
+ * 配置类型需应用先用 CFG_REGISTER(MODBUS_SERVER_CFG_KEY, ...) 注册。
  * 不创建任务；需在 config_init 与调度器启动之后调用。
  * 返回 0 成功；MODBUS_ERR_PARAM / MODBUS_ERR_TRANSPORT 失败。
  */

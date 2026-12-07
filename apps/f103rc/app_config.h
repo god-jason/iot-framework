@@ -29,9 +29,6 @@ extern "C" {
 
 #define MODBUS_CFG_MAGIC        0x4D4F4431U     /* 'MOD1' */
 
-/* Modbus 保持寄存器映射起始地址（config_item_t.register_address） */
-#define APP_CFG_REG_MODBUS      0x0000U
-
 /* Modbus RTU 从站参数：address 1..247；baudrate/parity/stop_bits 重启后生效
  * parity：0=无 1=偶 2=奇；stop_bits：0=1 位 1=2 位（与 HAL 枚举一致） */
 #define MODBUS_CFG_FIELDS(X) \

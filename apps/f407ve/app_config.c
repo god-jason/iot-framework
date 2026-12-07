@@ -22,6 +22,9 @@
 
 #include <string.h>
 
+/* 配置项寄存器地址（统一在此分配） */
+#define APP_CFG_REG_MASTER  0x0100U
+
 /* ============================== fkv 后端适配 ============================== */
 
 /* 类型化写入：flatten 成连续字节后存 fkv */
@@ -174,10 +177,9 @@ int app_config_init(void)
     s_cfg.boot_count++;
     s_ready = 1U;
 
-    /* master 接入参数同步到 src/master 的配置项 */
-    if (master_cfg_register() != CONFIG_OK) {
-        LOG_W("cfg", "master config register failed");
-    } else if (master_cfg_sync() != 0) {
+    /* master 接入参数同步到 src/master 的配置项（地址在此分配） */
+    CFG_REGISTER(MASTER_CFG_KEY, master_cfg_t, APP_CFG_REG_MASTER);
+    if (master_cfg_sync() != 0) {
         LOG_W("cfg", "master config sync failed");
     }
 

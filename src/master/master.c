@@ -292,10 +292,7 @@ int master_init(const master_callbacks_t *cbs)
     s_m.inited = false;
     s_m.online = false;
 
-    /* 注册配置类型：应用可用 cfg 命令读写 master_cfg_t */
-    if (master_cfg_register() != CONFIG_OK) {
-        return -1;
-    }
+    /* 配置类型由应用用 CFG_REGISTER(MASTER_CFG_KEY, ...) 注册 */
     if (cbs != NULL) {
         s_m.cbs = *cbs;
     } else {

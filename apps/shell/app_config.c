@@ -11,6 +11,8 @@
 
 #include "config.h"
 #include "file_stream.h"
+#include "master_config.h"
+#include "modbus-server-config.h"
 #include "ros_mem.h"
 #include "strings.h"
 #include "vfs.h"
@@ -134,8 +136,9 @@ int app_config_init(void)
     /* 绑定 VFS 后端：后续 config_* 读写落到 /cfg/<key>.json */
     (void)config_init(&s_store_ops);
 
-    /* 注册类型，cfg 命令与 config_load/save 才能按 id 找到 JSON/寄存器映射 */
-    CFG_REGISTER(APP_CFG_KEY_MODBUS, modbus_cfg_t, APP_CFG_REG_MODBUS);
+    /* 注册配置类型：寄存器地址在此直接指定 */
+    CFG_REGISTER(MODBUS_SERVER_CFG_KEY, modbus_server_cfg_t, 0x0000U);
+    CFG_REGISTER(MASTER_CFG_KEY, master_cfg_t, 0x0100U);
 
     return 0;
 }

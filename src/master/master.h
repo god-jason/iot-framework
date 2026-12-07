@@ -20,7 +20,8 @@
  *
  * 使用顺序：
  *   master_callbacks_t cbs = { ... };
- *   master_init(&cbs);            // 注册 master_cfg_t 配置类型
+ *   CFG_REGISTER(MASTER_CFG_KEY, master_cfg_t, <寄存器地址>);  // app_config.c
+ *   master_init(&cbs);            // 保存下行回调
  *   master_start();               // 读取配置并连接/订阅
  *   while (...) {
  *       master_tick(200);          // 收发 + 断线重连 + 心跳
@@ -99,7 +100,7 @@ typedef struct {
     void *user;                      /* 透传给所有回调 */
 } master_callbacks_t;
 
-/* 初始化：注册 master 配置类型并保存回调（cbs 可为 NULL） */
+/* 初始化：保存下行回调（cbs 可为 NULL）；配置类型由应用 CFG_REGISTER */
 int  master_init(const master_callbacks_t *cbs);
 
 /* 读取配置（无记录时用默认值），建立连接并订阅全部下行主题 */
