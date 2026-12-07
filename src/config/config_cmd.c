@@ -57,24 +57,13 @@ static int cfg_list(cmd_ctx_t *ctx)
     cmd_printf(ctx, "NAME                 KEY                  SIZE  STATE\n");
     for (i = 0U; i < n; i++) {
         const config_item_t *item = config_item_at(i);
-        const char *state = "io!";
-        void *buf;
+        const char *state = "default";
+        void *data;
 
-        buf = ros_mem_malloc(item->size);
-        if (buf != NULL) {
-            int rc;
-
-            memset(buf, 0, item->size);
-            rc = config_load(item->id, buf, item->size);
-
-            if (rc == CONFIG_OK) {
-                state = "saved";
-            } else if (rc == CONFIG_NONE) {
-                state = "default";
-            } else if (rc == CONFIG_ERR_SIZE) {
-                state = "size!";
-            }
-            ros_mem_free(buf);
+        data = config_load(item->id);
+        if (data != NULL) {
+            state = "saved";
+            ros_mem_free(data);
         }
         cmd_printf(ctx, "%-20s %-20s %5u  %s\n", item->name,
                    item->id, (unsigned)item->size, state);
@@ -103,20 +92,21 @@ static char *cfg_to_json(const config_item_t *item, const void *data)
     return buf;
 }
 
-/* 读取配置并输出 JSON；无记录/长度不符时输出默认值 */
+/* 读取配置并输出 JSON；无记录时输出默认值 */
 static int cfg_get(cmd_ctx_t *ctx, const config_item_t *item)
 {
-    void *data = ros_mem_malloc(item->size);
+    void *data = config_load(item->id);
     char *json;
 
     if (data == NULL) {
-        cmd_printf(ctx, "cfg: no memory\n");
-        return -1;
-    }
-    memset(data, 0, item->size);
-    if (config_load(item->id, data, item->size) != CONFIG_OK) {
         string_stream_t in;
 
+        data = ros_mem_malloc(item->size);
+        if (data == NULL) {
+            cmd_printf(ctx, "cfg: no memory\n");
+            return -1;
+        }
+        memset(data, 0, item->size);
         if (string_stream_open_read(&in, "{}", 2U) == 0) {
             (void)item->from_json_stream(data, (stream_t *)&in);
         }

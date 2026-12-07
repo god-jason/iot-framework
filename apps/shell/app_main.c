@@ -7,7 +7,7 @@
  * 不再依赖 roshell：无 hello 口令，上电即可输入命令。
  *
  * 网关：uart1..uart5 为 TCP 模拟串口（65501..65505）；app_gateway_init()
- * 启动采集任务持续轮询。需要从站时先运行 gw/modbus_slave.py。
+ * 启动采集任务持续轮询。需要从站时先运行 files/modbus_slave.py。
  *
  * 平台接入：app_master_start() 按 app_config 中的 master 参数连接 IoT-DMP，
  * app 任务循环调用 app_master_tick() 维持连接；master 上线后，
@@ -82,7 +82,7 @@ void app_main(void *arg)
     version_print();
 
     app_cmd_register();                 /* 命令统一注册（app_cmd.c） */
-    /* 文件系统：以当前工作目录为 VFS 根（./gw/links.json 等直接可编辑） */
+    /* 文件系统：把 ./files 挂载为 VFS 根（配置、网关 JSON 都在这里） */
     (void)app_fs_init(NULL);
 
     /* Modbus：先加载配置，再初始化从站并注册 modbus 协议 */

@@ -8,7 +8,8 @@
  * 本应用为 52KB 精简固件（未编译 roshell / net / mqtt / ML307 驱动），
  * 因此这里只保留平台参数的初始化与校验，4G/MQTT 链路后续再接入。
  *
- * 平台参数定义与持久化见 app_config.h 的 master_cfg_t。
+ * 平台参数定义见 src/master/master_config.h 的 master_cfg_t，
+ * 由 app_config 负责 KV 持久化。
  */
 
 #include "app_config.h"

@@ -2,7 +2,7 @@
  * gateway.c - 采集网关主入口
  *
  * 加载流程：
- *   1) gateway_load_link()     解析链路（links.json / config）
+ *   1) gateway_load_link()     解析链路（links.json）
  *   2) 每条链路创建字节流与主站（gateway_master_create）
  *   3) gateway_load_model()    按设备 product_id 加载并注册物模型
  *   4) gateway_load_devices()  解析设备并按 link_id 挂载到主站
@@ -18,7 +18,6 @@
 #include "strings.h"
 #include "strconv.h"
 #include "var.h"
-#include "config.h"
 #include "uart_stream.h"
 #include "hal_uart.h"
 #include "log.h"
@@ -60,17 +59,6 @@ static bool  s_models_ready;
 /* 字节流池（地址稳定，交给主站后由本模块关闭） */
 static uart_stream_t s_uarts[GATEWAY_MAX_LINKS];
 static uint8_t       s_uart_n;
-
-/* config 二进制块 */
-typedef struct {
-    uint16_t count;
-    link_t   items[GATEWAY_MAX_LINKS];
-} gw_links_blob_t;
-
-typedef struct {
-    uint16_t count;
-    device_t items[GATEWAY_MAX_DEVICES];
-} gw_devices_blob_t;
 
 /* ============================== 小工具 ============================== */
 
@@ -369,6 +357,21 @@ static int gw_masters_create(void)
 
 /* ============================== 链路加载 ============================== */
 
+#ifdef FS_ENABLE
+/* dir + "/" + name；dir 为空或以 '/' 结尾时不重复加分隔符 */
+static void gw_path_join(char *out, uint32_t cap, const char *dir,
+                         const char *name)
+{
+    if (dir == NULL || dir[0] == '\0') {
+        (void)str_printf(out, cap, "/%s", name);
+    } else if (dir[strlen(dir) - 1U] == '/') {
+        (void)str_printf(out, cap, "%s%s", dir, name);
+    } else {
+        (void)str_printf(out, cap, "%s/%s", dir, name);
+    }
+}
+#endif
+
 int gateway_load_link_json(const char *dir)
 {
 #ifdef FS_ENABLE
@@ -388,7 +391,7 @@ int gateway_load_link_json(const char *dir)
     if (sb == NULL) {
         return GATEWAY_ERR_LIMIT;
     }
-    (void)str_printf(path, sizeof(path), "%s/links.json", dir);
+    (void)gw_path_join(path, sizeof(path), dir, "links.json");
     (void)var_init(&root);
     if (!var_from_json_file(path, &root, sb, GATEWAY_JSON_MAX)) {
         rc = GATEWAY_ERR_IO;
@@ -414,44 +417,9 @@ int gateway_load_link_json(const char *dir)
 #endif
 }
 
-int gateway_load_link_config(void)
-{
-    gw_links_blob_t *blob;
-    uint32_t len = 0U;
-    uint16_t i;
-    int rc = CONFIG_OK;
-
-    links_ensure();
-    vec_clear(&s_links);
-
-    blob = (gw_links_blob_t *)ros_mem_malloc(sizeof(*blob));
-    if (blob == NULL) {
-        return GATEWAY_ERR_LIMIT;
-    }
-    memset(blob, 0, sizeof(*blob));
-    rc = config_load_raw(GATEWAY_CFG_KEY_LINKS, blob, sizeof(*blob), &len);
-    if (rc == CONFIG_OK && len == sizeof(*blob)) {
-        for (i = 0U; i < blob->count && i < GATEWAY_MAX_LINKS; i++) {
-            if (blob->items[i].id[0] == '\0') {
-                continue;
-            }
-            if (vec_push(&s_links, &blob->items[i]) != 0) {
-                ros_mem_free(blob);
-                return GATEWAY_ERR_LIMIT;
-            }
-        }
-    }
-    ros_mem_free(blob);
-    return GATEWAY_OK;
-}
-
 int gateway_load_link(void)
 {
-#ifdef FS_ENABLE
     return gateway_load_link_json(GATEWAY_DEFAULT_DIR);
-#else
-    return gateway_load_link_config();
-#endif
 }
 
 /* ============================== 物模型加载 ============================== */
@@ -493,6 +461,7 @@ static int gw_model_json_one(const device_t *dev, void *user)
 {
     const char *dir = (const char *)user;
     char path[GATEWAY_PATH_MAX];
+    char name[GATEWAY_ID_MAX + 8U];
     thing_model_t *m;
 
     if (dev->product_id[0] == '\0' ||
@@ -503,7 +472,8 @@ static int gw_model_json_one(const device_t *dev, void *user)
     if (m == NULL) {
         return GATEWAY_ERR_LIMIT;
     }
-    (void)str_printf(path, sizeof(path), "%s/%s.json", dir, dev->product_id);
+    (void)str_printf(name, sizeof(name), "%s.json", dev->product_id);
+    gw_path_join(path, sizeof(path), dir, name);
     if (thing_model_from_json_file(m, dev->product_id, path) != 0) {
         ros_mem_free(m);
         return GATEWAY_OK;          /* 模型缺失：设备保留，暂不取值 */
@@ -535,7 +505,7 @@ static int gw_devices_json_scan(const char *dir, device_visit_fn fn, void *user)
     if (sb == NULL) {
         return GATEWAY_ERR_LIMIT;
     }
-    (void)str_printf(path, sizeof(path), "%s/devices.json", dir);
+    (void)gw_path_join(path, sizeof(path), dir, "devices.json");
     (void)var_init(&root);
     if (!var_from_json_file(path, &root, sb, GATEWAY_JSON_MAX)) {
         rc = GATEWAY_ERR_IO;
@@ -572,93 +542,9 @@ int gateway_load_model_json(const char *dir)
 #endif
 }
 
-static int gw_model_config_one(const device_t *dev, void *user)
-{
-    char key[32];
-    char *json;
-    thing_model_t *m;
-    int rc;
-
-    (void)user;
-    if (dev->product_id[0] == '\0' ||
-        thing_model_find(dev->product_id) != NULL) {
-        return GATEWAY_OK;
-    }
-    (void)str_printf(key, sizeof(key), GATEWAY_CFG_KEY_MODEL,
-                     dev->product_id);
-    json = (char *)ros_mem_malloc(GATEWAY_JSON_MAX);
-    if (json == NULL) {
-        return GATEWAY_ERR_LIMIT;
-    }
-    memset(json, 0, GATEWAY_JSON_MAX);
-    rc = config_load_raw(key, json, GATEWAY_JSON_MAX, NULL);
-    if (rc != CONFIG_OK || json[0] == '\0') {
-        ros_mem_free(json);
-        return GATEWAY_OK;          /* 无模型配置：设备保留 */
-    }
-    m = (thing_model_t *)ros_mem_calloc(1U, sizeof(*m));
-    if (m == NULL) {
-        ros_mem_free(json);
-        return GATEWAY_ERR_LIMIT;
-    }
-    if (thing_model_from_json_text(m, dev->product_id, json) != 0) {
-        ros_mem_free(json);
-        ros_mem_free(m);
-        return GATEWAY_OK;
-    }
-    ros_mem_free(json);
-    if (gw_model_register_new(m) != GATEWAY_OK) {
-        STRUCT_FREE(thing_model_t, m);
-        ros_mem_free(m);
-        return GATEWAY_ERR_LIMIT;
-    }
-    return GATEWAY_OK;
-}
-
-static int gw_devices_config_scan(int (*fn)(const device_t *dev, void *user),
-                                  void *user)
-{
-    gw_devices_blob_t *blob;
-    uint32_t len = 0U;
-    uint16_t i;
-    int rc = GATEWAY_OK;
-
-    blob = (gw_devices_blob_t *)ros_mem_malloc(sizeof(*blob));
-    if (blob == NULL) {
-        return GATEWAY_ERR_LIMIT;
-    }
-    memset(blob, 0, sizeof(*blob));
-    rc = config_load_raw(GATEWAY_CFG_KEY_DEVICES, blob, sizeof(*blob), &len);
-    if (rc == CONFIG_OK && len == sizeof(*blob)) {
-        rc = GATEWAY_OK;
-        for (i = 0U; i < blob->count && i < GATEWAY_MAX_DEVICES; i++) {
-            if (blob->items[i].id[0] == '\0') {
-                continue;
-            }
-            rc = fn(&blob->items[i], user);
-            if (rc != GATEWAY_OK) {
-                break;
-            }
-        }
-    } else {
-        rc = GATEWAY_OK;
-    }
-    ros_mem_free(blob);
-    return rc;
-}
-
-int gateway_load_model_config(void)
-{
-    return gw_devices_config_scan(gw_model_config_one, NULL);
-}
-
 int gateway_load_model(void)
 {
-#ifdef FS_ENABLE
     return gateway_load_model_json(GATEWAY_DEFAULT_DIR);
-#else
-    return gateway_load_model_config();
-#endif
 }
 
 /* ============================== 设备加载 ============================== */
@@ -693,18 +579,9 @@ int gateway_load_devices_json(const char *dir)
 #endif
 }
 
-int gateway_load_devices_config(void)
-{
-    return gw_devices_config_scan(gw_device_attach_one, NULL);
-}
-
 int gateway_load_devices(void)
 {
-#ifdef FS_ENABLE
     return gateway_load_devices_json(GATEWAY_DEFAULT_DIR);
-#else
-    return gateway_load_devices_config();
-#endif
 }
 
 /* ============================== 生命周期 ============================== */

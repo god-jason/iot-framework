@@ -40,7 +40,8 @@
 
 /* ============================== 默认参数 ============================== */
 
-#define GATEWAY_DEFAULT_DIR    "/gw"
+/* 默认配置目录：VFS 根（PC 上为 files/，板级为挂载的根目录） */
+#define GATEWAY_DEFAULT_DIR    "/"
 #define GATEWAY_DEFAULT_PERIOD 1000U   /* 默认采集周期 ms */
 #define GATEWAY_DEFAULT_REPORT 60000U  /* 默认上报周期 ms */
 #define GATEWAY_DEFAULT_TIMEOUT 500U   /* 单事务超时 ms */
@@ -49,13 +50,5 @@
 #ifndef GATEWAY_JSON_MAX
 #define GATEWAY_JSON_MAX       4096U   /* 单个 JSON 文件读取上限 */
 #endif
-
-/* ============================== 配置键 ============================== */
-
-/* links / devices 以 link_t[] / device_t[] 的二进制块存于 config */
-#define GATEWAY_CFG_KEY_LINKS    "gw.links"
-#define GATEWAY_CFG_KEY_DEVICES  "gw.devices"
-/* 物模型以 JSON 文本存于 gw.model<product_id>，如 gw.model1 */
-#define GATEWAY_CFG_KEY_MODEL    "gw.model%s"
 
 #endif /* GATEWAY_CONFIG_H */

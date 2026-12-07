@@ -1,20 +1,17 @@
 /*
- * config.c - 基于 fkv 的配置存储（单例）
+ * config.c - 配置存储（单例，存储后端由应用注入）
  *
- * 配置结构体以原始内存形式作为 KV 的一条 value：
- *   save   -> fkv_put：追加记录，写头与数据后回读校验，最后写 Commit；
- *   load   -> fkv_get：取该键最新值；
- *   delete -> fkv_del：追加墓碑记录，旧记录由压缩回收。
+ * 本层只维护配置类型注册表并按 key 查找；具体编码与落盘全部由
+ * 后端回调完成：
+ *   save   -> ops.set(item, data)：应用自行 flatten / JSON 序列化后存储；
+ *   load   -> ops.get(item)：应用读出并还原结构体；
+ *   exists -> ops.exists；delete -> ops.delete。
  *
- * 上下文只保留一份（config_init 绑定），双区滚动、CRC32、掉电恢复、
- * 空间压缩全部由 src/fkv 负责；fkv 本身不加锁，并发保护由本层
- * 用一把 ROS 互斥量完成（调度器未启动时自动降级为无锁单线程访问）。
+ * 上下文只保留一份（config_init 注入回调），本层不再加锁。
  */
 
 #include "config.h"
 
-#include "ros_mem.h"
-#include "ros_mutex.h"
 #include "vec.h"
 
 #include <stddef.h>
@@ -50,65 +47,38 @@ static const config_item_t *config_item_get(uint32_t index)
 }
 
 static struct {
-    fkv_t  *kv;
-    uint32_t max_size;
-    uint16_t version;
-    ros_mutex_t lock;
-    uint8_t *scratch;                       /* flatten/unflatten 临时区 */
-    uint32_t scratch_size;
-    uint8_t  ready;
-    uint8_t  lock_ready;
+    config_ops_t ops;
+    uint8_t ready;
 } s_cfg;
 
 static int config_ready(void)
 {
-    return (s_cfg.ready != 0U && s_cfg.kv != NULL) ? 1 : 0;
+    return (s_cfg.ready != 0U &&
+            s_cfg.ops.set != NULL && s_cfg.ops.get != NULL &&
+            s_cfg.ops.exists != NULL && s_cfg.ops.delete != NULL) ? 1 : 0;
 }
 
-/* 进入临界区；返回 1 表示已持锁，0 表示当前无需/无法加锁 */
-static int config_enter(void)
+/* 后端返回码归一：已知 CONFIG_* 原样返回，其余统一为 IO 错误 */
+static int config_result(int rc)
 {
-    if (s_cfg.lock_ready != 0U &&
-        ros_mutex_lock(&s_cfg.lock, ROS_TIMEOUT_FOREVER) == ROS_OK) {
-        return 1;
+    if (rc == CONFIG_OK || rc == CONFIG_NONE ||
+        rc == CONFIG_ERR_PARAM || rc == CONFIG_ERR_SIZE) {
+        return rc;
     }
-    return 0;
+    return CONFIG_ERR_IO;
 }
 
-static void config_leave(int locked)
-{
-    if (locked != 0) {
-        (void)ros_mutex_unlock(&s_cfg.lock);
-    }
-}
+/* 按 id 查找已注册配置项（定义见文件后部） */
+static const config_item_t *config_item_by_id(const char *key);
 
-int config_init(fkv_t *kv, uint16_t version, uint32_t max_size)
+int config_init(const config_ops_t *ops)
 {
-    if (kv == NULL || max_size == 0U) {
+    if (ops == NULL || ops->set == NULL || ops->get == NULL ||
+        ops->exists == NULL || ops->delete == NULL) {
         return CONFIG_ERR_PARAM;
     }
 
-    /* flatten/unflatten 临时区：不能借用 fkv workbuf，fkv_put 内部压缩会复用 */
-    if (s_cfg.scratch == NULL || s_cfg.scratch_size < max_size) {
-        uint8_t *buf = (uint8_t *)ros_mem_malloc(max_size);
-
-        if (buf == NULL) {
-            return CONFIG_ERR_PARAM;
-        }
-        if (s_cfg.scratch != NULL) {
-            ros_mem_free(s_cfg.scratch);
-        }
-        s_cfg.scratch = buf;
-        s_cfg.scratch_size = max_size;
-    }
-
-    if (s_cfg.lock_ready == 0U && ros_mutex_init(&s_cfg.lock) == ROS_OK) {
-        s_cfg.lock_ready = 1U;
-    }
-
-    s_cfg.kv = kv;
-    s_cfg.max_size = max_size;
-    s_cfg.version = version;
+    s_cfg.ops = *ops;
     s_cfg.ready = 1U;
 
     return CONFIG_OK;
@@ -116,24 +86,24 @@ int config_init(fkv_t *kv, uint16_t version, uint32_t max_size)
 
 int config_check(const char *key)
 {
-    int locked;
-    int rc;
+    const config_item_t *item;
 
-    if (config_ready() == 0) {
+    if (config_ready() == 0 || key == NULL) {
+        return CONFIG_ERR_PARAM;
+    }
+    item = config_item_by_id(key);      /* 前置声明，定义见下方 */
+    if (item == NULL) {
         return CONFIG_ERR_PARAM;
     }
 
-    locked = config_enter();
-    rc = fkv_exists(s_cfg.kv, key);
-    config_leave(locked);
-
-    if (rc == 1) {
+    switch (s_cfg.ops.exists(item)) {
+    case 1:
         return CONFIG_OK;
-    }
-    if (rc == 0) {
+    case 0:
         return CONFIG_NONE;
+    default:
+        return CONFIG_ERR_IO;
     }
-    return CONFIG_ERR_IO;
 }
 
 /* ============================ 配置类型注册 ============================ */
@@ -220,147 +190,49 @@ static const config_item_t *config_item_by_id(const char *key)
     return NULL;
 }
 
-/* 已注册项：unflatten 还原结构体 */
-int config_load(const char *key, void *data, uint32_t size)
+/* 已注册项：交给后端编码后读取，返回 ros_mem 结构体 */
+void *config_load(const char *key)
 {
     const config_item_t *item;
-    uint8_t *work;
-    uint32_t work_cap;
-    uint32_t len = 0U;
-    int locked;
-    int rc;
 
-    if (config_ready() == 0 || key == NULL || data == NULL || size == 0U) {
-        return CONFIG_ERR_PARAM;
+    if (config_ready() == 0 || key == NULL) {
+        return NULL;
     }
     item = config_item_by_id(key);
-    if (item == NULL || item->unflatten == NULL) {
-        return CONFIG_ERR_PARAM;
+    if (item == NULL) {
+        return NULL;
     }
-    if (size != item->size) {
-        return CONFIG_ERR_SIZE;
-    }
-    work = s_cfg.scratch;
-    work_cap = s_cfg.scratch_size;
-    if (work == NULL || work_cap == 0U) {
-        return CONFIG_ERR_IO;
-    }
-
-    locked = config_enter();
-    rc = fkv_get(s_cfg.kv, key, work, work_cap, &len);
-    if (rc == FKV_OK && item->unflatten(data, work, len) < 0) {
-        rc = FKV_ERR_CORRUPT;
-    }
-    config_leave(locked);
-
-    if (rc == FKV_OK) {
-        return CONFIG_OK;
-    }
-    if (rc == FKV_ERR_NOENT) {
-        return CONFIG_NONE;
-    }
-    if (rc == FKV_ERR_NOMEM || rc == FKV_ERR_CORRUPT) {
-        return CONFIG_ERR_SIZE;
-    }
-    return CONFIG_ERR_IO;
+    return s_cfg.ops.get(item);
 }
 
-/* 已注册项：flatten 编码后写入 */
+/* 已注册项：交给后端编码后写入 */
 int config_save(const char *key, const void *data, uint32_t size)
 {
     const config_item_t *item;
-    uint8_t *work;
-    uint32_t work_cap;
-    int n;
-    int locked;
-    int rc;
 
     if (config_ready() == 0 || key == NULL || data == NULL || size == 0U) {
         return CONFIG_ERR_PARAM;
     }
     item = config_item_by_id(key);
-    if (item == NULL || item->flatten == NULL) {
+    if (item == NULL) {
         return CONFIG_ERR_PARAM;
     }
     if (size != item->size) {
         return CONFIG_ERR_SIZE;
     }
-    work = s_cfg.scratch;
-    work_cap = s_cfg.scratch_size;
-    if (work == NULL || work_cap == 0U) {
-        return CONFIG_ERR_IO;
-    }
-
-    locked = config_enter();
-    n = item->flatten(data, work, work_cap);
-    if (n < 0) {
-        config_leave(locked);
-        return CONFIG_ERR_SIZE;
-    }
-    rc = fkv_put(s_cfg.kv, key, work, (uint32_t)n);
-    config_leave(locked);
-
-    if (rc == FKV_OK) {
-        return CONFIG_OK;
-    }
-    return (rc == FKV_ERR_INVAL) ? CONFIG_ERR_SIZE : CONFIG_ERR_IO;
-}
-
-/* 未注册 blob：原样读写 */
-int config_load_raw(const char *key, void *data, uint32_t cap, uint32_t *len)
-{
-    int locked;
-    int rc;
-
-    if (config_ready() == 0 || key == NULL ||
-        (data == NULL && cap != 0U)) {
-        return CONFIG_ERR_PARAM;
-    }
-
-    locked = config_enter();
-    rc = fkv_get(s_cfg.kv, key, data, cap, len);
-    config_leave(locked);
-
-    if (rc == FKV_OK) {
-        return CONFIG_OK;
-    }
-    if (rc == FKV_ERR_NOENT) {
-        return CONFIG_NONE;
-    }
-    return (rc == FKV_ERR_NOMEM) ? CONFIG_ERR_SIZE : CONFIG_ERR_IO;
-}
-
-int config_save_raw(const char *key, const void *data, uint32_t size)
-{
-    int locked;
-    int rc;
-
-    if (config_ready() == 0 || key == NULL || data == NULL || size == 0U) {
-        return CONFIG_ERR_PARAM;
-    }
-
-    locked = config_enter();
-    rc = fkv_put(s_cfg.kv, key, data, size);
-    config_leave(locked);
-
-    if (rc == FKV_OK) {
-        return CONFIG_OK;
-    }
-    return (rc == FKV_ERR_INVAL) ? CONFIG_ERR_SIZE : CONFIG_ERR_IO;
+    return config_result(s_cfg.ops.set(item, data));
 }
 
 int config_delete(const char *key)
 {
-    int locked;
-    int rc;
+    const config_item_t *item;
 
-    if (config_ready() == 0) {
+    if (config_ready() == 0 || key == NULL) {
         return CONFIG_ERR_PARAM;
     }
-
-    locked = config_enter();
-    rc = fkv_del(s_cfg.kv, key);
-    config_leave(locked);
-
-    return (rc == FKV_OK || rc == FKV_ERR_NOENT) ? CONFIG_OK : CONFIG_ERR_IO;
+    item = config_item_by_id(key);
+    if (item == NULL) {
+        return CONFIG_ERR_PARAM;
+    }
+    return (s_cfg.ops.delete(item) == CONFIG_OK) ? CONFIG_OK : CONFIG_ERR_IO;
 }

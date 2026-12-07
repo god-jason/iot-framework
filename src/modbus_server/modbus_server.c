@@ -12,6 +12,12 @@
  */
 #include "modbus.h"
 
+#include "config.h"
+#include "hal_uart.h"
+#include "log.h"
+#include "ros.h"
+#include "ros_mem.h"
+
 #include <string.h>
 
 /* ================= 从站（回调接口） ================= */
@@ -855,4 +861,240 @@ int modbus_server_serve(stream_t *io, uint8_t slave,
         return MODBUS_ERR_TRANSPORT;
     }
     return 0;
+}
+
+/* ============================== 从站服务 ============================== */
+
+typedef struct {
+    hal_uart_t uart;
+    bool       uart_ready;
+    bool       cfg_ready;
+    modbus_server_cfg_t cfg;
+
+    const modbus_server_if_t *iface;
+    ros_task_t *task;
+    volatile bool stop;
+
+    uint8_t rbuf[MODBUS_SERVER_RX_MAX];
+    uint8_t tbuf[MODBUS_RTU_MAX_ADU];
+} modbus_server_svc_t;
+
+static modbus_server_svc_t s_svc;
+
+/* 注册配置类型（静态项保证重复调用幂等） */
+int modbus_server_cfg_register(void)
+{
+    static const config_item_t item = {
+        MODBUS_SERVER_CFG_KEY, "modbus_server_cfg_t",
+        (uint16_t)MODBUS_SERVER_CFG_REG_ADDR,
+        (uint16_t)sizeof(modbus_server_cfg_t),
+        modbus_server_cfg_t_to_json_stream,
+        modbus_server_cfg_t_from_json_stream,
+        modbus_server_cfg_t_flatten,
+        modbus_server_cfg_t_unflatten
+    };
+
+    return config_register(&item);
+}
+
+/* 读取配置并做取值钳制；无记录时使用字段表默认值 */
+static int svc_load_config(void)
+{
+    modbus_server_cfg_t local;
+    modbus_server_cfg_t *cc =
+        (modbus_server_cfg_t *)config_load(MODBUS_SERVER_CFG_KEY);
+
+    if (cc == NULL) {
+        memset(&local, 0, sizeof(local));
+        STRUCT_DEFAULTS(modbus_server_cfg_t, &local);
+        cc = &local;
+    }
+    s_svc.cfg = *cc;
+    if (cc != &local) {
+        ros_mem_free(cc);
+    }
+
+    if (s_svc.cfg.baudrate == 0U) {
+        s_svc.cfg.baudrate = 9600U;
+    }
+    if (s_svc.cfg.parity > MODBUS_SERVER_PARITY_ODD) {
+        s_svc.cfg.parity = MODBUS_SERVER_PARITY_NONE;
+    }
+    if (s_svc.cfg.word_length != MODBUS_SERVER_WORDLEN_9) {
+        s_svc.cfg.word_length = MODBUS_SERVER_WORDLEN_8;
+    }
+    if (s_svc.cfg.stop_bits != MODBUS_SERVER_STOP_2) {
+        s_svc.cfg.stop_bits = MODBUS_SERVER_STOP_1;
+    }
+    if (s_svc.cfg.address > MODBUS_SERVER_ADDR_MAX) {
+        s_svc.cfg.address = MODBUS_SERVER_ADDR_MIN;
+    }
+    if (s_svc.cfg.timeout_ms == 0U) {
+        s_svc.cfg.timeout_ms = 500U;
+    }
+    if (s_svc.cfg.silent_ms == 0U) {
+        s_svc.cfg.silent_ms = MODBUS_RTU_GAP_MS;
+    }
+
+    s_svc.cfg_ready = true;
+    return 0;
+}
+
+/* 按配置打开串口 */
+static int svc_open_uart(void)
+{
+    hal_uart_config_t hw;
+
+    memset(&hw, 0, sizeof(hw));
+    hw.id = s_svc.cfg.uart;
+    hw.baudrate = s_svc.cfg.baudrate;
+    hw.word_length = (s_svc.cfg.word_length == MODBUS_SERVER_WORDLEN_9)
+                         ? HAL_UART_WORD_9BIT
+                         : HAL_UART_WORD_8BIT;
+    hw.parity = (s_svc.cfg.parity == MODBUS_SERVER_PARITY_EVEN)
+                    ? HAL_UART_PARITY_EVEN
+                    : ((s_svc.cfg.parity == MODBUS_SERVER_PARITY_ODD)
+                           ? HAL_UART_PARITY_ODD
+                           : HAL_UART_PARITY_NONE);
+    hw.stop_bits = (s_svc.cfg.stop_bits == MODBUS_SERVER_STOP_2)
+                       ? HAL_UART_STOP_2
+                       : HAL_UART_STOP_1;
+    hw.flow_control = HAL_UART_FLOW_NONE;
+    hw.mode = HAL_UART_MODE_TX_RX;
+
+    if (hal_uart_init(&s_svc.uart, &hw) != HAL_OK) {
+        return -1;
+    }
+    s_svc.uart_ready = true;
+    return 0;
+}
+
+/* 接收任务：收字节 -> 帧间静默组帧 -> 处理 -> 回复 */
+static void svc_task(void *arg)
+{
+    uint32_t len = 0U;
+    uint32_t last_ms = 0U;
+
+    (void)arg;
+    while (!s_svc.stop) {
+        uint8_t ch;
+        bool got = false;
+
+        while (hal_uart_receive(&s_svc.uart, &ch, 1U, 0U) > 0) {
+            got = true;
+            if (len < sizeof(s_svc.rbuf)) {
+                s_svc.rbuf[len++] = ch;
+            } else {
+                /* 超长帧：丢弃当前内容，重新组帧 */
+                len = 0U;
+                s_svc.rbuf[len++] = ch;
+            }
+            last_ms = ros_tick_get();
+        }
+
+        if (len > 0U && (ros_tick_get() - last_ms) >= s_svc.cfg.silent_ms) {
+            uint32_t out_len = 0U;
+
+            if (modbus_server_process(s_svc.cfg.address, s_svc.iface,
+                                      s_svc.rbuf, len, s_svc.tbuf,
+                                      sizeof(s_svc.tbuf), &out_len) == 0 &&
+                out_len > 0U) {
+                (void)hal_uart_transmit(&s_svc.uart, s_svc.tbuf, out_len,
+                                        s_svc.cfg.timeout_ms);
+            }
+            len = 0U;
+        }
+        if (!got) {
+            ros_sleep_ms(1U);
+        }
+    }
+    ros_task_exit();
+}
+
+int modbus_server_init(void)
+{
+    if (s_svc.uart_ready) {
+        return 0;                           /* 已初始化 */
+    }
+    if (modbus_server_cfg_register() != CONFIG_OK) {
+        return MODBUS_ERR_PARAM;
+    }
+    if (svc_load_config() != 0) {
+        return MODBUS_ERR_PARAM;
+    }
+    if (svc_open_uart() != 0) {
+        return MODBUS_ERR_TRANSPORT;
+    }
+    LOG_I("modbus", "server ready: uart%u addr=%u %lu%u%u%u",
+          (unsigned)s_svc.cfg.uart, (unsigned)s_svc.cfg.address,
+          (unsigned long)s_svc.cfg.baudrate, (unsigned)s_svc.cfg.word_length,
+          (unsigned)s_svc.cfg.parity, (unsigned)s_svc.cfg.stop_bits);
+    return 0;
+}
+
+int modbus_server_start(const modbus_server_if_t *iface)
+{
+    if (iface == NULL || !s_svc.cfg_ready || !s_svc.uart_ready) {
+        return MODBUS_ERR_PARAM;
+    }
+    if (s_svc.task != NULL) {
+        return 0;                           /* 已在运行 */
+    }
+    s_svc.iface = iface;
+    s_svc.stop = false;
+    s_svc.task = ros_task_create_dynamic("modbus-srv", MODBUS_SERVER_TASK_PRIO,
+                                         svc_task, NULL,
+                                         MODBUS_SERVER_TASK_STACK);
+    if (s_svc.task == NULL) {
+        return MODBUS_ERR_NO_MEMORY;
+    }
+    return 0;
+}
+
+void modbus_server_stop(void)
+{
+    uint32_t i;
+
+    if (s_svc.task != NULL) {
+        s_svc.stop = true;
+        for (i = 0U; i < 100U; i++) {
+            if (s_svc.task->state == ROS_TASK_TERMINATED) {
+                break;
+            }
+            ros_sleep_ms(5U);
+        }
+        if (ros_task_destroy(s_svc.task) != ROS_OK) {
+            LOG_E("modbus", "server task stop failed");
+            return;                         /* 保留串口与句柄，稍后重试 */
+        }
+        s_svc.task = NULL;
+    }
+    if (s_svc.uart_ready) {
+        (void)hal_uart_deinit(&s_svc.uart);
+        s_svc.uart_ready = false;
+    }
+}
+
+void modbus_server_deinit(void)
+{
+    modbus_server_stop();
+    s_svc.cfg_ready = false;
+    s_svc.iface = NULL;
+}
+
+bool modbus_server_running(void)
+{
+    return (s_svc.task != NULL);
+}
+
+const modbus_server_cfg_t *modbus_server_config(void)
+{
+    return s_svc.cfg_ready ? &s_svc.cfg : NULL;
+}
+
+void modbus_server_set_address(uint8_t address)
+{
+    if (address <= MODBUS_SERVER_ADDR_MAX) {
+        s_svc.cfg.address = address;
+    }
 }

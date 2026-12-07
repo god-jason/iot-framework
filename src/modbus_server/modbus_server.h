@@ -137,6 +137,53 @@ int modbus_server_unregister_range(modbus_server_t *slave, modbus_reg_type_e typ
 int modbus_server_poll(modbus_server_t *slave, const uint8_t *in, uint32_t in_len,
                       uint8_t *out, uint32_t out_capacity, uint32_t *out_len);
 
+/* ================= 从站服务（配置 + UART + 接收任务） ================= */
+
+#include "modbus-server-config.h"
+
+/* 接收缓冲与任务参数（编译期可覆盖） */
+#ifndef MODBUS_SERVER_RX_MAX
+#define MODBUS_SERVER_RX_MAX        256U
+#endif
+#ifndef MODBUS_SERVER_TASK_STACK
+#define MODBUS_SERVER_TASK_STACK    1024U
+#endif
+#ifndef MODBUS_SERVER_TASK_PRIO
+#define MODBUS_SERVER_TASK_PRIO     3U
+#endif
+
+/*
+ * 初始化从站服务：
+ *   1) 注册 modbus_server_cfg_t 配置类型；
+ *   2) 读取配置（键 MODBUS_SERVER_CFG_KEY，无记录用默认值）；
+ *   3) 按 uart/baudrate/parity/字长/停止位打开串口。
+ * 不创建任务；需在 config_init 与调度器启动之后调用。
+ * 返回 0 成功；MODBUS_ERR_PARAM / MODBUS_ERR_TRANSPORT 失败。
+ */
+int  modbus_server_init(void);
+
+/*
+ * 启动接收任务：按帧间静默组帧，处理成功后通过同一串口回复。
+ * iface 由调用方提供，运行期间必须保持有效（通常为静态常量）。
+ * 返回 0 成功；MODBUS_ERR_PARAM（未 init/参数为空）/ 内存不足失败。
+ */
+int  modbus_server_start(const modbus_server_if_t *iface);
+
+/* 停止接收任务并关闭串口（可重复调用） */
+void modbus_server_stop(void);
+
+/* 停止并清除配置状态（再次使用需重新 init） */
+void modbus_server_deinit(void);
+
+/* 服务是否正在运行 */
+bool modbus_server_running(void);
+
+/* 最近一次 init 读取的配置；未 init 返回 NULL */
+const modbus_server_cfg_t *modbus_server_config(void);
+
+/* 运行时更新从站地址（0=广播，1..247 有效；其他值忽略） */
+void modbus_server_set_address(uint8_t address);
+
 #ifdef __cplusplus
 }
 #endif

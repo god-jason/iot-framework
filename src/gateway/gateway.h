@@ -11,9 +11,8 @@
  *   s_masters : link_id -> gateway_master_t*
  *   s_devices : device_id -> gateway_dev_t*
  *
- * 加载来源由文件系统宏决定：
- *   FS_ENABLE 打开：links.json / devices.json / <product_id>.json
- *   否则：config 中的 gw.links / gw.devices / gw.model<id>
+ * 加载来源：VFS 根目录下的 JSON 文件
+ *   links.json / devices.json / <product_id>.json
  */
 
 #ifndef GATEWAY_H
@@ -56,17 +55,14 @@ void gateway_unload(void);      /* 停止并释放主站、设备、流与模型
 /* 链路：每个 link 后续会创建一个主站 */
 int  gateway_load_link(void);
 int  gateway_load_link_json(const char *dir);
-int  gateway_load_link_config(void);
 
 /* 物模型：按 devices 中的 product_id 加载并注册 */
 int  gateway_load_model(void);
 int  gateway_load_model_json(const char *dir);
-int  gateway_load_model_config(void);
 
 /* 设备：解析后挂载到 link_id 对应的主站 */
 int  gateway_load_devices(void);
 int  gateway_load_devices_json(const char *dir);
-int  gateway_load_devices_config(void);
 
 /* ============================== 全局索引 ============================== */
 

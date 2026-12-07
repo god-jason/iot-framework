@@ -20,12 +20,15 @@
  *
  * 使用顺序：
  *   master_callbacks_t cbs = { ... };
- *   master_init(&cfg, &cbs);
- *   master_start();
+ *   master_init(&cbs);            // 注册 master_cfg_t 配置类型
+ *   master_start();               // 读取配置并连接/订阅
  *   while (...) {
  *       master_tick(200);          // 收发 + 断线重连 + 心跳
  *   }
  *   master_stop();
+ *
+ * 配置：结构体见 master_config.h（键 MASTER_CFG_KEY），
+ *       可通过 cfg 命令或 config_load/config_save 修改。
  *
  * 约束：
  *   - 网络后端由构建目标选择：f407ve 使用 ML307 模组内置 MQTT 栈，
@@ -39,6 +42,7 @@
 #include <stddef.h>
 
 #include "var.h"
+#include "master_config.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -62,16 +66,7 @@ typedef enum {
     MASTER_CMD_UNKNOWN
 } master_cmd_t;
 
-/* 连接参数（字符串会被拷贝，调用后无需保持有效） */
-typedef struct {
-    const char *host;           /* Broker 地址，必填 */
-    uint16_t    port;           /* Broker 端口，0 表示 1883 */
-    const char *device_id;      /* ClientID，必填 */
-    const char *model_id;       /* Username，必填 */
-    const char *model_secret;   /* 签名密钥，必填 */
-    uint16_t    keepalive_s;    /* 0 表示 60 秒 */
-    bool        clean_session;  /* 是否清理会话 */
-} master_config_t;
+/* 连接参数已由 master_config.h 的 master_cfg_t 管理，此处不再重复定义 */
 
 /* 下行消息（解析结果；指针仅在回调期间有效） */
 typedef struct {
@@ -104,10 +99,10 @@ typedef struct {
     void *user;                      /* 透传给所有回调 */
 } master_callbacks_t;
 
-/* 初始化：复制连接参数与回调表（cbs 可为 NULL） */
-int  master_init(const master_config_t *cfg, const master_callbacks_t *cbs);
+/* 初始化：注册 master 配置类型并保存回调（cbs 可为 NULL） */
+int  master_init(const master_callbacks_t *cbs);
 
-/* 建立连接并订阅全部下行主题；返回 0 表示连接成功且订阅全部成功 */
+/* 读取配置（无记录时用默认值），建立连接并订阅全部下行主题 */
 int  master_start(void);
 
 /* 发送 DISCONNECT 并关闭连接 */

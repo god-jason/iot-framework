@@ -1,11 +1,12 @@
--- src/modbus/xmake.lua - Modbus 协议（帧/字节流/主站/服务端/协议适配）
+-- src/modbus/xmake.lua - Modbus 协议（帧/字节流/主站/协议适配）
 --
 -- 内容：
 --   modbus.h / modbus.c       帧组解、CRC、字节序工具
 --   modbus_stream.c           字节流 <-> ADU 定帧
 --   modbus_master.c/h         主站（读/写寄存器与线圈）
---   modbus_server.c/h         服务端（回调接口 + 寄存器映射表）
 --   modbus_decode.c/h         物模型寄存器/位图编解码（依赖 src/thing）
 --   modbus_protocol.c/h       protocol_t 适配与注册
 --   modbus_test.c             主机单元测试（由 app-test 汇总执行）
+--
+-- 从站（服务端）已拆分到 src/modbus_server（ros-modbus-server）。
 ros_object("ros-modbus", { scope = "both", files = { "*.c" } })

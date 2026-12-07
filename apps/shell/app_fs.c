@@ -2,10 +2,10 @@
  * app_fs.c - PC Shell 的文件系统后端（基于当前目录）
  * ============================================================================
  *
- * 把主机上的一个真实目录挂载成 VFS 根目录 "/"：
- *   - VFS 路径 "/gw/links.json" -> 磁盘 "<root>/gw/links.json"；
- *   - 因此网关的连接表/设备表/物模型可以直接用编辑器改，
- *     也能被其它进程（Python、抓包脚本）同时读取。
+ * 把主机上的 files 目录挂载成 VFS 根目录 "/"：
+ *   - VFS 路径 "/links.json" -> 磁盘 "files/links.json"；
+ *   - 网关的连接表/设备表/物模型与配置文件都放在这里，可以直接用
+ *     编辑器改，也能被其它进程（Python、抓包脚本）同时读取。
  *
  * 与旧实现（app_fs.c.bak）的区别：
  *   - 旧：MFS + mfs.img 镜像，模拟 NOR 扇区，路径在镜像内部；
@@ -484,7 +484,7 @@ int app_fs_init(const char *root)
         return 0;                         /* 已挂载 */
     }
     if (root == NULL || root[0] == '\0') {
-        root = APP_FS_ROOT_CWD;
+        root = APP_FS_ROOT_DIR;
     }
     strncpy(s_fs.root, root, sizeof(s_fs.root) - 1U);
     s_fs.root[sizeof(s_fs.root) - 1U] = '\0';

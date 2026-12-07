@@ -16,8 +16,10 @@
 
 #include "master.h"
 
+#include "config.h"
 #include "mqtt.h"
 #include "ros.h"
+#include "ros_mem.h"
 #include "common.h"
 #include "strings.h"
 
@@ -285,22 +287,15 @@ static void on_message(const char *topic, const uint8_t *payload, uint32_t len,
  * 连接
  * ==========================================================================*/
 
-int master_init(const master_config_t *cfg, const master_callbacks_t *cbs)
+int master_init(const master_callbacks_t *cbs)
 {
     s_m.inited = false;
     s_m.online = false;
-    if (cfg == NULL ||
-        copy_str(s_m.host, sizeof(s_m.host), cfg->host) != 0 ||
-        copy_str(s_m.device_id, sizeof(s_m.device_id), cfg->device_id) != 0 ||
-        copy_str(s_m.model_id, sizeof(s_m.model_id), cfg->model_id) != 0 ||
-        copy_str(s_m.model_secret, sizeof(s_m.model_secret),
-                 cfg->model_secret) != 0) {
+
+    /* 注册配置类型：应用可用 cfg 命令读写 master_cfg_t */
+    if (master_cfg_register() != CONFIG_OK) {
         return -1;
     }
-
-    s_m.port = (cfg->port != 0U) ? cfg->port : 1883U;
-    s_m.keepalive_s = (cfg->keepalive_s != 0U) ? cfg->keepalive_s : 60U;
-    s_m.clean_session = cfg->clean_session;
     if (cbs != NULL) {
         s_m.cbs = *cbs;
     } else {
@@ -310,18 +305,47 @@ int master_init(const master_config_t *cfg, const master_callbacks_t *cbs)
     s_m.last_attempt = 0U;
     s_m.last_ping = 0U;
 
-    if (master_auth_password(s_m.model_id, s_m.device_id, s_m.model_secret,
-                             s_m.password) != 0) {
-        return -1;
-    }
-    if ((size_t)str_printf(s_m.prefix, sizeof(s_m.prefix), "$thing/%s",
-                           s_m.device_id) >= sizeof(s_m.prefix)) {
-        return -1;
-    }
-
     (void)mqtt_client_init(&s_m.mqtt, on_message, NULL);
     s_m.inited = true;
     return 0;
+}
+
+/* 读取 master_cfg_t（无记录时用默认值）并刷新 s_m 的连接参数 */
+static int master_load_config(void)
+{
+    master_cfg_t local;
+    master_cfg_t *cc = (master_cfg_t *)config_load(MASTER_CFG_KEY);
+    int rc = 0;
+
+    if (cc == NULL) {
+        memset(&local, 0, sizeof(local));
+        STRUCT_DEFAULTS(master_cfg_t, &local);
+        cc = &local;
+    }
+
+    if (copy_str(s_m.host, sizeof(s_m.host), cc->host) != 0 ||
+        copy_str(s_m.device_id, sizeof(s_m.device_id), cc->device_id) != 0 ||
+        copy_str(s_m.model_id, sizeof(s_m.model_id), cc->model_id) != 0 ||
+        copy_str(s_m.model_secret, sizeof(s_m.model_secret),
+                 cc->model_secret) != 0) {
+        rc = -1;
+    } else {
+        s_m.port = (cc->port != 0U) ? cc->port : 1883U;
+        s_m.keepalive_s = (cc->keepalive_s != 0U) ? cc->keepalive_s : 60U;
+        s_m.clean_session = cc->clean_session;
+
+        if (master_auth_password(s_m.model_id, s_m.device_id,
+                                 s_m.model_secret, s_m.password) != 0 ||
+            (size_t)str_printf(s_m.prefix, sizeof(s_m.prefix), "$thing/%s",
+                               s_m.device_id) >= sizeof(s_m.prefix)) {
+            rc = -1;
+        }
+    }
+
+    if (cc != &local) {
+        ros_mem_free(cc);
+    }
+    return rc;
 }
 
 int master_start(void)
@@ -336,6 +360,9 @@ int master_start(void)
     }
     if (s_m.online) {
         return 0;
+    }
+    if (master_load_config() != 0) {
+        return NET_ERR_PARAM;
     }
 
     (void)mqtt_client_init(&s_m.mqtt, on_message, NULL);

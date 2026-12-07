@@ -17,10 +17,13 @@
 
 #include "app_config.h"
 #include "board.h"
+#include "config.h"
 #include "ml307_cmd.h"
 #include "master.h"
 #include "net.h"
 #include "ros.h"
+#include "ros_mem.h"
+#include "strings.h"
 #include "command.h"
 #include "var_json.h"
 
@@ -170,8 +173,6 @@ static int cmd_master(cmd_ctx_t *ctx, const char *args)
     char abuf[96];
     char *argv[4];
     int argc = cmd_args_split(args, abuf, sizeof(abuf), argv, 4);
-    master_config_t cfg;
-    const app_config_t *cc = app_config_get();
     const char *host = (argc >= 1) ? argv[0] : NULL;
     uint32_t port = 0U;
     uint32_t seconds = 0U;
@@ -188,32 +189,41 @@ static int cmd_master(cmd_ctx_t *ctx, const char *args)
         cmd_printf(ctx, "master: network init failed\n");
         return -1;
     }
-
-    cfg.host = (host != NULL && host[0] != '\0') ? host : cc->mqtt_host;
-    cfg.port = (port != 0U) ? (uint16_t)port
-                            : ((cc->mqtt_port != 0U) ? cc->mqtt_port : 1883U);
-    cfg.device_id = cc->mqtt_device_id;
-    cfg.model_id = cc->mqtt_model_id;
-    cfg.model_secret = cc->mqtt_model_secret;
-    cfg.keepalive_s = cc->mqtt_keepalive_s;
-    cfg.clean_session = cc->mqtt_clean_session;
-
-    if (master_init(&cfg, &s_master_cbs) != 0) {
+    if (master_init(&s_master_cbs) != 0) {
         cmd_printf(ctx, "master: init failed\n");
         return -1;
     }
 
-    cmd_printf(ctx, "master: cfg host=%s port=%u id=%s model=%s keepalive=%u\n",
-               cfg.host, (unsigned)cfg.port, cfg.device_id, cfg.model_id,
-               (unsigned)cfg.keepalive_s);
-    cmd_printf(ctx, "master: connect %s:%u id=%s\n", cfg.host, (unsigned)cfg.port,
-               cfg.device_id);
+    /* 命令行给出的 host/port：覆盖到 master 配置并保存 */
+    if ((host != NULL && host[0] != '\0') || port != 0U) {
+        master_cfg_t local;
+        master_cfg_t *cc = (master_cfg_t *)config_load(MASTER_CFG_KEY);
+
+        if (cc == NULL) {
+            memset(&local, 0, sizeof(local));
+            STRUCT_DEFAULTS(master_cfg_t, &local);
+            cc = &local;
+        }
+        if (host != NULL && host[0] != '\0') {
+            (void)str_copy(cc->host, sizeof(cc->host), host);
+        }
+        if (port != 0U) {
+            cc->port = (uint16_t)port;
+        }
+        (void)config_save(MASTER_CFG_KEY, cc, sizeof(*cc));
+        if (cc != &local) {
+            ros_mem_free(cc);
+        }
+    }
+
     rc = master_start();
     if (rc != NET_OK) {
         cmd_printf(ctx, "master: connect/subscribe failed (%d)\n", rc);
         cmd_printf(ctx, "master: check model_id/model_secret (CONNACK=5 = auth fail)\n");
         return -1;
     }
+    cmd_printf(ctx, "master: connected %s:%u id=%s\n", master_host(),
+               (unsigned)master_port(), master_device_id());
     cmd_printf(ctx, "master: connected, 7 topics subscribed\n");
 
     make_status(&status, ros_tick_get() / 1000U);
@@ -258,8 +268,6 @@ static int cmd_bigpub(cmd_ctx_t *ctx, const char *args)
     char abuf[48];
     char *argv[2];
     int argc = cmd_args_split(args, abuf, sizeof(abuf), argv, 2);
-    master_config_t cfg;
-    const app_config_t *cc = app_config_get();
     uint32_t head_len = (uint32_t)(sizeof(head) - 1U);
     uint32_t tail_len = (uint32_t)(sizeof(tail) - 1U);
     uint32_t size = 0U;
@@ -280,21 +288,13 @@ static int cmd_bigpub(cmd_ctx_t *ctx, const char *args)
         return -1;
     }
 
-    cfg.host = cc->mqtt_host;
-    cfg.port = (cc->mqtt_port != 0U) ? cc->mqtt_port : 1883U;
-    cfg.device_id = cc->mqtt_device_id;
-    cfg.model_id = cc->mqtt_model_id;
-    cfg.model_secret = cc->mqtt_model_secret;
-    cfg.keepalive_s = cc->mqtt_keepalive_s;
-    cfg.clean_session = cc->mqtt_clean_session;
-
     memcpy(s_big_buf, head, head_len);
     memset(&s_big_buf[head_len], 'A', size);
     memcpy(&s_big_buf[head_len + size], tail, tail_len);
     total = head_len + size + tail_len;
     s_big_buf[total] = '\0';
 
-    if (master_init(&cfg, &s_master_cbs) != 0) {
+    if (master_init(&s_master_cbs) != 0) {
         cmd_printf(ctx, "bigpub: init failed\n");
         return -1;
     }

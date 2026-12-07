@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-gw/modbus_slave.py - Modbus RTU over TCP 从站模拟器
+files/modbus_slave.py - Modbus RTU over TCP 从站模拟器
 
 用途：没有真实设备时，为 PC 版网关提供 Modbus 从站应答。
 PC 平台 uart1 映射为 TCP 客户端，连接 127.0.0.1:65501，
 本脚本在 65501 监听，按 RTU 帧（不含 MBAP）收发。
 
 用法：
-    python gw/modbus_slave.py
-    python gw/modbus_slave.py --port 65501 --verbose
+    python files/modbus_slave.py
+    python files/modbus_slave.py --port 65501 --verbose
 
 数值模拟（每秒变化一次，大波动 + 小波动）：
     temperature  25.0 + ±5.0°C 慢波(60s) + ±0.5°C 快波(4s)
@@ -21,7 +21,7 @@ PC 平台 uart1 映射为 TCP 客户端，连接 127.0.0.1:65501，
 
 每次客户端连接时数值从默认值重新开始，便于启动自检。
 
-寄存器表（对应 gw/1.json）：
+寄存器表（对应 files/1.json）：
     0    temperature int16    0.1°C
     1    humidity    uint16   0.1%
     2-3  voltage     float32  小端字序

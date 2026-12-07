@@ -7,7 +7,7 @@
  *
  * 说明：本应用不再内置 Modbus 从站模拟器与启动自检。
  *       PC 上需要外部从站时，先运行：
- *           python gw/modbus_slave.py
+ *           python files/modbus_slave.py
  *       网关通过 uart1（TCP 127.0.0.1:65501）连接它。
  */
 

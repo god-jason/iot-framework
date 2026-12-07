@@ -24,6 +24,7 @@
 #include "log.h"
 #include "modbus.h"
 #include "ros.h"
+#include "ros_mem.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -90,11 +91,14 @@ static const config_item_t *mb_item_find(uint16_t reg, uint16_t *offset)
 static uint8_t *mb_item_data(const config_item_t *item)
 {
     if (s_cfg_item != item) {
-        memset(s_cfg_buf, 0, item->size);
-        if (config_load(item->id, s_cfg_buf, item->size) != CONFIG_OK) {
+        void *loaded = config_load(item->id);
+
+        if (loaded == NULL) {
             s_cfg_item = NULL;
             return NULL;
         }
+        memcpy(s_cfg_buf, loaded, item->size);
+        ros_mem_free(loaded);
         s_cfg_item = item;
     }
     return s_cfg_buf;

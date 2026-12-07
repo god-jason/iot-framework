@@ -11,19 +11,18 @@
 #include "app_master.h"
 
 #include "app_config.h"
+#include "config.h"
 #include "master.h"
 #include "net.h"
 #include "ros.h"
+#include "ros_mem.h"
+#include "strings.h"
 #include "command.h"
 #include "var_json.h"
 
 #include <stdio.h>
+#include <string.h>
 
-#define DEMO_MASTER_HOST        "47.114.32.128"
-#define DEMO_MASTER_PORT        1883U
-#define DEMO_MASTER_DEVICE_ID   "abe3b1849d344789924e75adb249"
-#define DEMO_MASTER_MODEL_ID    "36e65ed9b72b4610acaa45b2561a"
-#define DEMO_MASTER_SECRET      "123456"
 #define DEMO_MASTER_SECONDS     60U
 
 /* --------------------------------------------------------- var 参数组装 */
@@ -144,26 +143,10 @@ static void on_other(const master_msg_t *msg, void *user)
 
 int app_master_start(void)
 {
-    const master_cfg_t *cc = app_config_master();
-    master_config_t cfg;
-
-    if (cc == NULL) {
-        return -1;
-    }
     if (net_init() != NET_OK) {
         return -1;
     }
-
-    cfg.host = cc->host;
-    cfg.port = (cc->port != 0U) ? cc->port : 1883U;
-    cfg.device_id = cc->device_id;
-    cfg.model_id = cc->model_id;
-    cfg.model_secret = cc->model_secret;
-    cfg.keepalive_s = cc->keepalive_s;
-    cfg.clean_session = cc->clean_session;
-
-    /* 不注册演示回调：下行由 gateway_uplink_attach 的 fallback 处理 */
-    if (master_init(&cfg, NULL) != 0) {
+    if (master_init(NULL) != 0) {
         return -1;
     }
     return (master_start() == NET_OK) ? 0 : -1;
@@ -181,7 +164,6 @@ static int cmd_master(cmd_ctx_t *ctx, const char *args)
     char abuf[96];
     char *argv[4];
     int argc = cmd_args_split(args, abuf, sizeof(abuf), argv, 4);
-    master_config_t cfg;
     master_callbacks_t cbs = {
         .property_set = on_property_set,
         .property_get = on_property_get,
@@ -208,29 +190,41 @@ static int cmd_master(cmd_ctx_t *ctx, const char *args)
         cmd_printf(ctx, "master: net init failed\n");
         return -1;
     }
-
-    cfg.host = (host != NULL && host[0] != '\0') ? host : DEMO_MASTER_HOST;
-    cfg.port = (port != 0U) ? (uint16_t)port : (uint16_t)DEMO_MASTER_PORT;
-    cfg.device_id = DEMO_MASTER_DEVICE_ID;
-    cfg.model_id = DEMO_MASTER_MODEL_ID;
-    cfg.model_secret = DEMO_MASTER_SECRET;
-    cfg.keepalive_s = 60U;
-    cfg.clean_session = true;
-
-    if (master_init(&cfg, &cbs) != 0) {
+    if (master_init(&cbs) != 0) {
         cmd_printf(ctx, "master: init failed\n");
         return -1;
     }
 
-    cmd_printf(ctx, "master: connect %s:%u id=%s\n", cfg.host, (unsigned)cfg.port,
-               cfg.device_id);
+    /* 命令行给出的 host/port：覆盖到 master 配置并保存 */
+    if ((host != NULL && host[0] != '\0') || port != 0U) {
+        master_cfg_t local;
+        master_cfg_t *cc = (master_cfg_t *)config_load(MASTER_CFG_KEY);
+
+        if (cc == NULL) {
+            memset(&local, 0, sizeof(local));
+            STRUCT_DEFAULTS(master_cfg_t, &local);
+            cc = &local;
+        }
+        if (host != NULL && host[0] != '\0') {
+            str_copy(cc->host, sizeof(cc->host), host);
+        }
+        if (port != 0U) {
+            cc->port = (uint16_t)port;
+        }
+        (void)config_save(MASTER_CFG_KEY, cc, sizeof(*cc));
+        if (cc != &local) {
+            ros_mem_free(cc);
+        }
+    }
+
     rc = master_start();
     if (rc != NET_OK) {
         cmd_printf(ctx, "master: connect/subscribe failed (%d)\n", rc);
         cmd_printf(ctx, "master: check model_id/model_secret (CONNACK=5 = auth fail)\n");
         return -1;
     }
-    cmd_printf(ctx, "master: connected, 7 topics subscribed\n");
+    cmd_printf(ctx, "master: connected %s:%u id=%s, 7 topics subscribed\n",
+               master_host(), (unsigned)master_port(), master_device_id());
 
     make_status(&status, ros_tick_get() / 1000U);
     make_property(&props);

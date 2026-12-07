@@ -2,27 +2,25 @@
 #define CONFIG_H
 
 /*
- * config.h - 基于 fkv 的配置存储（单例）
+ * config.h - 配置存储（单例，存储后端由应用注入）
  * ============================================================================
  *
- * 进程内只保留一份配置存储上下文：config_init() 只绑定 fkv 实例，
- * 读写均需显式传入 KV 键（config_*）。
+ * 本层只负责：
+ *   - 配置类型注册（STRUCT_DEFINE 生成的结构体元信息）；
+ *   - 按字符串键查找已注册项、长度校验与错误码归一。
  *
- * 直接调用 src/fkv 的接口：
- *   - save   = fkv_put（追加记录，Header/Payload 回读校验后最后写 Commit）
- *   - load   = fkv_get（取该键最新值）
- *   - delete = fkv_del（追加墓碑记录，旧数据由压缩回收）
- *
- * 双区滚动、CRC32、掉电恢复与压缩全部由 fkv 负责；本层只做参数检查与
- * 错误码归一化，不直接访问 Flash，也不依赖具体芯片的地址与擦写原语。
+ * 序列化不再由本层处理：config_init() 注入的 set/get 回调接收
+ * config_item_t，由应用决定编码方式（fkv flatten / 文件 JSON 等）。
  *
  * 用法：
- *   config_init(boot_kv(), 1U, sizeof(my_cfg));
- *   config_load(KEY, &my_cfg, sizeof(my_cfg));
+ *   static const config_ops_t s_ops = { ... };
+ *   config_init(&s_ops);
+ *   my_cfg_t *cfg = config_load(KEY);      // ros_mem 分配
+ *   ...
+ *   ros_mem_free(cfg);
  *   config_save(KEY, &my_cfg, sizeof(my_cfg));
  */
 
-#include "fkv.h"
 #include "struct.h"
 
 #include <stdint.h>
@@ -39,20 +37,8 @@ extern "C" {
 #define CONFIG_ERR_SIZE     (-3)
 
 /*
- * 绑定 fkv 实例。
- * version / max_size 记录在上下文中，供后续扩展使用。
- * 返回 CONFIG_OK 或 CONFIG_ERR_PARAM（参数非法）。
- */
-int config_init(fkv_t *kv, uint16_t version, uint32_t max_size);
-
-/* 检查指定键的配置是否存在：CONFIG_OK / CONFIG_NONE / 错误码 */
-int config_check(const char *key);
-
-/* ============================ 配置类型注册 ============================ */
-
-/*
  * 一个已注册的配置类型：
- *   id               KV 字符串键，记录以该键存放在 config_init 绑定的 fkv 上；
+ *   id               KV 字符串键，记录以该键存放在 config_init 注入的后端；
  *   name             命令行使用的名称（同时是结构体类型名）；
  *   register_address 起始保持寄存器地址（Modbus 映射用）；
  *   size             结构体字节数，读写长度必须完全一致，
@@ -73,6 +59,35 @@ typedef struct {
     int (*flatten)(const void *data, void *buf, uint32_t cap);
     int (*unflatten)(void *data, const void *buf, uint32_t len);
 } config_item_t;
+
+/*
+ * 存储后端回调（由应用实现，config_init 只拷贝函数指针）。
+ *
+ * 类型化读写（set/get）：config 层传入已注册的 item，由应用自行序列化：
+ *   set   ：从 data 写入；成功返回 CONFIG_OK；超长/空间不足返回 CONFIG_ERR_SIZE；
+ *   get   ：返回 ros_mem_malloc 分配的 item->size 字节结构体（已填充），
+ *           无记录或失败返回 NULL；config 层拷贝到调用方缓冲后负责释放。
+ *
+ * exists：1=存在，0=不存在，负值=错误；参数为已注册的 item。
+ * delete：删除；不存在也算成功（返回 CONFIG_OK）。
+ */
+typedef struct {
+    int (*set)(const config_item_t *item, const void *data);
+    void *(*get)(const config_item_t *item);
+    int (*exists)(const config_item_t *item);
+    int (*delete)(const config_item_t *item);
+} config_ops_t;
+
+/*
+ * 绑定存储后端。
+ * 返回 CONFIG_OK 或 CONFIG_ERR_PARAM（参数非法）。
+ */
+int config_init(const config_ops_t *ops);
+
+/* 检查指定键的配置是否存在：CONFIG_OK / CONFIG_NONE / 错误码 */
+int config_check(const char *key);
+
+/* ============================ 配置类型注册 ============================ */
 
 /*
  * 注册一个由 struct.h 生成的配置类型（在函数内调用）：
@@ -108,20 +123,12 @@ const config_item_t *config_item_at(uint32_t index);
 
 /*
  * 按 KV 键读写已注册配置项（必须先用 CFG_REGISTER 注册）：
- *   load：用 item->unflatten 从记录还原结构体，size 必须等于 item->size；
- *   save：用 item->flatten 把结构体编码后追加一条记录。
- * 目标结构体在 load 前需清零或已初始化（同 struct_unflatten 约定）。
+ *   load：返回 ros_mem_malloc 的 item->size 字节结构体，无记录/失败
+ *         返回 NULL；调用方用 ros_mem_free 释放；
+ *   save：交给后端 set 写入（fkv 用 flatten，文件用 JSON 流）。
  */
-int config_load(const char *key, void *data, uint32_t size);
-int config_save(const char *key, const void *data, uint32_t size);
-
-/*
- * 原始字节读写（未注册的 blob，如网关二进制配置/JSON 文本）：
- *   load：最多读 cap 字节，*len 输出实际长度（可空）；
- *   save：按给定长度原样写入。
- */
-int config_load_raw(const char *key, void *data, uint32_t cap, uint32_t *len);
-int config_save_raw(const char *key, const void *data, uint32_t size);
+void *config_load(const char *key);
+int   config_save(const char *key, const void *data, uint32_t size);
 
 /* 删除该键（不存在也算成功） */
 int config_delete(const char *key);

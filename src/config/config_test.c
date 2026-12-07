@@ -1,20 +1,20 @@
 /*
- * config_test.c - 基于 fkv 的配置存储测试（按键接口）
+ * config_test.c - 配置存储测试（注入式后端）
  *
- * 用 RAM 模拟 Flash（编程只能 1→0、擦除按扇区），覆盖：
- *   空设备、保存/读取/长度校验、重新挂载、写满压缩、删除与再写。
+ * 用 RAM 槽位模拟 KV 后端：类型化读写走 flatten/unflatten，
+ * 覆盖参数检查、空存储、保存/读取、长度校验、重新初始化、删除与再写。
  */
 
 #include "test.h"
 #include "config.h"
+#include "ros_mem.h"
 
 #include <string.h>
 
-#define T_ERASE     1024U
-#define T_TOTAL     (T_ERASE * 2U)
 #define T_MAX_VALUE 64U
 #define T_KEY       "cfg1"
-#define T_VERSION   1U
+#define T_SLOTS     8U
+#define T_KEY_MAX   16U
 
 #define T_SAMPLE_FIELDS(X) \
     X(uint32, value, 0) \
@@ -22,96 +22,132 @@
     X(uint16, pad, 0)
 STRUCT_DEFINE(sample_t, T_SAMPLE_FIELDS)
 
-static uint8_t s_flash[T_TOTAL];
-static uint32_t s_erase_count;
-static uint8_t s_work[T_MAX_VALUE];
-static fkv_t s_kv;
+/* ============================== RAM KV 后端 ============================== */
 
-/* ============================== RAM Flash ============================== */
+typedef struct {
+    uint8_t  used;
+    char     key[T_KEY_MAX];
+    uint8_t  value[T_MAX_VALUE];
+    uint32_t len;
+} t_slot_t;
 
-static int t_read(void *ctx, uint32_t addr, void *buf, uint32_t size)
+static t_slot_t s_slots[T_SLOTS];
+
+static t_slot_t *slot_find(const char *key)
 {
-    (void)ctx;
-    if (addr > T_TOTAL || size > T_TOTAL - addr) {
-        return -1;
-    }
-    memcpy(buf, &s_flash[addr], size);
-    return 0;
-}
-
-static int t_program(void *ctx, uint32_t addr, const void *buf, uint32_t size)
-{
-    const uint8_t *src = (const uint8_t *)buf;
     uint32_t i;
 
-    (void)ctx;
-    if (addr > T_TOTAL || size > T_TOTAL - addr) {
-        return -1;
+    if (key == NULL) {
+        return NULL;
     }
-    for (i = 0U; i < size; i++) {
-        s_flash[addr + i] &= src[i];       /* Flash：编程只能把 1 变成 0 */
+    for (i = 0U; i < T_SLOTS; i++) {
+        if (s_slots[i].used != 0U && strcmp(s_slots[i].key, key) == 0) {
+            return &s_slots[i];
+        }
     }
-    return 0;
+    return NULL;
 }
 
-static int t_erase(void *ctx, uint32_t addr, uint32_t size)
+static t_slot_t *slot_alloc(const char *key)
 {
-    (void)ctx;
-    if (size != T_ERASE || (addr % T_ERASE) != 0U ||
-        addr > T_TOTAL || size > T_TOTAL - addr) {
-        return -1;
+    uint32_t i;
+
+    if (key == NULL || strlen(key) >= T_KEY_MAX) {
+        return NULL;
     }
-    memset(&s_flash[addr], 0xFF, size);
-    s_erase_count++;
-    return 0;
+    for (i = 0U; i < T_SLOTS; i++) {
+        if (s_slots[i].used == 0U) {
+            memset(&s_slots[i], 0, sizeof(s_slots[i]));
+            s_slots[i].used = 1U;
+            strncpy(s_slots[i].key, key, T_KEY_MAX - 1U);
+            return &s_slots[i];
+        }
+    }
+    return NULL;
 }
 
-static const fkv_blockdev_t s_dev = {
-    .read = t_read,
-    .program = t_program,
-    .erase = t_erase,
-    .sync = NULL,
-    .ctx = NULL,
-    .start_addr = 0U,
-    .total_size = T_TOTAL,
-    .erase_size = T_ERASE,
-    .program_size = 4U
-};
+/* 类型化写入：flatten 后存 */
+static int t_set(const config_item_t *item, const void *data)
+{
+    t_slot_t *slot;
+    int n;
 
-static const fkv_config_t s_kv_cfg = {
-    .workbuf = s_work,
-    .workbuf_size = sizeof(s_work),
-    .max_value = T_MAX_VALUE,
-    .readonly = 0U
+    if (item == NULL || data == NULL || item->flatten == NULL) {
+        return CONFIG_ERR_PARAM;
+    }
+    slot = slot_find(item->id);
+    if (slot == NULL) {
+        slot = slot_alloc(item->id);
+    }
+    if (slot == NULL) {
+        return CONFIG_ERR_SIZE;             /* 槽位已满 */
+    }
+    n = item->flatten(data, slot->value, (uint32_t)sizeof(slot->value));
+    if (n < 0) {
+        return CONFIG_ERR_SIZE;
+    }
+    slot->len = (uint32_t)n;
+    return CONFIG_OK;
+}
+
+/* 类型化读取：unflatten 还原到 ros_mem 结构体 */
+static void *t_get(const config_item_t *item)
+{
+    t_slot_t *slot;
+    void *out;
+
+    if (item == NULL || item->unflatten == NULL) {
+        return NULL;
+    }
+    slot = slot_find(item->id);
+    if (slot == NULL) {
+        return NULL;
+    }
+    out = ros_mem_malloc(item->size);
+    if (out == NULL) {
+        return NULL;
+    }
+    memset(out, 0, item->size);
+    if (item->unflatten(out, slot->value, slot->len) < 0) {
+        ros_mem_free(out);
+        return NULL;
+    }
+    return out;
+}
+
+static int t_exists(const config_item_t *item)
+{
+    return (item != NULL && slot_find(item->id) != NULL) ? 1 : 0;
+}
+
+static int t_delete(const config_item_t *item)
+{
+    t_slot_t *slot = (item != NULL) ? slot_find(item->id) : NULL;
+
+    if (slot != NULL) {
+        slot->used = 0U;
+    }
+    return CONFIG_OK;                       /* 不存在也算成功 */
+}
+
+static const config_ops_t s_ops = {
+    .set = t_set,
+    .get = t_get,
+    .exists = t_exists,
+    .delete = t_delete
 };
 
 /* ============================== 辅助 ============================== */
 
 static void store_reset(void)
 {
-    memset(s_flash, 0xFF, sizeof(s_flash));
-    s_erase_count = 0U;
-    memset(&s_kv, 0, sizeof(s_kv));
-}
-
-/* 上电：初始化并挂载 KV，擦除态时自动格式化 */
-static void kv_open(void)
-{
-    int rc = fkv_init(&s_kv, &s_dev, &s_kv_cfg);
-
-    TF_CHECK_INT(rc, FKV_OK);
-    rc = fkv_mount(&s_kv);
-    if (rc == FKV_ERR_FORMAT) {
-        TF_CHECK_INT(fkv_format(&s_kv), FKV_OK);
-        rc = FKV_OK;
-    }
-    TF_CHECK_INT(rc, FKV_OK);
+    memset(s_slots, 0, sizeof(s_slots));
 }
 
 static int cfg_init(void)
 {
     CFG_REGISTER(T_KEY, sample_t, 0U);
-    return config_init(&s_kv, T_VERSION, T_MAX_VALUE);
+    return config_init(&s_ops);
 }
 
 static int save_value(uint32_t value)
@@ -126,50 +162,46 @@ static int save_value(uint32_t value)
 
 static int load_value(uint32_t *value)
 {
-    sample_t s;
-    int rc;
+    sample_t *s = (sample_t *)config_load(T_KEY);
 
-    memset(&s, 0, sizeof(s));
-    rc = config_load(T_KEY, &s, sizeof(s));
-    if (rc == CONFIG_OK) {
-        *value = s.value;
+    if (s == NULL) {
+        return CONFIG_NONE;
     }
-    return rc;
+    *value = s->value;
+    ros_mem_free(s);
+    return CONFIG_OK;
 }
 
 void ut_config(void)
 {
     uint32_t value = 0U;
-    uint32_t i;
 
-    tf_begin("config/空设备");
+    tf_begin("config/参数与空存储");
     store_reset();
-    kv_open();
-    TF_CHECK_INT(config_init(NULL, T_VERSION, T_MAX_VALUE),
-                 CONFIG_ERR_PARAM);
+    TF_CHECK_INT(config_init(NULL), CONFIG_ERR_PARAM);
+    {
+        config_ops_t bad = s_ops;
+
+        bad.get = NULL;
+        TF_CHECK_INT(config_init(&bad), CONFIG_ERR_PARAM);
+    }
     TF_CHECK_INT(cfg_init(), CONFIG_OK);
     TF_CHECK_INT(load_value(&value), CONFIG_NONE);
+    TF_CHECK_INT(config_check(T_KEY), CONFIG_NONE);
     tf_end();
 
     tf_begin("config/保存与读取");
     store_reset();
-    kv_open();
-    {
-        uint32_t erase_base = s_erase_count;
+    TF_CHECK_INT(cfg_init(), CONFIG_OK);
+    TF_CHECK_INT(save_value(11U), CONFIG_OK);
+    TF_CHECK_INT(load_value(&value), CONFIG_OK);
+    TF_CHECK_INT(value, 11U);
+    TF_CHECK_INT(save_value(22U), CONFIG_OK);
+    TF_CHECK_INT(load_value(&value), CONFIG_OK);
+    TF_CHECK_INT(value, 22U);
+    TF_CHECK_INT(config_check(T_KEY), CONFIG_OK);
 
-        TF_CHECK_INT(cfg_init(), CONFIG_OK);
-        TF_CHECK_INT(save_value(11U), CONFIG_OK);
-        TF_CHECK_INT(load_value(&value), CONFIG_OK);
-        TF_CHECK_INT(value, 11U);
-        TF_CHECK_INT(save_value(22U), CONFIG_OK);
-        TF_CHECK_INT(load_value(&value), CONFIG_OK);
-        TF_CHECK_INT(value, 22U);
-        TF_CHECK_INT(config_check(T_KEY), CONFIG_OK);
-        TF_CHECK_INT(s_erase_count, erase_base);    /* 追加写不擦除 */
-    }
-
-    /* 长度不一致 / 超过上限 */
-    TF_CHECK_INT(config_load(T_KEY, &value, 4U), CONFIG_ERR_SIZE);
+    /* 超长写入 */
     {
         uint8_t big[T_MAX_VALUE + 4U];
 
@@ -177,48 +209,31 @@ void ut_config(void)
         TF_CHECK_INT(config_save(T_KEY, big, sizeof(big)), CONFIG_ERR_SIZE);
     }
 
-    /* 原始读取：长度必须与保存时一致 */
+    /* 再读一次：值与保存时一致 */
     {
-        sample_t raw;
+        sample_t *raw = (sample_t *)config_load(T_KEY);
 
-        memset(&raw, 0, sizeof(raw));
-        TF_CHECK_INT(config_load(T_KEY, &raw, sizeof(raw)), CONFIG_OK);
-        TF_CHECK_INT(raw.value, 22U);
+        TF_CHECK(raw != NULL);
+        if (raw != NULL) {
+            TF_CHECK_INT(raw->value, 22U);
+            ros_mem_free(raw);
+        }
     }
     tf_end();
 
-    tf_begin("config/重新挂载");
+    tf_begin("config/重新初始化");
     store_reset();
-    kv_open();
     TF_CHECK_INT(cfg_init(), CONFIG_OK);
     TF_CHECK_INT(save_value(33U), CONFIG_OK);
 
-    /* 模拟复位：卸载后重新挂载（不擦除），再绑定一次 */
-    TF_CHECK_INT(fkv_unmount(&s_kv), FKV_OK);
-    kv_open();
+    /* 模拟复位：数据保留，重新注入后端 */
     TF_CHECK_INT(cfg_init(), CONFIG_OK);
     TF_CHECK_INT(load_value(&value), CONFIG_OK);
     TF_CHECK_INT(value, 33U);
     tf_end();
 
-    tf_begin("config/写满压缩");
-    store_reset();
-    kv_open();
-    TF_CHECK_INT(cfg_init(), CONFIG_OK);
-    for (i = 1U; i <= 80U; i++) {
-        TF_CHECK_INT(save_value(i), CONFIG_OK);
-    }
-    TF_CHECK(s_erase_count > 0U);               /* 分区写满后发生压缩 */
-    TF_CHECK_INT(load_value(&value), CONFIG_OK);
-    TF_CHECK_INT(value, 80U);
-    TF_CHECK_INT(save_value(81U), CONFIG_OK);
-    TF_CHECK_INT(load_value(&value), CONFIG_OK);
-    TF_CHECK_INT(value, 81U);
-    tf_end();
-
     tf_begin("config/删除与再写");
     store_reset();
-    kv_open();
     TF_CHECK_INT(cfg_init(), CONFIG_OK);
     TF_CHECK_INT(save_value(66U), CONFIG_OK);
     TF_CHECK_INT(config_delete(T_KEY), CONFIG_OK);

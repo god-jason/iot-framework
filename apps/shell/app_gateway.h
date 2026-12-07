@@ -9,16 +9,16 @@
  *
  * 启动时 app_gateway_init() 只启动采集任务，持续轮询。
  * 需要 Modbus 从站时，先运行外部模拟器：
- *     python gw/modbus_slave.py
+ *     python files/modbus_slave.py
  * 网关通过 uart1（TCP 127.0.0.1:65501）连接它。
  *
- * 配置文件放在当前工作目录（由 app_fs.c 挂载到 VFS 根 "/"),例如：
- *   ./gw/links.json
- *   ./gw/devices.json
- *   ./gw/1.json
+ * 配置文件放在 PC 测试文件系统 files/（由 app_fs.c 挂载到 VFS 根 "/"），例如：
+ *   files/links.json
+ *   files/devices.json
+ *   files/1.json
  *
  * 命令：
- *   gws start         启动网关服务（固定目录 /gw）
+ *   gws start         启动网关服务（固定目录 = VFS 根）
  *   gws stop          停止网关服务
  *   gws status        网关状态概览
  */
@@ -30,8 +30,8 @@
 extern "C" {
 #endif
 
-/* 网关配置目录（VFS 路径，对应当前目录下的 gw/） */
-#define APP_GW_DIR            "/gw"
+/* 网关配置目录（VFS 路径，对应 PC 测试文件系统 files/） */
+#define APP_GW_DIR            "/"
 
 /* 启动网关服务 */
 int  app_gateway_init(void);

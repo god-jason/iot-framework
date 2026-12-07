@@ -2,7 +2,7 @@
  * app_config.c - STM32F103CBT6 应用配置持久化
  *
  * 加载流程：
- *   boot_kv_init() -> config_init(绑定 fkv) -> 加载 master；
+ *   boot_kv_init() -> config_init(注入 fkv 回调) -> 加载 master；
  *   modbus 配置通过 config_load/save 复用同一 fkv 实例。
  *
  * master 与 modbus 配置都通过 config_* 按键读写，互不影响。
@@ -12,9 +12,85 @@
 
 #include "boot_kv.h"
 #include "config.h"
+#include "fkv.h"
 #include "log.h"
+#include "ros_mem.h"
 
 #include <string.h>
+
+/* ============================== fkv 后端适配 ============================== */
+
+/* 类型化写入：flatten 成连续字节后存 fkv */
+static int kv_set(const config_item_t *item, const void *data)
+{
+    uint8_t buf[BOOT_KV_MAX_VALUE];
+    int n;
+    int rc;
+
+    if (item == NULL || data == NULL || item->flatten == NULL) {
+        return CONFIG_ERR_PARAM;
+    }
+    n = item->flatten(data, buf, (uint32_t)sizeof(buf));
+    if (n < 0) {
+        return CONFIG_ERR_SIZE;
+    }
+    rc = fkv_put(boot_kv(), item->id, buf, (uint32_t)n);
+    if (rc == FKV_OK) {
+        return CONFIG_OK;
+    }
+    return (rc == FKV_ERR_INVAL) ? CONFIG_ERR_SIZE : CONFIG_ERR_IO;
+}
+
+/* 类型化读取：fkv 取原始字节后 unflatten，返回 ros_mem 结构体 */
+static void *kv_get(const config_item_t *item)
+{
+    uint8_t buf[BOOT_KV_MAX_VALUE];
+    uint32_t len = 0U;
+    void *out;
+    int rc;
+
+    if (item == NULL || item->unflatten == NULL) {
+        return NULL;
+    }
+    rc = fkv_get(boot_kv(), item->id, buf, (uint32_t)sizeof(buf), &len);
+    if (rc != FKV_OK) {
+        return NULL;
+    }
+    out = ros_mem_malloc(item->size);
+    if (out == NULL) {
+        return NULL;
+    }
+    memset(out, 0, item->size);
+    if (item->unflatten(out, buf, len) < 0) {
+        ros_mem_free(out);
+        return NULL;
+    }
+    return out;
+}
+
+static int kv_exists(const config_item_t *item)
+{
+    return (item != NULL) ? fkv_exists(boot_kv(), item->id) : 0;
+}
+
+static int kv_delete(const config_item_t *item)
+{
+    int rc;
+
+    if (item == NULL) {
+        return CONFIG_ERR_PARAM;
+    }
+    rc = fkv_del(boot_kv(), item->id);
+
+    return (rc == FKV_OK || rc == FKV_ERR_NOENT) ? CONFIG_OK : CONFIG_ERR_IO;
+}
+
+static const config_ops_t s_kv_ops = {
+    .set = kv_set,
+    .get = kv_get,
+    .exists = kv_exists,
+    .delete = kv_delete
+};
 
 static master_cfg_t s_master;
 static modbus_cfg_t s_modbus;
@@ -49,7 +125,6 @@ static void modbus_log(void)
 
 int app_config_init(void)
 {
-    int rc;
     uint8_t need_master = 0U;
     uint8_t need_modbus = 0U;
 
@@ -58,45 +133,42 @@ int app_config_init(void)
         return -1;
     }
 
-    /* 绑定 fkv 实例：后续 config_* 复用该实例 */
-    (void)config_init(boot_kv(), APP_CFG_VERSION,
-                      (uint32_t)sizeof(s_master));
+    /* 注入 fkv 回调：后续 config_* 复用该实例 */
+    (void)config_init(&s_kv_ops);
+
+    /* master 类型由 src/master 注册；modbus 在本应用注册 */
+    (void)master_cfg_register();
+    CFG_REGISTER(APP_CFG_KEY_MODBUS, modbus_cfg_t, APP_CFG_REG_MODBUS);
 
     master_defaults();
-    rc = config_load(APP_CFG_KEY_MASTER, &s_master, sizeof(s_master));
-    if (rc == CONFIG_OK) {
-        if (s_master.magic != MASTER_CFG_MAGIC) {
-            LOG_W("cfg", "master magic 0x%lX mismatch, use defaults",
-                  (unsigned long)s_master.magic);
-            master_defaults();
-            need_master = 1U;
-        } else {
+    {
+        master_cfg_t *loaded = (master_cfg_t *)config_load(MASTER_CFG_KEY);
+
+        if (loaded != NULL) {
+            s_master = *loaded;
+            ros_mem_free(loaded);
             master_log();
+        } else {
+            need_master = 1U;
         }
-    } else if (rc == CONFIG_NONE) {
-        need_master = 1U;
-    } else {
-        LOG_W("cfg", "master load failed (%d), use defaults", rc);
-        master_defaults();
-        need_master = 1U;
     }
 
     modbus_defaults();
-    rc = config_load(APP_CFG_KEY_MODBUS, &s_modbus, sizeof(s_modbus));
-    if (rc == CONFIG_OK) {
-        if (s_modbus.magic != MODBUS_CFG_MAGIC) {
-            LOG_W("cfg", "modbus magic mismatch, use defaults");
-            modbus_defaults();
-            need_modbus = 1U;
+    {
+        modbus_cfg_t *loaded = (modbus_cfg_t *)config_load(APP_CFG_KEY_MODBUS);
+
+        if (loaded != NULL) {
+            if (loaded->magic != MODBUS_CFG_MAGIC) {
+                LOG_W("cfg", "modbus magic mismatch, use defaults");
+                need_modbus = 1U;
+            } else {
+                s_modbus = *loaded;
+                modbus_log();
+            }
+            ros_mem_free(loaded);
         } else {
-            modbus_log();
+            need_modbus = 1U;
         }
-    } else if (rc == CONFIG_NONE) {
-        need_modbus = 1U;
-    } else {
-        LOG_W("cfg", "modbus load failed (%d), use defaults", rc);
-        modbus_defaults();
-        need_modbus = 1U;
     }
 
     s_ready = 1U;
@@ -107,30 +179,32 @@ int app_config_init(void)
         (void)app_config_save_modbus();
     }
 
-    /* 注册为配置项：Modbus FC03/06/10 按 register_address + size 命中 */
-    CFG_REGISTER(APP_CFG_KEY_MASTER, master_cfg_t, APP_CFG_REG_MASTER);
-    CFG_REGISTER(APP_CFG_KEY_MODBUS, modbus_cfg_t, APP_CFG_REG_MODBUS);
     return 0;
 }
 
 int app_config_reload(void)
 {
-    int rc;
+    master_cfg_t *master;
+    modbus_cfg_t *modbus;
 
     if (s_ready == 0U) {
         return -1;
     }
 
     master_defaults();
-    rc = config_load(APP_CFG_KEY_MASTER, &s_master, sizeof(s_master));
-    if (rc != CONFIG_OK || s_master.magic != MASTER_CFG_MAGIC) {
-        master_defaults();
+    master = (master_cfg_t *)config_load(MASTER_CFG_KEY);
+    if (master != NULL) {
+        s_master = *master;
+        ros_mem_free(master);
     }
 
     modbus_defaults();
-    rc = config_load(APP_CFG_KEY_MODBUS, &s_modbus, sizeof(s_modbus));
-    if (rc != CONFIG_OK || s_modbus.magic != MODBUS_CFG_MAGIC) {
-        modbus_defaults();
+    modbus = (modbus_cfg_t *)config_load(APP_CFG_KEY_MODBUS);
+    if (modbus != NULL) {
+        if (modbus->magic == MODBUS_CFG_MAGIC) {
+            s_modbus = *modbus;
+        }
+        ros_mem_free(modbus);
     }
     return 0;
 }
@@ -160,9 +234,8 @@ int app_config_save_master(void)
     if (s_ready == 0U) {
         return -1;
     }
-    s_master.magic = MASTER_CFG_MAGIC;
-    if (config_save(APP_CFG_KEY_MASTER, &s_master,
-                        sizeof(s_master)) != CONFIG_OK) {
+    if (config_save(MASTER_CFG_KEY, &s_master,
+                    sizeof(s_master)) != CONFIG_OK) {
         LOG_E("cfg", "master save failed");
         return -1;
     }

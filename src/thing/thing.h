@@ -224,7 +224,7 @@ int thing_model_from_json_text(thing_model_t *model, const char *id,
                                const char *text);
 
 /*
- * 从文件流解析模型（路径如 "/gw/m1.json"）：直接用 STRUCT_FROM_JSON_STREAM
+ * 从文件流解析模型（路径如 "/1.json"）：直接用 STRUCT_FROM_JSON_STREAM
  * 读取，不把整个文件载入内存；读到完整 JSON 对象即成功。
  * 仅在启用文件系统（FS_ENABLE）时可用，否则返回 -1。
  */
