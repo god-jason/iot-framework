@@ -40,6 +40,10 @@ static ros_task_t *s_task;
 static volatile bool s_stop;
 static uint32_t s_report_at;
 
+/* 采集任务启动同步：加载在任务上下文执行，调用方等待完成 */
+static volatile bool s_start_done;
+static volatile int  s_start_result;
+
 /* 解析出的链路（link_t） */
 static vec_t s_links;
 static bool  s_links_ready;
@@ -734,14 +738,11 @@ int gateway_init(void)
     return GATEWAY_OK;
 }
 
-int gateway_load(void)
+/* 加载链路/物模型/设备（不做停止与初始化，供任务上下文调用） */
+static int gw_load_all(void)
 {
     int rc;
 
-    if (!s_inited) {
-        (void)gateway_init();
-    }
-    gateway_stop();
     gw_runtime_reset();
     gw_models_free();
 
@@ -770,6 +771,15 @@ int gateway_load(void)
           (unsigned)gateway_master_count(), (unsigned)gateway_device_count(),
           (unsigned)thing_model_count());
     return GATEWAY_OK;
+}
+
+int gateway_load(void)
+{
+    if (!s_inited) {
+        (void)gateway_init();
+    }
+    gateway_stop();
+    return gw_load_all();
 }
 
 void gateway_unload(void)
@@ -856,7 +866,28 @@ static bool poll_due_devices(void)
 
 static void gateway_task_entry(void *arg)
 {
+    int rc = GATEWAY_OK;
+
     (void)arg;
+
+    /* 初始化与加载放在任务上下文执行：
+     * 主站/物模型/设备的内存都记到 gateway 任务名下。 */
+    if (!s_inited) {
+        (void)gateway_init();
+    }
+    if (!s_loaded) {
+        rc = gw_load_all();
+    }
+    s_start_result = rc;
+    s_start_done = true;
+    if (rc != GATEWAY_OK) {
+        s_task = NULL;
+        ros_task_exit();
+    }
+
+    s_report_at = ros_tick_get() + gateway_report_period_ms();
+    LOG_I("gw", "collect task started (report=%ums)",
+          (unsigned)gateway_report_period_ms());
 
     while (!s_stop) {
         if (!poll_due_devices()) {
@@ -873,32 +904,28 @@ static void gateway_task_entry(void *arg)
 
 int gateway_start(void)
 {
-    int rc;
-
-    if (!s_inited) {
-        (void)gateway_init();
-    }
-    if (!s_loaded) {
-        rc = gateway_load();
-        if (rc != GATEWAY_OK) {
-            return rc;
-        }
-    }
-    gateway_uplink_attach();
     if (s_task != NULL) {
         return GATEWAY_OK;
     }
+
     s_stop = false;
-    s_report_at = ros_tick_get() + gateway_report_period_ms();
+    s_start_done = false;
+    s_start_result = GATEWAY_OK;
     s_task = ros_task_create_dynamic("gateway", 6U, gateway_task_entry, NULL,
-                                     3072U);
+                                     4096U);
     if (s_task == NULL) {
         LOG_E("gw", "collect task create failed");
         return GATEWAY_ERR_IO;
     }
-    LOG_I("gw", "collect task started (report=%ums)", 
-          (unsigned)gateway_report_period_ms());
-    return GATEWAY_OK;
+
+    /* 等待任务完成初始化与加载（资源记在 gateway 任务名下） */
+    while (!s_start_done) {
+        if (s_task == NULL) {
+            return GATEWAY_ERR_IO;
+        }
+        ros_sleep_ms(1U);
+    }
+    return s_start_result;
 }
 
 void gateway_stop(void)

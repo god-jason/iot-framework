@@ -361,7 +361,6 @@ static void poll_device(gateway_master_t *m, gateway_dev_t *dev)
         LOG_W(GW_TAG, "%s addr=%u offline (fail=%u errors=%u)",
               dev->base.id, (unsigned)dev->base.address,
               (unsigned)dev->fail, (unsigned)dev->errors);
-        gw_log_values(dev);
         goto backoff;
     }
     dev->fail = 0U;

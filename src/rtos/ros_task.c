@@ -89,6 +89,38 @@ ros_task_t *ros_task_next(const ros_task_t *task)
     return ROS_CONTAINER_OF(node, ros_task_t, all_node);
 }
 
+/* 按 tid 查找任务；tid 为 0 或未注册返回 NULL。 */
+ros_task_t *ros_task_get(uint16_t tid)
+{
+    ros_task_t *task;
+
+    if (tid == 0U) {
+        return NULL;
+    }
+    for (task = ros_task_first(); task != NULL; task = ros_task_next(task)) {
+        if (task->tid == tid) {
+            return task;
+        }
+    }
+    return NULL;
+}
+
+/* 按名称查找任务；name 为空或未找到返回 NULL（大小写敏感）。 */
+ros_task_t *ros_task_find(const char *name)
+{
+    ros_task_t *task;
+
+    if (name == NULL || name[0] == '\0') {
+        return NULL;
+    }
+    for (task = ros_task_first(); task != NULL; task = ros_task_next(task)) {
+        if (task->name != NULL && strcmp(task->name, name) == 0) {
+            return task;
+        }
+    }
+    return NULL;
+}
+
 /* 当前注册任务总数（含 idle）。 */
 uint32_t ros_task_total(void)
 {

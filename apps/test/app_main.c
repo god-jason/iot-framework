@@ -10,6 +10,11 @@
 #include "ros.h"
 #include "app.h"
 #include "version.h"
+#include "mem.h"
+
+/* 单元测试内存池：所有 ros_mem_* 分配都来自这里 */
+#define APP_MEM_POOL_SIZE   (16U * 1024U * 1024U)
+static uint64_t s_mem_pool[(APP_MEM_POOL_SIZE + 7U) / 8U];
 
 int tf_checks = 0;
 int tf_failures = 0;
@@ -142,6 +147,8 @@ void ut_rtc(void);
 void app_main(void *arg)
 {
     (void)arg;
+
+    (void)mem_init(s_mem_pool, sizeof(s_mem_pool));
 
     setvbuf(stdout, NULL, _IONBF, 0);
     version_print();

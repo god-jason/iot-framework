@@ -4,14 +4,15 @@
 /*
  * 内核内存分配接口（实现见 src/rtos/ros_mem.c）。
  *
- * 后端选择（编译期）：
- *   - 默认：直接使用 libc 的 malloc / realloc / free（PC / AVR）；
- *   - 定义 ROS_MEM_PORT 时：由平台提供 port_mem_malloc / port_mem_realloc /
- *     port_mem_free / port_mem_info（STM32 用 vendor/tlsf 管理静态堆）。
+ * 后端：src/mem 的 TLSF 风格分配器。
+ *   应用启动时必须先调用 mem_init(pool, size) 绑定内存池；
+ *   未初始化前所有分配返回 NULL。
  *
  * 任务归属统计（ROS_USE_MEM_STATS，默认开）：
- *   在用户指针前放一个指针对齐的头，记录字节数与所属任务 tid；
- *   释放时归还到对应任务，可被 ps / state 读取（每任务 mem_used / mem_peak）。
+ *   分配的块用 mem_set_data() 保存当前任务指针（ros_current_task）；
+ *   释放时直接回写该任务的 mem_used / mem_peak，可被 ps / state 读取。
+ *   开启统计时请勿对 ros_mem 分配的块调用 mem_set_data()，该字段由内核占用；
+ *   任务销毁前应先释放它分配的内存，避免辅助指针悬空。
  *
  * 约定：
  *   - 分配失败返回 NULL，调用者必须判空；
@@ -42,9 +43,10 @@ void ros_mem_free(void *ptr);
 typedef struct ros_mem_info {
     uint32_t total_bytes;       /* 堆总容量；0 = 该后端不提供容量 */
     uint32_t used_bytes;        /* 已分配的用户字节数（近似，不含分配器开销） */
+    uint32_t peak_bytes;        /* 历史峰值已用字节数 */
     uint32_t free_bytes;        /* 剩余可用字节数 */
     uint32_t max_free_bytes;    /* 最大连续空闲块；0 = 未知 */
-    uint32_t untracked_bytes;   /* 非任务上下文（tid=0）分配的用户字节 */
+    uint32_t untracked_bytes;   /* 非任务上下文（无任务）分配的用户字节 */
 } ros_mem_info_t;
 
 /*

@@ -1,161 +1,98 @@
 /*
  * ros_mem.c - 内核统一内存接口
  *
- * 后端选择：
- *   - 默认使用 libc 的 malloc / realloc / free（PC / AVR）；
- *   - 定义 ROS_MEM_PORT 时由平台提供 port_mem_*（STM32 用 TLSF 静态堆），
- *     并通过 port_mem_info() 上报堆容量。
+ * 后端固定为 src/mem（TLSF 风格两级分配器）：
+ *   - 应用启动时调用 mem_init() 绑定一块内存池；
+ *   - 未初始化前分配返回 NULL；
+ *   - 不再使用平台 port_mem_*，也不再额外加分配头。
  *
  * 任务统计（ROS_USE_MEM_STATS）：
- *   - 每次分配在用户指针前放一个指针对齐的头，记录请求字节数与所属任务 tid；
- *   - 释放时按 tid 找到任务并扣减，任务已销毁则只释放内存；
- *   - 代价：每次分配多 sizeof(ros_mem_hdr_t) 字节，分配/释放各一次注册表查找。
+ *   - 分配时把当前任务指针（ros_current_task）存到块辅助字段；
+ *   - 释放/realloc 时直接通过该指针更新任务 mem_used / mem_peak；
+ *   - 非任务上下文（NULL）计入 untracked，不查任务注册表。
  */
 #include "ros_config.h"
 #include "ros.h"
 #include "common.h"
 #include "ros_mem.h"
+#include "mem.h"
 
-#include <stdlib.h>
 #include <string.h>
 
-/* ------------------------------ 平台后端 ------------------------------ */
-
-#if defined(ROS_MEM_PORT)
-/* 由平台实现（platforms/stm32/stm32_mem_tlsf.c） */
-void *port_mem_malloc(size_t size);
-void *port_mem_realloc(void *ptr, size_t size);
-void port_mem_free(void *ptr);
-int port_mem_info(ros_mem_info_t *out);
-#else
-#ifndef port_mem_malloc
-#define port_mem_malloc malloc
-#endif
-#ifndef port_mem_realloc
-#define port_mem_realloc realloc
-#endif
-#ifndef port_mem_free
-#define port_mem_free free
-#endif
-#endif /* ROS_MEM_PORT */
-
-/* ------------------------------ 统计头 ------------------------------ */
+/* ------------------------------ 任务统计 ------------------------------ */
 
 #if ROS_USE_MEM_STATS
 
-/*
- * 分配头：首地址即 port_mem_* 返回的原始指针，用户指针为 raw + 头长。
- * 用 union 保证与最大对齐一致（x86-64 下 16 字节，ARM32 下 8 字节）。
- */
-typedef union {
-    struct {
-        uint32_t size;      /* 用户请求字节数 */
-        uint32_t tid;       /* 所属任务 tid；0 表示非任务上下文 */
-    } h;
-    void *ptr_align;
-    long double ld_align;
-} ros_mem_hdr_t;
-
-static void ros_mem_stat_add(uint32_t tid, uint32_t size)
-{
-    ros_task_t *task;
-
-    if (size == 0U || tid == 0U) {
-        return;
-    }
-    for (task = ros_task_first(); task != NULL; task = ros_task_next(task)) {
-        if (task->tid == tid) {
-            task->mem_used += size;
-            if (task->mem_used > task->mem_peak) {
-                task->mem_peak = task->mem_used;
-            }
-            return;
-        }
-    }
-}
-
-static void ros_mem_stat_sub(uint32_t tid, uint32_t size)
-{
-    ros_task_t *task;
-
-    if (size == 0U || tid == 0U) {
-        return;
-    }
-    for (task = ros_task_first(); task != NULL; task = ros_task_next(task)) {
-        if (task->tid == tid) {
-            task->mem_used = (task->mem_used >= size) ? (task->mem_used - size)
-                                                      : 0U;
-            return;
-        }
-    }
-}
-
-#define ROS_MEM_HDR_SIZE ((size_t)sizeof(ros_mem_hdr_t))
-
-/* 全局已用（用户字节）与“非任务上下文”分配量（如 main 里创建的实例） */
-static uint32_t s_used_total;
+/* “非任务上下文”分配量与全局已用/峰值 */
 static uint32_t s_used_untracked;
+static uint32_t s_used_total;
+static uint32_t s_peak_total;
 
-/* 记账入口：总量始终累加，再由 tid 决定记到任务还是“未归属”。
- * 全局计数与任务表遍历均需在临界区内完成，避免多任务并发记账丢更新。 */
-static void ros_mem_account_add(uint32_t tid, uint32_t size)
+/* 记账：task 为 NULL 记入未归属，否则直接记到任务控制块 */
+static void ros_mem_account_add(ros_task_t *task, uint32_t size)
 {
     if (size == 0U) {
         return;
     }
     ros_port_critical_enter();
     s_used_total += size;
-    if (tid == 0U) {
-        s_used_untracked += size;
-        ros_port_critical_exit();
-        return;
+    if (s_used_total > s_peak_total) {
+        s_peak_total = s_used_total;
     }
-    ros_mem_stat_add(tid, size);
+    if (task == NULL) {
+        s_used_untracked += size;
+    } else {
+        task->mem_used += size;
+        if (task->mem_used > task->mem_peak) {
+            task->mem_peak = task->mem_used;
+        }
+    }
     ros_port_critical_exit();
 }
 
-static void ros_mem_account_sub(uint32_t tid, uint32_t size)
+static void ros_mem_account_sub(ros_task_t *task, uint32_t size)
 {
     if (size == 0U) {
         return;
     }
     ros_port_critical_enter();
     s_used_total = (s_used_total >= size) ? (s_used_total - size) : 0U;
-    if (tid == 0U) {
+    if (task == NULL) {
         s_used_untracked = (s_used_untracked >= size)
             ? (s_used_untracked - size) : 0U;
-        ros_port_critical_exit();
-        return;
+    } else {
+        task->mem_used = (task->mem_used >= size) ? (task->mem_used - size) : 0U;
     }
-    ros_mem_stat_sub(tid, size);
     ros_port_critical_exit();
 }
 
 #endif /* ROS_USE_MEM_STATS */
 
+/* size_t -> uint32_t（用于统计字段；超范围截断） */
+static uint32_t ros_mem_size32(size_t size)
+{
+#if SIZE_MAX > UINT32_MAX
+    if (size > (size_t)UINT32_MAX) {
+        return UINT32_MAX;
+    }
+#endif
+    return (uint32_t)size;
+}
+
 /* ------------------------------ 分配接口 ------------------------------ */
 
 void *ros_mem_malloc(size_t size)
 {
-#if ROS_USE_MEM_STATS
-    ros_mem_hdr_t *hdr;
-    void *raw;
+    void *ptr = mem_alloc(size);
 
-    if (size > (size_t)-1 - ROS_MEM_HDR_SIZE) {
+    if (ptr == NULL) {
         return NULL;
     }
-    raw = port_mem_malloc(size + ROS_MEM_HDR_SIZE);
-    if (raw == NULL) {
-        return NULL;
-    }
-    hdr = (ros_mem_hdr_t *)raw;
-    hdr->h.size = (uint32_t)size;
-    hdr->h.tid = (ros_current_task != NULL) ? ros_current_task->tid : 0U;
-    ros_mem_account_add(hdr->h.tid, hdr->h.size);
-    return (void *)((uint8_t *)raw + ROS_MEM_HDR_SIZE);
-#else
-    return port_mem_malloc(size);
+#if ROS_USE_MEM_STATS
+    (void)mem_set_data(ptr, ros_current_task);
+    ros_mem_account_add(ros_current_task, ros_mem_size32(mem_size(ptr)));
 #endif
+    return ptr;
 }
 
 void *ros_mem_calloc(size_t count, size_t size)
@@ -176,11 +113,7 @@ void *ros_mem_calloc(size_t count, size_t size)
 
 void *ros_mem_realloc(void *ptr, size_t size)
 {
-#if ROS_USE_MEM_STATS
-    ros_mem_hdr_t *hdr;
-    ros_mem_hdr_t *out;
-    uint32_t old_size;
-    uint32_t tid;
+    void *out;
 
     if (ptr == NULL) {
         return ros_mem_malloc(size);
@@ -189,30 +122,29 @@ void *ros_mem_realloc(void *ptr, size_t size)
         ros_mem_free(ptr);
         return NULL;
     }
-    if (size > (size_t)-1 - ROS_MEM_HDR_SIZE) {
-        return NULL;
-    }
 
-    hdr = (ros_mem_hdr_t *)((uint8_t *)ptr - ROS_MEM_HDR_SIZE);
-    old_size = hdr->h.size;
-    tid = hdr->h.tid;
+#if ROS_USE_MEM_STATS
+    {
+        ros_task_t *task = (ros_task_t *)mem_get_data(ptr);
+        uint32_t old_size = ros_mem_size32(mem_size(ptr));
+        uint32_t new_size;
 
-    out = (ros_mem_hdr_t *)port_mem_realloc(hdr, size + ROS_MEM_HDR_SIZE);
-    if (out == NULL) {
-        return NULL;
+        out = mem_realloc(ptr, size);
+        if (out == NULL) {
+            return NULL;
+        }
+        (void)mem_set_data(out, task);
+        new_size = ros_mem_size32(mem_size(out));
+        if (new_size > old_size) {
+            ros_mem_account_add(task, new_size - old_size);
+        } else if (new_size < old_size) {
+            ros_mem_account_sub(task, old_size - new_size);
+        }
     }
-    out->h.size = (uint32_t)size;
-    out->h.tid = tid;
-
-    if (size > old_size) {
-        ros_mem_account_add(tid, (uint32_t)size - old_size);
-    } else if (size < old_size) {
-        ros_mem_account_sub(tid, old_size - (uint32_t)size);
-    }
-    return (void *)((uint8_t *)out + ROS_MEM_HDR_SIZE);
 #else
-    return port_mem_realloc(ptr, size);
+    out = mem_realloc(ptr, size);
 #endif
+    return out;
 }
 
 void ros_mem_free(void *ptr)
@@ -222,40 +154,34 @@ void ros_mem_free(void *ptr)
     }
 #if ROS_USE_MEM_STATS
     {
-        ros_mem_hdr_t *hdr =
-            (ros_mem_hdr_t *)((uint8_t *)ptr - ROS_MEM_HDR_SIZE);
+        ros_task_t *task = (ros_task_t *)mem_get_data(ptr);
+        uint32_t size = ros_mem_size32(mem_size(ptr));
 
-        ros_mem_account_sub(hdr->h.tid, hdr->h.size);
-        port_mem_free(hdr);
+        ros_mem_account_sub(task, size);
     }
-#else
-    port_mem_free(ptr);
 #endif
+    mem_free(ptr);
 }
 
 int ros_mem_get_info(ros_mem_info_t *out)
 {
+    mem_info_t info;
+
     if (out == NULL) {
         return -1;
     }
-#if defined(ROS_MEM_PORT)
-    if (port_mem_info(out) != 0) {
-        return -1;
+    memset(out, 0, sizeof(*out));
+    if (mem_get_info(&info) == 0) {
+        out->total_bytes = ros_mem_size32(info.total_bytes);
+        out->free_bytes = ros_mem_size32(info.free_bytes);
+        out->max_free_bytes = ros_mem_size32(info.max_free_bytes);
     }
-#else
-    /* libc 分配器不提供容量信息，但内核仍能给出已用量 */
-    out->total_bytes = 0U;
-    out->used_bytes = 0U;
-    out->free_bytes = 0U;
-    out->max_free_bytes = 0U;
-#endif
 #if ROS_USE_MEM_STATS
-    out->untracked_bytes = s_used_untracked;
-#  if !defined(ROS_MEM_PORT)
     out->used_bytes = s_used_total;
-#  endif
+    out->peak_bytes = s_peak_total;
+    out->untracked_bytes = s_used_untracked;
 #else
-    out->untracked_bytes = 0U;
+    out->used_bytes = ros_mem_size32(info.used_bytes);
 #endif
     return 0;
 }

@@ -7,21 +7,14 @@
  * 不再依赖 roshell：无 hello 口令，上电即可输入命令。
  *
  * 网关：uart1..uart5 为 TCP 模拟串口（65501..65505）；app_gateway_init()
- * 会先拉起本机 Modbus 从站模拟器，再启动采集任务持续轮询，并做一次
- * 启动自检（PASS/FAIL 打印后不停机）。
+ * 启动采集任务持续轮询。需要从站时先运行 gw/modbus_slave.py。
  *
- * 额外创建两个测试任务，用于验证 ps / state 的统计：
- *   cpu_load : 每轮把模拟时间推进 3 tick 再睡 15 tick → CPU 约 25%
- *   mem_load : 逐秒 +512B 再逐秒 -512B（每块持有 1s）→ ps 可见
- *
- * 本目标定义了 ROS_PC_REAL_TIME：模拟时间跟随墙钟，1 tick ≈ 1ms 真实时间，
- * 因此上面说的"秒"就是现实中的秒。
+ * 本目标定义了 ROS_PC_REAL_TIME：模拟时间跟随墙钟，1 tick ≈ 1ms 真实时间。
  *
  * 交互测试：
  *   xmake r app-shell
  *   > help
  *   > ps
- *   > state
  *   > echo hello
  *   > gpio mode PA5 out
  *   > fan 0 speed 60%
@@ -43,16 +36,15 @@
 #include "modbus_protocol.h"
 #include "version.h"
 #include "pc.h"
+#include "mem.h"
 
-/* ------------------------------ 测试任务 ------------------------------ */
+/* 内核内存池：应用启动时交给 src/mem 管理 */
+#define APP_MEM_POOL_SIZE   (2U * 1024U * 1024U)
+static uint64_t s_mem_pool[(APP_MEM_POOL_SIZE + 7U) / 8U];
+
+/* ------------------------------ 硬件演示 ------------------------------ */
 
 static hal_uart_t s_uart;                 /* uart0：shell 控制台 */
-
-static ros_task_t s_cpu_task;
-static uint8_t    s_cpu_stack[1024];
-
-static ros_task_t s_mem_task;
-static uint8_t    s_mem_stack[1024];
 
 /* 演示用 PWM 通道：由应用准备句柄，风扇实例直接使用 */
 static hal_pwm_t s_demo_pwm[2];
@@ -68,46 +60,12 @@ static int demo_fan_duty(void *ctx, uint16_t duty)
     return (hal_pwm_set_duty(pwm, (uint32_t)duty * 10U) == HAL_OK) ? 0 : -1;
 }
 
-/*
- * CPU 负载：模拟端的时间只在 idle 里推进，所以这里用 ros_tick_increment()
- * 代表"本任务忙了 3 个 tick"，再真实睡眠 15 tick，占用约 25%。
- * 上板时换成一个真实的忙等/计算循环即可，统计口径一致。
- */
-static void cpu_load_entry(void *arg)
-{
-    (void)arg;
-
-    for (;;) {
-        ros_tick_increment(3U);
-        ros_sleep_ms(15U);
-    }
-}
-
-/* 内存负载：持有 2KB 两秒，然后释放两秒，循环往复 */
-static void mem_load_entry(void *arg)
-{
-    void *blocks[4];
-    int i;
-
-    (void)arg;
-
-    for (;;) {
-        for (i = 0; i < 4; i++) {
-            blocks[i] = ros_mem_malloc(512U);
-            ros_sleep_ms(1000U);
-        }
-        for (i = 0; i < 4; i++) {
-            ros_mem_free(blocks[i]);
-            blocks[i] = NULL;
-            ros_sleep_ms(1000U);
-        }
-        ros_sleep_ms(2000U);
-    }
-}
-
 void app_main(void *arg)
 {
     (void)arg;
+
+    /* 先绑定内核内存池，之后所有 ros_mem_* 分配都来自这里 */
+    (void)mem_init(s_mem_pool, sizeof(s_mem_pool));
 
     /* 交互演示：模拟时间跟随墙钟（1 tick ≈ 1ms），
      * 否则 PC 空闲会把 tick 瞬间推进，采集周期会失真 */
@@ -156,11 +114,6 @@ void app_main(void *arg)
         }
     }
 
-    (void)ros_task_create(&s_cpu_task, "cpu_load", 3U, cpu_load_entry, NULL,
-                          s_cpu_stack, sizeof(s_cpu_stack));
-    (void)ros_task_create(&s_mem_task, "mem_load", 5U, mem_load_entry, NULL,
-                          s_mem_stack, sizeof(s_mem_stack));
-
     /* 终端：uart0（PC 映射 stdin/stdout），shell 与网关互不占用 */
     {
         hal_uart_config_t ucfg;
@@ -180,5 +133,10 @@ void app_main(void *arg)
             app_set_exit_code(1);
             return;
         }
+    }
+
+    /* app 任务保持存活：ps 里可看到文件系统/终端等初始化期的堆占用 */
+    for (;;) {
+        ros_sleep_ms(1000U);
     }
 }

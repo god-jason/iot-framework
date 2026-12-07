@@ -4,7 +4,7 @@
 -- newlib 系统调用 / 时基），具体外设实现位于 stm32f1、stm32f4、stm32h7。
 if is_plat("cross") then
     -- 与系列无关的公共实现
-    local shared = { "stm32_io.c", "stm32_rtos.c", "stm32_mem_tlsf.c",
+    local shared = { "stm32_io.c", "stm32_rtos.c",
                      "stm32_trace.c", "stm32_rtc_soft.c", "stm32_syscalls.c" }
     -- 依赖板级 partition.h 的共享文件由各 board 目标编译（见 platforms/stm32f*/xmake.lua）；
     -- 这些文件位于 platforms/stm32/bootloader，不会被本目录 "*.c" 通配匹配。

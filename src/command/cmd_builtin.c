@@ -42,7 +42,6 @@
  */
 static ros_task_t *find_task(const char *arg)
 {
-    ros_task_t *task;
     uint32_t v = 0U;
 
     if (arg == NULL || arg[0] == '\0') return NULL;
@@ -50,20 +49,14 @@ static ros_task_t *find_task(const char *arg)
     /* "#tid" 形式：数字必须合法 */
     if (arg[0] == '#') {
         if (!strconv_to_uint(arg + 1, &v)) return NULL;
-        for (task = ros_task_first(); task != NULL; task = ros_task_next(task)) {
-            if (task->tid == (uint16_t)v) return task;
-        }
-        return NULL;
+        return ros_task_get((uint16_t)v);
     }
 
-    /* 任务名形式：遍历比较 name 指针指向的串 */
-    for (task = ros_task_first(); task != NULL; task = ros_task_next(task)) {
-        if (task->name != NULL && strcmp(task->name, arg) == 0) return task;
-    }
-    return NULL;
+    /* 任务名形式：按名称查找 */
+    return ros_task_find(arg);
 }
 
-/* ros_task_state_e → 可读串，ps/state 命令用 */
+/* ros_task_state_e → 可读串，ps 命令用 */
 static const char *task_state_name(ros_task_state_e s)
 {
     switch (s) {
@@ -146,23 +139,67 @@ static int builtin_echo_start(cmd_ctx_t *ctx, const char *args)
 
 /* ============================== ps ============================== */
 
+#if ROS_USE_MEM_STATS
+/* 堆统计单行输出：used/total (百分比), peak, free */
+static void print_heap_line(cmd_ctx_t *ctx)
+{
+    ros_mem_info_t mem;
+
+    memset(&mem, 0, sizeof(mem));
+    if (ros_mem_get_info(&mem) != 0) {
+        return;
+    }
+    if (mem.total_bytes > 0U) {
+        uint32_t pm = (uint32_t)(((uint64_t)mem.used_bytes * 1000ULL) /
+                                 mem.total_bytes);
+
+        cmd_printf(ctx, "heap: %u/%u B (%u.%u%%), peak %u B, free %u B\n",
+                   (unsigned)mem.used_bytes, (unsigned)mem.total_bytes,
+                   (unsigned)(pm / 10U), (unsigned)(pm % 10U),
+                   (unsigned)mem.peak_bytes, (unsigned)mem.free_bytes);
+    } else {
+        cmd_printf(ctx, "heap: used %u B, peak %u B\n",
+                   (unsigned)mem.used_bytes, (unsigned)mem.peak_bytes);
+    }
+}
+#endif
+
 /*
  * ps - 列出所有任务（跳过 TERMINATED）
  *
- * 输出列：TID / NAME / PRIO / STATE / STACK / CPU%
- * CPU% 来自 ros_task_cpu_permille(task)，permille / 10.0 显示。
+ * 输出列：TID / NAME / PRIO / STATE / STACK / HEAP / CPU%
+ *   STACK  任务栈字节数
+ *   HEAP   当前持有堆字节数 / 峰值（ROS_USE_MEM_STATS 时）
+ *   CPU% 来自 ros_task_cpu_permille(task)，permille / 10.0 显示
+ * 表格末尾输出单行堆统计：used/total (百分比), peak, free。
  */
 static int builtin_ps_start(cmd_ctx_t *ctx, const char *args)
 {
     ros_task_t *task;
 
-    (void)args; (void)ctx;
+    (void)args;
+#if ROS_USE_MEM_STATS
+    cmd_printf(ctx, "TID  NAME          PRIO  STATE      STACK   HEAP           CPU%%\n");
+    cmd_printf(ctx, "---  ------------  ----  ---------  ------  -------------  -----\n");
+#else
     cmd_printf(ctx, "TID  NAME          PRIO  STATE      STACK   CPU%%\n");
     cmd_printf(ctx, "---  ------------  ----  ---------  ------  -----\n");
+#endif
     for (task = ros_task_first(); task != NULL; task = ros_task_next(task)) {
         if (task->state == ROS_TASK_TERMINATED) continue;
         {
             uint32_t pm = ros_task_cpu_permille(task);
+#if ROS_USE_MEM_STATS
+            cmd_printf(ctx, "%3u  %-13s %4u  %-10s %6u  %6u/%-6u  %u.%u\n",
+                       (unsigned)task->tid,
+                       task->name != NULL ? task->name : "?",
+                       (unsigned)task->priority,
+                       task_state_name(task->state),
+                       (unsigned)task->stack_size,
+                       (unsigned)task->mem_used,
+                       (unsigned)task->mem_peak,
+                       (unsigned)(pm / 10U), (unsigned)(pm % 10U));
+#else
             cmd_printf(ctx, "%3u  %-13s %4u  %-10s %6u  %u.%u\n",
                        (unsigned)task->tid,
                        task->name != NULL ? task->name : "?",
@@ -170,8 +207,12 @@ static int builtin_ps_start(cmd_ctx_t *ctx, const char *args)
                        task_state_name(task->state),
                        (unsigned)task->stack_size,
                        (unsigned)(pm / 10U), (unsigned)(pm % 10U));
+#endif
         }
     }
+#if ROS_USE_MEM_STATS
+    print_heap_line(ctx);
+#endif
     return 0;
 }
 
@@ -352,92 +393,32 @@ static int builtin_bg_start(cmd_ctx_t *ctx, const char *args)
 /* ============================== mem ============================== */
 
 /*
- * mem - 打 heap 统计
+ * mem - 打 heap 统计（逐行详情）
  *
- * 从 ros_mem_get_info 取 ros_mem_info_t：
- *   total_bytes / used_bytes / free_bytes / max_free_bytes / untracked_bytes
- * total_bytes > 0 时按 "used/total, free X" 格式；否则只打 "used X"。
- * untracked_bytes 单独一行（不在任务上下文里分配的内存）。
+ * 从 ros_mem_get_info 取 ros_mem_info_t，每项一行：
+ *   used / peak / total / free / max_free（最大连续空闲块）
+ *   untracked 仅在非任务上下文分配过内存时输出。
  */
 static int builtin_mem_start(cmd_ctx_t *ctx, const char *args)
 {
     ros_mem_info_t mem;
 
-    (void)args; (void)ctx;
+    (void)args;
     memset(&mem, 0, sizeof(mem));
     if (ros_mem_get_info(&mem) != 0) {
         cmd_printf(ctx, "heap: n/a\n");
         return 0;
     }
-    if (mem.total_bytes > 0U) {
-        cmd_printf(ctx, "heap: %u/%u B, free %u B (max block %u B)\n",
-                   (unsigned)mem.used_bytes, (unsigned)mem.total_bytes,
-                   (unsigned)mem.free_bytes, (unsigned)mem.max_free_bytes);
-    } else {
-        cmd_printf(ctx, "heap: %u B used\n", (unsigned)mem.used_bytes);
-    }
+    cmd_printf(ctx, "heap used : %u B\n", (unsigned)mem.used_bytes);
+#if ROS_USE_MEM_STATS
+    cmd_printf(ctx, "heap peak : %u B\n", (unsigned)mem.peak_bytes);
+#endif
+    cmd_printf(ctx, "heap total: %u B\n", (unsigned)mem.total_bytes);
+    cmd_printf(ctx, "heap free : %u B\n", (unsigned)mem.free_bytes);
+    cmd_printf(ctx, "heap max  : %u B\n", (unsigned)mem.max_free_bytes);
     if (mem.untracked_bytes > 0U) {
-        cmd_printf(ctx, "heap-sys: %u B (no task context)\n",
+        cmd_printf(ctx, "heap sys  : %u B (no task context)\n",
                    (unsigned)mem.untracked_bytes);
-    }
-    return 0;
-}
-
-/* ============================== state ============================== */
-
-/*
- * state - 一次性快照：tasks / cpu / mem
- *
- * tasks: 遍历 ros_task_first/next 分类计数
- * cpu:   ros_idle_task 的 cpu_permille → 反算 busy%
- *        uptime = sys.tick_count / 1000
- *        ctx_switches 来自 ros_stats_get
- * mem:   同 builtin_mem
- */
-static int builtin_state_start(cmd_ctx_t *ctx, const char *args)
-{
-    uint32_t ready = 0U, running = 0U, blocked = 0U, suspended = 0U, total = 0U;
-    ros_stats_t sys;
-    ros_task_t *task;
-    uint32_t idle_pm, busy_pm;
-    ros_mem_info_t mem;
-
-    (void)args; (void)ctx;
-
-    for (task = ros_task_first(); task != NULL; task = ros_task_next(task)) {
-        if (task->state == ROS_TASK_TERMINATED) continue;
-        total++;
-        switch (task->state) {
-        case ROS_TASK_READY:     ready++; break;
-        case ROS_TASK_RUNNING:   running++; break;
-        case ROS_TASK_BLOCKED:
-        case ROS_TASK_DELAYED:   blocked++; break;
-        case ROS_TASK_SUSPENDED: suspended++; break;
-        default: break;
-        }
-    }
-    cmd_printf(ctx, "tasks: %u (RUN=%u READY=%u BLOCK=%u SUSP=%u)\n",
-               (unsigned)total, (unsigned)running, (unsigned)ready,
-               (unsigned)blocked, (unsigned)suspended);
-
-    memset(&sys, 0, sizeof(sys));
-    (void)ros_stats_get(&sys);
-    /* idle 任务 CPU permille = 空闲百分比的千分比；busy = 1000 - idle */
-    idle_pm = (ros_idle_task != NULL) ? ros_task_cpu_permille(ros_idle_task) : 0U;
-    busy_pm = (idle_pm <= 1000U) ? (1000U - idle_pm) : 0U;
-    cmd_printf(ctx, "cpu: %u.%u%% busy, uptime=%us, ctx=%u\n",
-               (unsigned)(busy_pm / 10U), (unsigned)(busy_pm % 10U),
-               (unsigned)(sys.tick_count / 1000U), (unsigned)sys.ctx_switches);
-
-    memset(&mem, 0, sizeof(mem));
-    if (ros_mem_get_info(&mem) == 0) {
-        if (mem.total_bytes > 0U) {
-            cmd_printf(ctx, "heap: %u/%u B, free %u B\n",
-                       (unsigned)mem.used_bytes, (unsigned)mem.total_bytes,
-                       (unsigned)mem.free_bytes);
-        } else {
-            cmd_printf(ctx, "heap: %u B used\n", (unsigned)mem.used_bytes);
-        }
     }
     return 0;
 }
@@ -609,7 +590,6 @@ static const cmd_t s_builtin[] = {
     { "pause",  "pause <job-id|name|#tid>",               builtin_pause_start, NULL,   NULL,    NULL,     NULL },
     { "resume", "resume <job-id|name|#tid>",              builtin_resume_start,NULL,   NULL,    NULL,     NULL },
     { "mem",    "show heap info",                         builtin_mem_start,   NULL,   NULL,    NULL,     NULL },
-    { "state",  "show system state (tasks/cpu/mem)",      builtin_state_start, NULL,   NULL,    NULL,     NULL },
     { "log",    "show/set log level [debug|info|warn|error|fatal|none|0-5]", builtin_log_start, NULL, NULL, NULL, NULL },
     { "sleep",  "sleep <ms> (pausable async job)",        builtin_sleep_start, builtin_sleep_tick, builtin_sleep_pause, builtin_sleep_resume, NULL },
     { "wait",   "wait (not supported in terminal)",       builtin_wait_start,  NULL,   NULL,    NULL,     NULL },

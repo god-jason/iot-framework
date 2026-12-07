@@ -232,6 +232,15 @@ ros_task_t *ros_task_first(void);
 ros_task_t *ros_task_next(const ros_task_t *task);
 uint32_t    ros_task_total(void);
 
+/*
+ * 按 tid / 名称查找注册表中的任务。
+ *   ros_task_get(tid)     tid 为 0 或未注册返回 NULL
+ *   ros_task_find(name)   name 为 NULL / 空串或未找到返回 NULL（大小写敏感）
+ * 遍历期间不加锁，仅适用于诊断、记账等非实时场景。
+ */
+ros_task_t *ros_task_get(uint16_t tid);
+ros_task_t *ros_task_find(const char *name);
+
 /* 遍历任务注册表，清零每个任务的运行统计（ros_stats_reset 调用） */
 void ros_task_reset_stats_all(void);
 

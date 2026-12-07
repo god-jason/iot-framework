@@ -25,10 +25,19 @@
 #include "modbus_protocol.h"
 #include "ros.h"
 #include "version.h"
+#include "mem.h"
+
+/* 内核内存池：大小取 xmake 中的 ROS_MEM_HEAP_SIZE（F1 默认 7168） */
+#ifndef ROS_MEM_HEAP_SIZE
+#define ROS_MEM_HEAP_SIZE (7U * 1024U)
+#endif
+static uint64_t s_mem_pool[(ROS_MEM_HEAP_SIZE + 7U) / 8U];
 
 void app_main(void *arg)
 {
     (void)arg;
+
+    (void)mem_init(s_mem_pool, sizeof(s_mem_pool));
 
     app_uart_init();
     app_device_buzzer_init();       /* PB12 蜂鸣器：响 1s / 停 10s 循环 */
