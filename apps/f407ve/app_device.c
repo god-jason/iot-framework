@@ -237,7 +237,7 @@ void app_device_init(void)
 {
     app_led_init();
 
-    /* 板级设备：风扇/步进（gpio 命令在 app_cmd.c 统一注册） */
+    /* 板级设备：风扇/步进（命令在 app_main.c 统一注册） */
     app_fan_init();
     app_stepper_init();
 

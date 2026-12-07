@@ -1,1 +1,0 @@
-{"uart":3,"address":2,"baudrate":9600,"parity":0,"word_length":8,"stop_bits":1,"timeout_ms":500,"silent_ms":4}

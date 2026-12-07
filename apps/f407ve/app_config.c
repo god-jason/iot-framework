@@ -17,6 +17,7 @@
 #include "fkv.h"
 #include "log.h"
 #include "master_config.h"
+#include "modbus_server_config.h"
 #include "ros_mem.h"
 #include "strings.h"
 
@@ -179,6 +180,7 @@ int app_config_init(void)
 
     /* master 接入参数同步到 src/master 的配置项（地址在此分配） */
     CFG_REGISTER(MASTER_CFG_KEY, master_cfg_t, APP_CFG_REG_MASTER);
+    CFG_REGISTER(MODBUS_SERVER_CFG_KEY, modbus_server_cfg_t, 0x0020U);
     if (master_cfg_sync() != 0) {
         LOG_W("cfg", "master config sync failed");
     }

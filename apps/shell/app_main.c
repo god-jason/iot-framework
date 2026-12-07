@@ -9,9 +9,10 @@
  * 网关：uart1..uart5 为 TCP 模拟串口（65501..65505）；gateway_start()
  * 启动采集任务持续轮询。需要从站时先运行 files/modbus_slave.py。
  *
- * 平台接入：app_master_start() 按 app_config 中的 master 参数连接 IoT-DMP，
- * app 任务循环调用 app_master_tick() 维持连接；master 上线后，
- * gateway_uplink 的周期上报（$thing/<device_id>/property/report）真正发出。
+ * 平台接入：master_init(NULL) 后由 app 任务循环调用 master_tick()；
+ * 连接失败/掉线由 master 内部按 1s→2s→…→30s 退避自动重连，
+ * 上线后 gateway_uplink 的周期上报才会真正发出。
+ * Modbus 从站由 modbus_server_default_tick() 在同一个循环里驱动。
  *
  * 本目标定义了 ROS_PC_REAL_TIME：模拟时间跟随墙钟，1 tick ≈ 1ms 真实时间。
  *
@@ -45,11 +46,14 @@
 #include "app_config.h"
 #include "app_fs.h"
 #include "gateway.h"
-#include "app_master.h"
+#include "master.h"
+#include "modbus_server_default.h"
+#include "net.h"
 #include "app_modbus.h"
 #include "app_term.h"
 #include "uart_stream.h"
 #include "modbus_protocol.h"
+#include "banner.h"
 #include "version.h"
 #include "pc.h"
 #include "mem.h"
@@ -96,9 +100,6 @@ static void app_register_commands(void)
     /* 采集网关调试命令 */
     (void)gateway_cmd_register();       /* gw status/load/poll/report */
 
-    /* 应用模块命令 */
-    app_master_register();              /* master */
-
     /* 应用自有命令 */
     (void)cmd_register(&s_quit_def);    /* quit */
 }
@@ -117,6 +118,7 @@ void app_main(void *arg)
     /* 日志默认等级取 xmake 中指定的 LOG_LEVEL（apps/shell 为 0 = DEBUG） */
     log_set_level(LOG_LEVEL);
 
+    banner_print();
     version_print();
 
     app_register_commands();            /* 命令统一注册（本文件） */
@@ -159,15 +161,18 @@ void app_main(void *arg)
         }
     }
 
-    /* 平台接入：master 上线后 gateway_uplink 的周期上报才会真正发出 */
-    if (app_master_start() != 0) {
-        ros_printf("master: connect failed, uplink data kept dirty\n");
-    }
+    /* 平台接入：只保存回调/配置，首连与断线重连都在 master_tick() 里完成
+     * （连上后 gateway_uplink 的周期上报才会真正发出） */
+    (void)net_init();
+    (void)master_init(NULL);
 
     /* app 任务兼作平台收发循环：master_* 需在同一任务上下文调用；
      * 任务保持存活，ps 里也能看到文件系统/终端等初始化期的堆占用 */
     for (;;) {
-        (void)app_master_tick(200U);
-        ros_sleep_ms(10U);
+        /* Modbus 从站：收包/处理/应答（本循环驱动，不再另建任务） */
+        (void)modbus_server_default_tick();
+        /* 平台收发：心跳/下行/重连；等待时长决定从站响应延迟，取 20ms */
+        (void)master_tick(20U);
+        ros_sleep_ms(1U);
     }
 }

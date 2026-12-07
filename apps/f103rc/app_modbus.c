@@ -1,70 +1,45 @@
-/*
- * app_modbus.c - STM32F103CBT6 Modbus RTU 从站
+﻿/*
+ * app_modbus.c - PC Shell 的 Modbus RTU 从站（走 hal_uart）
  *
- * 数据通路：UART1 轮询收字节 -> 按 3.5 字符静默判帧 -> modbus_server_process
- *           -> UART1 发送响应。
- *
- * 寄存器映射由 src/config 的注册表决定：按 config_item_t 的
- * register_address + size 命中配置项，读写其结构体内存的原始字节，
- * 写入后整体保存到 KV。
- *
- * 说明：
- *   - 本固件 UART1 同时是日志口，日志与 Modbus 响应可能互相干扰；
- *     正式产品建议把日志换到 UART2 或关闭 trace。
- *   - 从站地址写入后立即生效；波特率/校验/停止位字段只保存，重启后生效。
+ * 传输层：modbus_server_default（按配置 /cfg/modbus.json 的 uart 打开串口，
+ *         PC 上即 pc_uart 模拟的 TCP 端口），RTU 定帧与应答由
+ *         modbus_server_tick() 完成；
+ * 寄存器映射：整段保持寄存器挂读/写回调，回调按 src/config 的注册项
+ *         （register_address + size）命中配置结构体；写命中立即 config_save()，
+ *         配置以 JSON 落到 /cfg/<key>.json。
  */
 
 #include "app_modbus.h"
 
-#include "app_config.h"
-#include "app_uart.h"
 #include "config.h"
-#include "hal_def.h"
-#include "hal_uart.h"
 #include "log.h"
-#include "modbus.h"
-#include "ros.h"
+#include "master_config.h"
+#include "modbus_server.h"
+#include "modbus_server_config.h"
+#include "modbus_server_default.h"
 #include "ros_mem.h"
+#include "string_stream.h"
 
-#include <stddef.h>
 #include <string.h>
 
-/* ---------------- 配置寄存器映射 ---------------- */
-
-/* 单个配置项的缓冲上限（取当前两份配置中较大者） */
+/* 单个配置项的缓冲上限（取当前配置中较大者） */
 #define MB_CFG_BUF_SIZE \
-    ((sizeof(master_cfg_t) > sizeof(modbus_cfg_t)) ? \
-     (uint16_t)sizeof(master_cfg_t) : (uint16_t)sizeof(modbus_cfg_t))
+    ((sizeof(master_cfg_t) > sizeof(modbus_server_cfg_t)) ? \
+     (uint16_t)sizeof(master_cfg_t) : (uint16_t)sizeof(modbus_server_cfg_t))
 
-/* 每项前 4 字节是 magic，禁止通过 Modbus 写入 */
-#define MB_CFG_RESERVED         ((uint16_t)sizeof(uint32_t))
+/* 当前命中的配置项缓存（单从站实例） */
+static struct {
+    uint8_t cfg_buf[MB_CFG_BUF_SIZE];
+    const config_item_t *cfg_item;
+} s_cfg;
 
-/* RTU 帧间隔：9600bps 下 3.5 字符约 4ms，取 5ms */
-#define MB_FRAME_GAP_MS         5U
-#define MB_RX_MAX               256U
-#define MB_TASK_STACK           1024U
-#define MB_TASK_PRIO            3U
+/* ============================== 配置项命中 ============================== */
 
-/* ---------------- 内部状态 ---------------- */
-
-static uint8_t s_slave_addr = 1U;
-static hal_uart_t *s_uart;
-static ros_task_t s_task;
-static uint8_t s_stack[MB_TASK_STACK];
-static uint8_t s_rx[MB_RX_MAX];
-static uint8_t s_tx[MODBUS_RTU_MAX_ADU];
-static uint8_t s_cfg_buf[MB_CFG_BUF_SIZE];
-static const config_item_t *s_cfg_item;     /* s_cfg_buf 当前对应的配置项 */
-
-/* ---------------- 配置项命中 ---------------- */
-
-/* 配置项占用的寄存器数（字节数向上取整） */
 static uint16_t mb_item_regs(const config_item_t *item)
 {
     return (uint16_t)((item->size + 1U) / 2U);
 }
 
-/* 按寄存器地址查找命中的配置项，offset 返回项内寄存器下标 */
 static const config_item_t *mb_item_find(uint16_t reg, uint16_t *offset)
 {
     uint32_t i;
@@ -87,30 +62,55 @@ static const config_item_t *mb_item_find(uint16_t reg, uint16_t *offset)
     return NULL;
 }
 
-/* 取配置项内容：首次访问从 KV 加载，之后复用同一缓冲 */
-static uint8_t *mb_item_data(const config_item_t *item)
+/* 无记录时用字段表默认值填充（from_json 见缺失字段会填默认） */
+static bool mb_item_defaults(const config_item_t *item)
 {
-    if (s_cfg_item != item) {
-        void *loaded = config_load(item->id);
+    string_stream_t ss;
+    bool ok;
 
-        if (loaded == NULL) {
-            s_cfg_item = NULL;
-            return NULL;
-        }
-        memcpy(s_cfg_buf, loaded, item->size);
-        ros_mem_free(loaded);
-        s_cfg_item = item;
+    if (item->from_json_stream == NULL) {
+        return false;
     }
-    return s_cfg_buf;
+    if (string_stream_open_read(&ss, "{}", 2U) != 0) {
+        return false;
+    }
+    memset(s_cfg.cfg_buf, 0, item->size);
+    ok = item->from_json_stream(s_cfg.cfg_buf, (stream_t *)&ss);
+    string_stream_close(&ss);
+    return ok;
 }
 
+/* 取配置项内容：命中项变化时重新加载；无记录时用默认值 */
+static uint8_t *mb_item_data(const config_item_t *item)
+{
+    void *loaded;
+
+    if (item == NULL) {
+        return NULL;
+    }
+    if (s_cfg.cfg_item != item) {
+        loaded = config_load(item->id);
+        if (loaded != NULL) {
+            memcpy(s_cfg.cfg_buf, loaded, item->size);
+            ros_mem_free(loaded);
+        } else if (!mb_item_defaults(item)) {
+            s_cfg.cfg_item = NULL;
+            return NULL;
+        }
+        s_cfg.cfg_item = item;
+    }
+    return s_cfg.cfg_buf;
+}
+
+/* ============================== 寄存器读写 ============================== */
+
 /* FC03：读保持寄存器；未命中配置项的地址返回 0 */
-static int mb_read_regs(uint16_t addr, uint16_t qty, uint16_t *regs, void *user)
+static int mb_read_regs(uint16_t addr, uint16_t *values, uint16_t qty, void *user)
 {
     uint16_t i;
 
     (void)user;
-    if ((uint32_t)addr + qty > 0x10000U) {
+    if (values == NULL || (uint32_t)addr + qty > 0x10000U) {
         return -1;
     }
     for (i = 0U; i < qty; i++) {
@@ -120,23 +120,23 @@ static int mb_read_regs(uint16_t addr, uint16_t qty, uint16_t *regs, void *user)
         uint16_t pos;
 
         item = mb_item_find((uint16_t)(addr + i), &off);
-        data = (item != NULL) ? mb_item_data(item) : NULL;
+        data = mb_item_data(item);
         if (data == NULL) {
-            regs[i] = 0U;
+            values[i] = 0U;
             continue;
         }
-        /* 寄存器值 = 结构体对应的 16 位单元（ARM 小端，低字节在前） */
+        /* 寄存器值 = 结构体对应的 16 位单元（小端，低字节在前） */
         pos = (uint16_t)(off * 2U);
-        regs[i] = (uint16_t)data[pos];
+        values[i] = (uint16_t)data[pos];
         if ((uint16_t)(pos + 1U) < item->size) {
-            regs[i] = (uint16_t)(regs[i] | ((uint16_t)data[pos + 1U] << 8));
+            values[i] = (uint16_t)(values[i] | ((uint16_t)data[pos + 1U] << 8));
         }
     }
     return 0;
 }
 
-/* FC06 / FC10：写寄存器；命中项后整体写回 KV，失败由协议层回异常 03 */
-static int mb_write_regs(uint16_t addr, const uint16_t *regs, uint16_t qty,
+/* FC06 / FC10：写寄存器；命中项后整体写回配置后端（JSON 文件） */
+static int mb_write_regs(uint16_t addr, const uint16_t *values, uint16_t qty,
                          void *user)
 {
     const config_item_t *item;
@@ -145,16 +145,13 @@ static int mb_write_regs(uint16_t addr, const uint16_t *regs, uint16_t qty,
     uint16_t i;
 
     (void)user;
-    if ((uint32_t)addr + qty > 0x10000U) {
+    if (values == NULL || (uint32_t)addr + qty > 0x10000U) {
         return -1;
     }
 
     item = mb_item_find(addr, &off);
     if (item == NULL || (uint32_t)off + qty > mb_item_regs(item)) {
         return -1;                          /* 未命中或跨越配置项 */
-    }
-    if ((uint32_t)off * 2U < MB_CFG_RESERVED) {
-        return -1;                          /* magic 区只读 */
     }
     data = mb_item_data(item);
     if (data == NULL) {
@@ -164,91 +161,53 @@ static int mb_write_regs(uint16_t addr, const uint16_t *regs, uint16_t qty,
     for (i = 0U; i < qty; i++) {
         uint16_t pos = (uint16_t)((off + i) * 2U);
 
-        data[pos] = (uint8_t)(regs[i] & 0xFFU);
+        data[pos] = (uint8_t)(values[i] & 0xFFU);
         if ((uint16_t)(pos + 1U) < item->size) {
-            data[pos + 1U] = (uint8_t)(regs[i] >> 8);
+            data[pos + 1U] = (uint8_t)(values[i] >> 8);
         }
     }
-    if (config_save(item->id, data, item->size) != CONFIG_OK) {
-        return -1;
-    }
-
-    /* 刷新应用内存副本：从站地址立即生效，波特率等重启后生效 */
-    (void)app_config_reload();
-    if (strcmp(item->id, APP_CFG_KEY_MODBUS) == 0) {
-        const modbus_cfg_t *mb = app_config_modbus();
-
-        s_slave_addr = (mb->address >= 1U && mb->address <= 247U) ?
-                       mb->address : 1U;
-    }
-    return 0;
+    /* 写回配置后端：/cfg/<key>.json 立即更新 */
+    return (config_save(item->id, data, item->size) == CONFIG_OK) ? 0 : -1;
 }
 
-static const modbus_server_if_t s_slave_if = {
-    .read_holding = mb_read_regs,
-    .write_regs = mb_write_regs,
-    .user = NULL
-};
-
-/* ---------------- 接收任务 ---------------- */
-
-static void modbus_handle_frame(uint32_t len)
-{
-    uint32_t out_len = 0U;
-    int rc;
-
-    rc = modbus_server_process(s_slave_addr, &s_slave_if,
-                              s_rx, len, s_tx, sizeof(s_tx), &out_len);
-    if (rc == 0 && out_len > 0U) {
-        (void)hal_uart_transmit(s_uart, s_tx, (size_t)out_len, 1000U);
-    }
-}
-
-static void modbus_task(void *arg)
-{
-    hal_uart_t *uart = (hal_uart_t *)arg;
-    uint32_t len = 0U;
-    uint32_t last_ms = 0U;
-
-    for (;;) {
-        uint8_t ch;
-        bool got = false;
-
-        while (hal_uart_receive(uart, &ch, 1U, 0U) > 0) {
-            got = true;
-            if (len < MB_RX_MAX) {
-                s_rx[len++] = ch;
-            } else {
-                /* 超长帧：丢弃当前内容，重新开始组帧 */
-                len = 0U;
-                s_rx[len++] = ch;
-            }
-            last_ms = ros_tick_get();
-        }
-
-        if (len > 0U && (ros_tick_get() - last_ms) >= MB_FRAME_GAP_MS) {
-            modbus_handle_frame(len);
-            len = 0U;
-        }
-
-        if (!got) {
-            ros_sleep_ms(1U);
-        }
-    }
-}
+/* ============================== 对外接口 ============================== */
 
 void app_modbus_init(void)
 {
-    const modbus_cfg_t *cfg = app_config_modbus();
+    modbus_server_t *srv;
+    modbus_reg_range_t range;
 
-    if (cfg != NULL && cfg->address >= 1U && cfg->address <= 247U) {
-        s_slave_addr = cfg->address;
-    } else {
-        s_slave_addr = 1U;
+    if (modbus_server_default_init() != 0) {
+        LOG_E("modbus", "rtu server init failed (check /cfg/modbus.json)");
+        return;
     }
-    s_uart = app_uart_console();
+    srv = modbus_server_default_instance();
+    if (srv == NULL) {
+        return;
+    }
 
-    (void)ros_task_create(&s_task, "modbus", MB_TASK_PRIO, modbus_task,
-                          s_uart, s_stack, sizeof(s_stack));
-    LOG_I("modbus", "slave addr=%u uart1 9600 8N1", (unsigned)s_slave_addr);
+    /* 整段保持寄存器（0..65534）交给配置映射回调 */
+    memset(&range, 0, sizeof(range));
+    range.type = MODBUS_REG_HOLDING;
+    range.addr = 0U;
+    range.qty = 0xFFFFU;
+    range.read_cb = mb_read_regs;
+    range.write_cb = mb_write_regs;
+    if (modbus_server_register_range(srv, &range) != 0) {
+        LOG_E("modbus", "register cfg range failed");
+        return;
+    }
+
+    if (modbus_server_default_start() != 0) {
+        LOG_E("modbus", "rtu server start failed");
+        return;
+    }
+    LOG_I("modbus", "rtu slave running (uart%u addr=%u)",
+          (unsigned)modbus_server_default_config()->uart,
+          (unsigned)modbus_server_address(srv));
+}
+
+bool app_modbus_running(void)
+{
+    return modbus_server_default_running();
 }

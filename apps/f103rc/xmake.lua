@@ -17,13 +17,12 @@ if is_plat("cross") and ROS_FAMILY == "f1" then
     if dfp_inc ~= "" then table.insert(incs, dfp_inc) end
     if cmsis_inc ~= "" then table.insert(incs, cmsis_inc) end
 
-    -- 精简固件：不编译 roshell / 文件系统 / shell 命令
-    -- （app_cmd.c 不参与）；保留 UART1 终端（app_term.c）
+    -- 精简固件：不编译 roshell / 文件系统 / shell 命令；
+    -- 入口只做编排（app_main.c），保留 UART1 终端（app_term.c）
     ros_object("app-f103rc", {
         scope = "none",
         files = { "app_main.c", "app_uart.c", "app_device.c",
-                  "app_config.c", "app_master.c", "app_modbus.c",
-                  "app_ml307.c", "app_gateway.c", "app_term.c",
+                  "app_config.c", "app_modbus.c", "app_term.c",
                   path.join(ROS_ROOT, "src/app/version.c") },
         defines = { "STM32F10X_HD", "HSE_VALUE=8000000",
                     "PROJECT=\"" .. project .. "\"",

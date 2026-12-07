@@ -49,6 +49,23 @@
 extern "C" {
 #endif
 
+/* 断线重连退避：1s 起，逐次翻倍，30s 封顶（编译期可覆盖） */
+#ifndef MASTER_RETRY_MIN_MS
+#define MASTER_RETRY_MIN_MS    1000U
+#endif
+#ifndef MASTER_RETRY_MAX_MS
+#define MASTER_RETRY_MAX_MS    30000U
+#endif
+
+/*
+ * 单次连接（TCP + MQTT CONNECT/CONNACK）的超时。
+ * 注意：连接过程是阻塞的，master_tick() 在同一期间不会返回；
+ * 若调用方任务还兼做别的实时工作（如 Modbus 从站），可调小该值。
+ */
+#ifndef MASTER_CONNECT_TIMEOUT_MS
+#define MASTER_CONNECT_TIMEOUT_MS  20000U
+#endif
+
 #define MASTER_HOST_MAX        64U     /* 域名 / IP 缓冲长度 */
 #define MASTER_ID_MAX          48U     /* device_id / model_id 缓冲长度 */
 #define MASTER_SECRET_MAX      64U     /* model_secret 缓冲长度 */
@@ -110,8 +127,11 @@ int  master_start(void);
 void master_stop(void);
 
 /*
- * 推进一次收发：未连接时按 5 秒间隔自动重连；连接后处理一个入站报文，
- * timeout_ms 为等待时长。返回 NET_* 或 0。
+ * 推进一次收发。
+ *   - 未连接：按指数退避自动重连（MASTER_RETRY_MIN_MS 起逐次翻倍，
+ *     MASTER_RETRY_MAX_MS 封顶；退避期间返回 NET_ERR_CLOSED）；
+ *   - 已连接：处理入站报文 + 心跳；检测到掉线时置为未连接并重新退避。
+ * timeout_ms 为等待入站报文的时长。返回 NET_* 或 0。
  */
 int  master_tick(uint32_t timeout_ms);
 

@@ -9,6 +9,7 @@
 #include "test.h"
 #include "ros.h"
 #include "app.h"
+#include "banner.h"
 #include "version.h"
 #include "mem.h"
 
@@ -126,6 +127,7 @@ void ut_thing(void);
 void ut_gateway(void);
 void ut_modbus(void);
 void ut_modbus_protocol(void);
+void ut_modbus_server(void);
 void ut_net(void);
 void ut_http(void);
 void ut_mqtt(void);
@@ -151,6 +153,7 @@ void app_main(void *arg)
     (void)mem_init(s_mem_pool, sizeof(s_mem_pool));
 
     setvbuf(stdout, NULL, _IONBF, 0);
+    banner_print();
     version_print();
     printf("=== robotos 单元测试 ===\n\n");
 
@@ -239,6 +242,7 @@ void app_main(void *arg)
     ut_gateway();
     ut_modbus();
     ut_modbus_protocol();
+    ut_modbus_server();
     ut_net();
     ut_http();
     ut_mqtt();

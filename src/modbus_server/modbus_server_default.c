@@ -1,9 +1,9 @@
 ﻿/*
- * modbus_server_default.c - 从站默认单例（配置 + UART + 接收任务）
+ * modbus_server_default.c - 从站默认单例（配置 + UART + 单步 tick）
  *
  * init：读配置 -> 打开 UART 流 -> 创建实例；
- * start：创建任务，任务内周期调用 modbus_server_tick()；
- * stop：停止任务 -> 销毁实例 -> 关闭 UART。
+ * start：标记运行；tick：由调用方任务周期调用，内部走 modbus_server_tick()；
+ * stop：销毁实例 -> 关闭 UART。
  */
 
 #include "modbus_server_default.h"
@@ -24,8 +24,7 @@ typedef struct {
     bool uart_ready;
 
     modbus_server_t *srv;
-    ros_task_t *task;
-    volatile bool stop;
+    bool started;                       /* start() 之后由调用方周期 tick */
 } modbus_server_default_t;
 
 static modbus_server_default_t s_default;
@@ -104,17 +103,6 @@ static int default_open_uart(void)
     return 0;
 }
 
-/* 接收任务：tick 内完成拼包/拆包/处理/回复 */
-static void default_task(void *arg)
-{
-    (void)arg;
-    while (!s_default.stop) {
-        (void)modbus_server_tick(s_default.srv);
-        ros_sleep_ms(1U);
-    }
-    ros_task_exit();
-}
-
 int modbus_server_default_init(void)
 {
     if (s_default.srv != NULL) {
@@ -149,37 +137,21 @@ int modbus_server_default_start(void)
     if (s_default.srv == NULL) {
         return MODBUS_ERR_PARAM;
     }
-    if (s_default.task != NULL) {
-        return 0;                           /* 已在运行 */
-    }
-    s_default.stop = false;
-    s_default.task = ros_task_create_dynamic("modbus-srv", MODBUS_SERVER_TASK_PRIO,
-                                             default_task, NULL,
-                                             MODBUS_SERVER_TASK_STACK);
-    if (s_default.task == NULL) {
-        return MODBUS_ERR_NO_MEMORY;
-    }
+    s_default.started = true;
     return 0;
+}
+
+int modbus_server_default_tick(void)
+{
+    if (!s_default.started || s_default.srv == NULL) {
+        return MODBUS_ERR_PARAM;
+    }
+    return modbus_server_tick(s_default.srv);
 }
 
 void modbus_server_default_stop(void)
 {
-    uint32_t i;
-
-    if (s_default.task != NULL) {
-        s_default.stop = true;
-        for (i = 0U; i < 100U; i++) {
-            if (s_default.task->state == ROS_TASK_TERMINATED) {
-                break;
-            }
-            ros_sleep_ms(5U);
-        }
-        if (ros_task_destroy(s_default.task) != ROS_OK) {
-            LOG_E("modbus", "server task stop failed");
-            return;                         /* 保留实例与串口，稍后重试 */
-        }
-        s_default.task = NULL;
-    }
+    s_default.started = false;
     if (s_default.srv != NULL) {
         modbus_server_destroy(s_default.srv);
         s_default.srv = NULL;
@@ -198,7 +170,7 @@ void modbus_server_default_deinit(void)
 
 bool modbus_server_default_running(void)
 {
-    return (s_default.task != NULL);
+    return s_default.started;
 }
 
 const modbus_server_cfg_t *modbus_server_default_config(void)

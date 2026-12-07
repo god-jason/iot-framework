@@ -8,6 +8,7 @@
 
 #include "ros.h"
 #include "app.h"
+#include "banner.h"
 #include "version.h"
 
 /* 应用退出码：任务内写入，板级 main 在调度器返回后读取 */
@@ -17,6 +18,7 @@ __attribute__((weak)) void app_main(void *arg)
 {
     (void)arg;
 
+    banner_print();
     version_print();
 
     for (;;) {

@@ -8,7 +8,6 @@
 
 #include "version.h"
 #include "ros.h"
-#include "roshell_config.h"
 #include "strings.h"
 #include "vec.h"
 
@@ -46,7 +45,6 @@ void version_init(void)
     }
 
     (void)version_add("kernel", ROS_VERSION);
-    (void)version_add("roshell", ROSHELL_VERSION);
     (void)version_add("project", PROJECT);
     (void)version_add("version", VERSION);
     (void)version_add("compiler", COMPILER);

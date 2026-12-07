@@ -24,9 +24,8 @@ if is_plat("cross") and ROS_FAMILY == "f4" then
 
     ros_object("app-f407ve", {
         scope = "none",
-        files = { "app_main.c", "app_cmd.c", "app_config.c", "app_device.c",
-                  "app_fs.c", "app_master.c", "app_term.c",
-                  "app_gateway.c",
+        files = { "app_main.c", "app_config.c", "app_device.c",
+                  "app_fs.c", "app_modbus.c", "app_term.c",
                   path.join(ROS_ROOT, "src/app/version.c") },
         defines = { "USE_HAL_DRIVER", ROS_CHIP, "HSE_VALUE=8000000",
                     "PROJECT=\"" .. project .. "\"",

@@ -14,6 +14,7 @@
 #include "config.h"
 #include "fkv.h"
 #include "log.h"
+#include "modbus_server_config.h"
 #include "ros_mem.h"
 
 #include <string.h>
@@ -143,6 +144,7 @@ int app_config_init(void)
     /* 注册配置类型：寄存器地址在此统一分配 */
     CFG_REGISTER(MASTER_CFG_KEY, master_cfg_t, APP_CFG_REG_MASTER);
     CFG_REGISTER(APP_CFG_KEY_MODBUS, modbus_cfg_t, APP_CFG_REG_MODBUS);
+    CFG_REGISTER(MODBUS_SERVER_CFG_KEY, modbus_server_cfg_t, 0x0020U);
 
     master_defaults();
     {

@@ -698,7 +698,7 @@ int app_fs_init(void)
     fs_fulltest_run();
 #endif
 
-    /* 命令注册统一在 app_cmd.c（app_cmd_register），这里只做挂载 */
+    /* 命令注册统一在 app_main.c，这里只做挂载 */
     s_fs_ready = 1u;
     return 0;
 }
