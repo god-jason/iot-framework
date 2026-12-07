@@ -16,7 +16,7 @@
 extern "C" {
 #endif
 
-/* 注册本应用的全部 shell 命令（须在 rs_platform_start 之前调用） */
+/* 注册本应用的全部 shell 命令（须在 app_term_init 之前调用） */
 void app_cmd_register(void);
 
 #ifdef __cplusplus

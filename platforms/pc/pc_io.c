@@ -78,6 +78,21 @@ static int pc_io_read(stream_t *io, void *buf, uint32_t len,
             (void)_getch();     /* 方向键 / 功能键：吞掉扫描码 */
             return 0;
         }
+        /* 控制台用 _getch 取键，内核不回显：这里补回显，并把回车统一成 '\n'。
+         * 与 pc_uart 的 stdin 处理保持一致，否则 terminal_tick 等不到行结束符。 */
+        if (c == '\r') {
+            (void)fputs("\r\n", stdout);
+            (void)fflush(stdout);
+            ((unsigned char *)buf)[0] = (unsigned char)'\n';
+            return 1;
+        }
+        if (c == '\b') {
+            (void)fputs("\b \b", stdout);
+            (void)fflush(stdout);
+        } else if (c >= 32 && c < 127) {
+            (void)fputc(c, stdout);
+            (void)fflush(stdout);
+        }
         ((unsigned char *)buf)[0] = (unsigned char)c;
         return 1;
     }

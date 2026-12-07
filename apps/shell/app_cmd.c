@@ -1,7 +1,7 @@
 /*
  * app_cmd.c - PC 交互示例（ros-shell）的命令注册
  *
- * “统一注册”的落点：组件命令全部在这里登记（除 roshell 自带的内建命令），
+ * “统一注册”的落点：组件命令全部在这里登记（除 terminal 自带的内建命令），
  * 应用/模块命令也在本文件。各组件实现里不再有隐式注册。
  *
  * 命令来源：
@@ -15,6 +15,8 @@
  *   master [host] [port] [seconds]
  *                             平台接入（app_master_register）
  *   quit                      结束进程，先卸载文件系统再 ros_stop
+ *
+ * 注：rz/sz 依赖 roshell 的 raw 会话模式，本应用已改用 terminal，故不注册。
  */
 
 #include "app_cmd.h"
@@ -29,7 +31,6 @@
 #include "motor_cmd.h"
 #include "servo_cmd.h"
 #include "stepper_cmd.h"
-#include "ymodem_cmd.h"
 #include "gateway_cmd.h"
 #include "app_master.h"
 #include "app_fs.h"
@@ -65,9 +66,6 @@ void app_cmd_register(void)
     motor_cmd_register();               /* motor */
     servo_cmd_register();               /* servo */
     stepper_cmd_register();             /* stepper */
-
-    /* 传输命令 */
-    (void)ymodem_cmd_register();        /* rz / sz */
 
     /* 采集网关 */
     (void)gateway_cmd_register();            /* gw status/load/poll/report */

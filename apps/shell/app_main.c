@@ -1,13 +1,10 @@
 /*
- * app_main.c - PC 平台 roshell 交互示例
+ * app_main.c - PC 平台交互示例（terminal 命令行）
  *
  * 本文件实现 app_main()，由 platforms/pc/pc_main.c 创建为独立任务。
- * rs_platform_start() 完成默认绑定：
- *   - 输出：stdout（与 log 的 printf 同一路）
- *   - 输入：监听任务逐字节读 stdin；未激活时只匹配 hello 口令，
- *     激活后投喂 roshell 会话
- * 上电只跑监听任务，输入 hello 回车才创建 roshell 实例与输入任务；
- * 输入 exit 回收实例回到监听；管道 EOF 或 quit 命令后停止内核。
+ * 终端走 apps/shell/app_term.c（与 f103rc 结构一致）：把 PC 平台默认
+ * stdio（stdin/stdout）包装成 stream，在独立任务里跑 terminal_tick。
+ * 不再依赖 roshell：无 hello 口令，上电即可输入命令。
  *
  * 额外创建两个测试任务，用于验证 ps / state 的统计：
  *   cpu_load : 每轮把模拟时间推进 3 tick 再睡 15 tick → CPU 约 25%
@@ -17,29 +14,17 @@
  * 因此上面说的"秒"就是现实中的秒。
  *
  * 交互测试：
- *   xmake r ros-shell
- *   > hello          （开启口令，回复 hello!）
+ *   xmake r app-shell
+ *   > help
  *   > ps
  *   > state
- *   > help
- *   > echo hello roshell
- *   > $x = 40 + 2            （脚本行：赋值给 roshell 变量）
- *   > echo $x                （echo 做 $var 替换 → 42）
- *   > if $x > 40 then echo big end
- *   > run "for $i = 1 to 3 echo $i end"   （后台 run，jobs 查看）
- *   > jobs                   （查看 run 槽位）
- *   > waitjob 0              （等待槽位 0 结束）
- *   > gpio mode PA5 out      （设备命令走 cmd 全局命令表）
- *   > gpio set PA5 1
+ *   > echo hello
+ *   > gpio mode PA5 out
  *   > fan 0 speed 60%
  *   > ping 127.0.0.1 count 4
- *   > exit           （回收会话，回到口令监听）
- * 管道测试：
- *   "hello`nps`nstate`nquit`n" | ros-shell.exe
+ *   > exit           （结束进程）
  */
 
-#include "roshell.h"
-#include "roshell_repl.h"
 #include "hal.h"
 #include "fan.h"
 #include "ros.h"
@@ -50,10 +35,9 @@
 #include "app_fs.h"
 #include "app_gateway.h"
 #include "app_modbus.h"
+#include "app_term.h"
 #include "modbus_protocol.h"
 #include "version.h"
-
-#include <stdio.h>
 
 /* ------------------------------ 测试任务 ------------------------------ */
 
@@ -118,13 +102,11 @@ void app_main(void *arg)
 {
     (void)arg;
 
+    /* 日志默认等级取 xmake 中指定的 LOG_LEVEL（apps/shell 为 0 = DEBUG） */
+    log_set_level(LOG_LEVEL);
+
     version_print();
 
-    if (rs_platform_start("pc-demo") != 0) {
-        printf("roshell start failed\n");
-        app_set_exit_code(1);
-        return;
-    }
     app_cmd_register();                 /* 命令统一注册（app_cmd.c） */
     /* 文件系统：以当前工作目录为 VFS 根（./gw/links.json 等直接可编辑） */
     (void)app_fs_init(NULL);
@@ -166,4 +148,12 @@ void app_main(void *arg)
                           s_cpu_stack, sizeof(s_cpu_stack));
     (void)ros_task_create(&s_mem_task, "mem_load", 5U, mem_load_entry, NULL,
                           s_mem_stack, sizeof(s_mem_stack));
+
+    /* 终端：使用 PC 平台默认 stdio（stdin/stdout），与旧 shell 一致，
+     * 不占用被网关/Modbus 使用的 hal_uart UART1 */
+    if (app_term_init(NULL) != 0) {
+        ros_printf("term: init failed\n");
+        app_set_exit_code(1);
+        return;
+    }
 }

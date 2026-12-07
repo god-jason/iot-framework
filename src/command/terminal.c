@@ -429,7 +429,7 @@ bool terminal_tick(terminal_t *term)
             break;
         }
         term->prompt_shown = false;
-        if (ch == '\n') {
+        if (ch == '\n' || ch == '\r') {
             term->line[term->line_len] = '\0';
             (void)terminal_exec_line(term, term->line);
             term->line_len = 0U;
@@ -437,7 +437,12 @@ bool terminal_tick(terminal_t *term)
                 break;                 /* exit：停止后续行 */
             }
         } else if (ch != '\r') {
-            if (term->line_len + 1U < sizeof(term->line)) {
+            if (ch == '\b' || ch == 0x7FU) {
+                /* 退格：回删已输入的最后一个字符（回显由输入层负责） */
+                if (term->line_len > 0U) {
+                    term->line_len--;
+                }
+            } else if (term->line_len + 1U < sizeof(term->line)) {
                 term->line[term->line_len++] = (char)ch;
             }
         }

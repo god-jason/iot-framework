@@ -16,8 +16,8 @@ if not is_plat("cross") then
     ros_object("plat-pc", {
         scope = "host",
         files = { "*.c" },
-        -- shell 进入逻辑按应用选择：apps/shell 用 app_shell.c，
-        -- 其他应用需要默认实现时显式加入本文件（见 apps/demo/xmake.lua）
+        -- PC 默认 shell 入口（口令 hello 开启 roshell）仅按需显式加入；
+        -- apps/shell 已改用 terminal（apps/shell/app_term.c），不使用本文件
         -- pc_main.c 由单独的 plat-board-pc 目标编译，避免静态库内出现 main
         exclude = { "pc_shell.c", "pc_main.c" },
     })

@@ -500,6 +500,7 @@ end
 --   opts.files    源文件列表（默认 {"app_main.c"}）
 --   opts.defines  额外宏（如 ROS_PC_REAL_TIME / RS_MATH_ENABLE=1）
 --   opts.deps     额外依赖目标（默认自动依赖 ros-lib-pc + plat-board-pc）
+--   opts.skip_deps 从默认依赖中剔除的目标表，如 { ["ros-roshell"] = true }
 function ros_host_app(name, opts)
     opts = opts or {}
     target(name)
@@ -525,8 +526,11 @@ function ros_host_app(name, opts)
             add_includedirs(opts.includedirs)
         end
         -- 内核 + 组件 + 驱动 + 第三方 + 平台层（沿用对象目标依赖，保证链接顺序）
+        local skip = opts.skip_deps or {}
         for _, dep in ipairs(ROS_OBJ_HOST) do
-            add_deps(dep)
+            if not skip[dep] then
+                add_deps(dep)
+            end
         end
         add_deps("plat-board-pc")
         for _, dep in ipairs(opts.deps or {}) do
