@@ -8,8 +8,11 @@
  *     端口分别为 65501..65505；
  *   - 若 base.instance 为 NULL（测试注入等场景）：自动分配一个空闲虚拟串口。
  *
- * TCP 串口为客户端模式（连接本机端口），非阻塞连接/收发；
- * 对端未就绪时按 PC_UART_TCP_RETRY_MS 周期重连，不阻塞协作式调度器。
+ * TCP 串口为自适应模式（非阻塞）：
+ *   1) 先作为客户端连接 127.0.0.1:<port>；
+ *   2) 若无人监听（连接被拒），改为在本机监听同一端口，等外部程序主动连入；
+ *   3) 连接断开后重新从第 1 步开始判定。
+ * 建链按 PC_UART_TCP_RETRY_MS 节流，不阻塞协作式调度器。
  *
  * 测试注入接口 ros_pc_uart_inject()/ros_pc_uart_get_tx() 仍使用内存缓冲，
  * 与 TCP 收发共用同一 rx/tx 缓冲语义。
@@ -45,6 +48,8 @@
 #define PC_UART_TCP_RETRY_MS    1000U
 /* 发送时等待建链的上限：避免启动阶段第一帧因 connect 未完成被丢弃 */
 #define PC_UART_TCP_CONNECT_WAIT_MS 200U
+/* 非阻塞 connect 判定超时：超过该时间仍未完成即视为无人监听 */
+#define PC_UART_TCP_CONNECT_TIMEOUT_MS 300U
 
 #define PC_UART_MAX        8
 #define PC_UART_BUF_SIZE   4096U
@@ -64,9 +69,11 @@ typedef struct {
     bool connected;             /* TCP 已连接 */
     bool connecting;            /* TCP 连接中（非阻塞 connect 未完成） */
     bool tried;                 /* 是否已发起过连接（避免 tick=0 时被重试周期拦住） */
+    uint8_t tcp_mode;           /* 0 = 先尝试连接，1 = 本机监听 */
     uint8_t port_index;         /* 0 = UART1 → 65501, 1 = UART2 → 65502 ... */
     uint32_t last_try;          /* 上次发起连接的时刻（ms） */
-    pc_sock_t sock;             /* PC_SOCK_INVALID 表示未建立 */
+    pc_sock_t sock;             /* 已建立的连接；PC_SOCK_INVALID 表示未建立 */
+    pc_sock_t listen;           /* 监听套接字（自适应监听模式下使用） */
     const void *owner;
     uint8_t tx[PC_UART_BUF_SIZE];
     size_t tx_len;
@@ -134,7 +141,9 @@ static pc_uart_ctx_t *pc_uart_alloc(hal_uart_t *handle)
             s_uart1.stdio = (PC_UART1_TCP == 0);
             s_uart1.tcp = (PC_UART1_TCP != 0);
             s_uart1.port_index = 0U;
+            s_uart1.tcp_mode = 0U;
             s_uart1.sock = PC_SOCK_INVALID;
+            s_uart1.listen = PC_SOCK_INVALID;
         }
         return &s_uart1;
     }
@@ -153,7 +162,9 @@ static pc_uart_ctx_t *pc_uart_alloc(hal_uart_t *handle)
             s_uart[index].owner = handle;
             s_uart[index].tcp = true;
             s_uart[index].port_index = (uint8_t)index;
+            s_uart[index].tcp_mode = 0U;
             s_uart[index].sock = PC_SOCK_INVALID;
+            s_uart[index].listen = PC_SOCK_INVALID;
         }
         return &s_uart[index];
     }
@@ -166,7 +177,9 @@ static pc_uart_ctx_t *pc_uart_alloc(hal_uart_t *handle)
             s_uart[index].owner = handle;
             s_uart[index].tcp = true;
             s_uart[index].port_index = (uint8_t)index;
+            s_uart[index].tcp_mode = 0U;
             s_uart[index].sock = PC_SOCK_INVALID;
+            s_uart[index].listen = PC_SOCK_INVALID;
             handle->base.instance = (void *)(uintptr_t)(index + 2);
             return &s_uart[index];
         }
@@ -256,23 +269,42 @@ static void pc_sock_set_nonblock(pc_sock_t s)
 #endif
 }
 
-/* 非阻塞 select 判断套接字是否可写（用于 connect 完成检测） */
-static bool pc_sock_writable(pc_sock_t s)
+/*
+ * 非阻塞 connect 是否已有结果（成功或失败）。
+ * Windows 上连接失败只出现在"异常"集合里，因此 writefds 与 exceptfds 一起等。
+ */
+static bool pc_sock_connect_done(pc_sock_t s)
 {
     fd_set wfds;
+    fd_set efds;
     struct timeval tv;
 
     FD_ZERO(&wfds);
+    FD_ZERO(&efds);
     FD_SET(s, &wfds);
+    FD_SET(s, &efds);
     tv.tv_sec = 0;
     tv.tv_usec = 0;
 #if defined(_WIN32)
-    return (select(0, NULL, &wfds, NULL, &tv) > 0);
+    return (select(0, NULL, &wfds, &efds, &tv) > 0);
 #else
-    return (select((int)s + 1, NULL, &wfds, NULL, &tv) > 0);
+    return (select((int)s + 1, NULL, &wfds, &efds, &tv) > 0);
 #endif
 }
 
+/* 关闭监听套接字 */
+static void pc_uart_tcp_listen_close(pc_uart_ctx_t *ctx)
+{
+    if (ctx->listen != PC_SOCK_INVALID) {
+        pc_sock_close(ctx->listen);
+    }
+    ctx->listen = PC_SOCK_INVALID;
+}
+
+/*
+ * 断开当前连接并回到起始状态（先尝试连接）：
+ * 监听模式下同时关闭监听套接字，下一轮重新判定"连接 or 监听"。
+ */
 static void pc_uart_tcp_disconnect(pc_uart_ctx_t *ctx)
 {
     if (ctx->sock != PC_SOCK_INVALID) {
@@ -281,10 +313,16 @@ static void pc_uart_tcp_disconnect(pc_uart_ctx_t *ctx)
     ctx->sock = PC_SOCK_INVALID;
     ctx->connected = false;
     ctx->connecting = false;
+    pc_uart_tcp_listen_close(ctx);
+    ctx->tcp_mode = 0U;
+    ctx->tried = false;
 }
 
-/* 发起一次非阻塞连接（按重试周期节流） */
-static void pc_uart_tcp_start(pc_uart_ctx_t *ctx)
+/*
+ * 作为客户端发起非阻塞连接（按重试周期节流）。
+ * 返回：1 = 已连接/连接中；0 = 无人监听（可改监听）；-1 = 节流中
+ */
+static int pc_uart_tcp_connect(pc_uart_ctx_t *ctx)
 {
     struct sockaddr_in addr;
     pc_sock_t s;
@@ -292,17 +330,17 @@ static void pc_uart_tcp_start(pc_uart_ctx_t *ctx)
     uint32_t now = ros_tick_get();
 
     if (ctx->tried && (uint32_t)(now - ctx->last_try) < PC_UART_TCP_RETRY_MS) {
-        return;
+        return -1;
     }
     ctx->tried = true;
     ctx->last_try = now;
 
     if (!pc_sock_ready()) {
-        return;
+        return -1;
     }
     s = socket(AF_INET, SOCK_STREAM, 0);
     if (s == PC_SOCK_INVALID) {
-        return;
+        return -1;
     }
     pc_sock_set_nonblock(s);
 
@@ -316,18 +354,19 @@ static void pc_uart_tcp_start(pc_uart_ctx_t *ctx)
         ctx->sock = s;
         ctx->connected = true;
         ctx->connecting = false;
-        return;
+        return 1;
     }
     if (pc_sock_in_progress()) {
         ctx->sock = s;
         ctx->connecting = true;
-        return;
+        return 1;
     }
     pc_sock_close(s);
+    return 0;                              /* 连接被拒：没有程序在监听 */
 }
 
-/* 检查非阻塞 connect 是否完成 */
-static void pc_uart_tcp_finish(pc_uart_ctx_t *ctx)
+/* 检查非阻塞 connect 结果：1 = 已连接；0 = 失败；-1 = 仍在连接中 */
+static int pc_uart_tcp_finish(pc_uart_ctx_t *ctx)
 {
     int err = 0;
 #if defined(_WIN32)
@@ -336,29 +375,103 @@ static void pc_uart_tcp_finish(pc_uart_ctx_t *ctx)
     socklen_t len = (socklen_t)sizeof(err);
 #endif
 
-    if (!pc_sock_writable(ctx->sock)) {
-        return;
-    }
-    if (getsockopt(ctx->sock, SOL_SOCKET, SO_ERROR, (char *)&err, &len) != 0) {
-        err = -1;
+    if (pc_sock_connect_done(ctx->sock)) {
+        if (getsockopt(ctx->sock, SOL_SOCKET, SO_ERROR, (char *)&err, &len) != 0) {
+            err = -1;
+        }
+    } else if ((uint32_t)(ros_tick_get() - ctx->last_try) <
+               PC_UART_TCP_CONNECT_TIMEOUT_MS) {
+        return -1;                         /* 仍在连接中 */
+    } else {
+        err = -1;                          /* 超时：按无人监听处理 */
     }
     if (err == 0) {
         ctx->connected = true;
         ctx->connecting = false;
-    } else {
-        pc_uart_tcp_disconnect(ctx);
+        return 1;
     }
+    pc_sock_close(ctx->sock);
+    ctx->sock = PC_SOCK_INVALID;
+    ctx->connected = false;
+    ctx->connecting = false;
+    return 0;
 }
 
-/* 驱动 TCP 串口：建链 + 收取数据到 rx 缓冲 */
+/* 打开监听套接字（幂等）：1 = 可 accept，0 = 失败 */
+static int pc_uart_tcp_listen_open(pc_uart_ctx_t *ctx)
+{
+    struct sockaddr_in addr;
+    pc_sock_t s;
+    int on = 1;
+
+    if (ctx->listen != PC_SOCK_INVALID) {
+        return 1;
+    }
+    if (!pc_sock_ready()) {
+        return 0;
+    }
+    s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s == PC_SOCK_INVALID) {
+        return 0;
+    }
+    (void)setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&on, sizeof(on));
+
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)(PC_UART_TCP_PORT_BASE + ctx->port_index));
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+    if (bind(s, (struct sockaddr *)&addr, (int)sizeof(addr)) != 0 ||
+        listen(s, 1) != 0) {
+        pc_sock_close(s);
+        return 0;
+    }
+    pc_sock_set_nonblock(s);
+    ctx->listen = s;
+    return 1;
+}
+
+/* 接受外部程序连入（非阻塞） */
+static void pc_uart_tcp_accept(pc_uart_ctx_t *ctx)
+{
+    pc_sock_t c;
+
+    c = accept(ctx->listen, NULL, NULL);
+    if (c == PC_SOCK_INVALID) {
+        return;                            /* 暂无连接 */
+    }
+    pc_sock_set_nonblock(c);
+    ctx->sock = c;
+    ctx->connected = true;
+    ctx->connecting = false;
+}
+
+/* 驱动 TCP 串口：自适应建链（连接→监听）+ 收取数据到 rx 缓冲 */
 static void pc_uart_poll_tcp(pc_uart_ctx_t *ctx)
 {
     if (!ctx->connected) {
-        if (ctx->connecting) {
-            pc_uart_tcp_finish(ctx);
+        /* 1) 客户端模式：先尝试连接对端 */
+        if (ctx->tcp_mode == 0U) {
+            if (ctx->connecting) {
+                if (pc_uart_tcp_finish(ctx) == 0) {
+                    ctx->tcp_mode = 1U;    /* 连接失败：改本机监听 */
+                }
+            }
+            if (ctx->tcp_mode == 0U && !ctx->connected && !ctx->connecting) {
+                if (pc_uart_tcp_connect(ctx) == 0) {
+                    ctx->tcp_mode = 1U;    /* 无人监听：改本机监听 */
+                }
+            }
         }
-        if (!ctx->connected) {
-            pc_uart_tcp_start(ctx);
+        /* 2) 服务端模式：监听同一端口，等外部程序连入 */
+        if (ctx->tcp_mode == 1U && !ctx->connected) {
+            if (pc_uart_tcp_listen_open(ctx)) {
+                pc_uart_tcp_accept(ctx);
+            } else {
+                ctx->tcp_mode = 0U;        /* 监听失败：下轮再试连接 */
+                ctx->tried = true;
+                ctx->last_try = ros_tick_get();
+            }
         }
         if (!ctx->connected) {
             return;

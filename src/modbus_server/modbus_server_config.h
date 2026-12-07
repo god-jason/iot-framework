@@ -21,9 +21,10 @@ extern "C" {
 /* 配置键（寄存器地址由应用分配） */
 #define MODBUS_SERVER_CFG_KEY       "modbus"
 
-/* 取值范围 */
-#define MODBUS_SERVER_UART_MIN      0U
-#define MODBUS_SERVER_UART_MAX      7U
+/* 取值范围：串口号 1 基（1 = UART1），默认串口 3 */
+#define MODBUS_SERVER_UART_MIN      1U
+#define MODBUS_SERVER_UART_MAX      8U
+#define MODBUS_SERVER_UART_DEFAULT  3U
 #define MODBUS_SERVER_ADDR_MIN      1U
 #define MODBUS_SERVER_ADDR_MAX      247U
 
@@ -42,7 +43,7 @@ extern "C" {
 
 /* 从站设备配置字段表 */
 #define MODBUS_SERVER_CFG_FIELDS(X) \
-    X(uint8,  uart,         1) \
+    X(uint8,  uart,         MODBUS_SERVER_UART_DEFAULT) \
     X(uint8,  address,      1) \
     X(uint32, baudrate,     9600) \
     X(uint8,  parity,       MODBUS_SERVER_PARITY_NONE) \

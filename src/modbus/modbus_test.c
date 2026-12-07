@@ -299,9 +299,11 @@ void ut_modbus(void)
         TF_CHECK_INT(modbus_server_process(1U, &iface, req, n,
                                           rsp, sizeof(rsp), &out_len), -1);
 
+        /* 地址不是本机（slave=2 而本机=1）：返回 MODBUS_ERR_RANGE，不回复 */
         n = build_req(2U, MODBUS_FC_READ_HOLDING_REGS, 0U, 1U, NULL, 0U, req);
         TF_CHECK_INT(modbus_server_process(1U, &iface, req, n,
-                                          rsp, sizeof(rsp), &out_len), -1);
+                                          rsp, sizeof(rsp), &out_len),
+                     MODBUS_ERR_RANGE);
     }
 
     /* ---------------- 主站事务（RTU） ---------------- */

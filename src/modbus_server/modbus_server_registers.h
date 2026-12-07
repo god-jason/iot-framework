@@ -1,22 +1,24 @@
-#ifndef MODBUS_SERVER_REGS_H
-#define MODBUS_SERVER_REGS_H
+﻿#ifndef MODBUS_SERVER_REGISTERS_H
+#define MODBUS_SERVER_REGISTERS_H
 
 /*
- * modbus_server_regs.h - 从站寄存器映射表
+ * modbus_server_registers.h - 从站寄存器/线圈映射表
  *
- * 按类型/地址注册连续区间，区间可直接映射到数组，也可绑定读/写回调
- * （回调优先）。单例服务与手动实例共用同一套映射表和 poll 处理。
+ * 按类型/地址注册连续区间：区间可直接映射到数组，也可绑定读/写回调
+ * （回调优先）。实例结构定义与请求处理见 modbus_server.h。
  */
 
 #include <stdint.h>
 #include <stdbool.h>
 
 #include "vec.h"
-#include "stream.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* 实例类型（完整定义在 modbus_server.h） */
+typedef struct modbus_server modbus_server_t;
 
 /* 寄存器区类型：决定哪些功能码可访问、以及是否允许写 */
 typedef enum {
@@ -42,16 +44,16 @@ typedef struct {
     uint16_t qty;               /* 数量（地址范围 [addr, addr+qty)） */
 
     uint16_t *data;             /* 直接映射的寄存器/值数组（长度 qty） */
-    uint8_t *bits;              /* 线圈/离散输入的位数组（长度 qty，每字节 0/1） */
+    uint8_t  *bits;             /* 线圈/离散输入的位数组（长度 qty，每字节 0/1） */
 
-    modbus_server_read_cb read_cb;   /* 读回调，非空时优先于 data/bits */
+    modbus_server_read_cb  read_cb;  /* 读回调，非空时优先于 data/bits */
     modbus_server_write_cb write_cb; /* 写回调，非空时优先于 data/bits */
-    void *user;                     /* 回调上下文 */
+    void *user;                      /* 回调上下文 */
 } modbus_reg_range_t;
 
 /* 映射表初始容量，可在编译时用 -D 覆盖 */
 #ifndef MODBUS_SERVER_MAX_RANGES
-#define MODBUS_SERVER_MAX_RANGES 16
+#define MODBUS_SERVER_MAX_RANGES    16
 #endif
 
 /* 单帧接收缓冲（RTU ADU 上限 256） */
@@ -59,41 +61,19 @@ typedef struct {
 #define MODBUS_SERVER_RX_MAX        256U
 #endif
 
-/*
- * 从站实例：保存本机地址、注册区间与统计。
- *
- * 手动实例由 modbus_server_create() 绑定 stream_t 并分配收发缓冲；
- * 单例服务由 modbus_server_init() 创建并绑定内部 UART 流。
- * 也可用 modbus_server_register_init() 在调用方内存上初始化，此时
- * io/rx/tx 为空，仅能使用 modbus_server_poll() 做一次性处理。
- */
-typedef struct {
-    uint8_t address;            /* 本机地址；0 表示广播模式（只处理不回复） */
-
-    stream_t *io;               /* 绑定字节流；手动实例/单例服务由 create 设置 */
-    vec_t ranges;               /* 已注册区间表（变长数组，元素为 modbus_reg_range_t） */
-
-    /* 统计 */
-    uint32_t request_count;     /* 收到的有效请求数 */
-    uint32_t exception_count;   /* 返回异常响应的次数 */
-
-    uint32_t gap_ms;            /* 帧间静默时间（3.5 字符时间） */
-
-    /* tick 组帧状态（rx/tx 由 modbus_server_create 分配） */
-    uint8_t *rx;
-    uint32_t rx_len;
-    uint32_t rx_last_ms;
-    uint8_t *tx;
-} modbus_server_t;
+/* ============================== 映射表生命周期 ============================== */
 
 /*
- * 在调用方提供的内存上初始化实例（address 为 0 时按广播地址处理）。
- * 只初始化映射表与统计，不绑定流；用完后调用 modbus_server_register_deinit()。
+ * 初始化映射表：清零实例、设置从站地址与默认帧间静默。
+ * 仅处理映射表与统计，不绑定流（流由 modbus_server_init/create 设置）。
+ * 用完后调用 modbus_server_register_deinit()。
  */
 void modbus_server_register_init(modbus_server_t *srv, uint8_t address);
 
 /* 释放映射表内存（不释放 srv 本身）；可重复调用 */
 void modbus_server_register_deinit(modbus_server_t *srv);
+
+/* ============================== 区间注册 ============================== */
 
 /*
  * 注册连续寄存器/线圈区间（结构体整体拷贝）。
@@ -111,26 +91,28 @@ int modbus_server_map_bits(modbus_server_t *srv, uint16_t addr,
 /* 为已注册区间绑定读/写回调（回调优先于直接映射）
  * 返回：0 成功；MODBUS_ERR_PARAM 参数非法；MODBUS_ERR_RANGE 未找到匹配区间。 */
 int modbus_server_set_callback(modbus_server_t *srv, modbus_reg_type_e type, uint16_t addr,
-                               modbus_server_read_cb read_cb, modbus_server_write_cb write_cb,
-                               void *user);
+                               modbus_server_read_cb read_cb,
+                               modbus_server_write_cb write_cb, void *user);
 
-/* 注销指定类型/起始地址的区间，返回 0 或 MODBUS_ERR_RANGE。 */
+/* 注销指定类型/起始地址的区间，返回 0 或 MODBUS_ERR_RANGE */
 int modbus_server_unregister_range(modbus_server_t *srv, modbus_reg_type_e type,
                                    uint16_t addr);
 
-/* 设置/读取本机地址（0=广播，1..247 有效） */
-void modbus_server_set_address(modbus_server_t *srv, uint8_t address);
-uint8_t modbus_server_address(const modbus_server_t *srv);
+/* ============================== 内部接口（请求处理使用） ============================== */
 
-/*
- * 处理一条请求 ADU：返回 0 成功（广播时 out_len=0）；
- * 负值表示帧非法 / 地址不匹配（不应回复）。
- */
-int modbus_server_poll(modbus_server_t *srv, const uint8_t *in, uint32_t in_len,
-                       uint8_t *out, uint32_t out_capacity, uint32_t *out_len);
+/* 查找能完整覆盖 [addr, addr+qty) 的区间；未命中返回 NULL */
+modbus_reg_range_t *modbus_server_range_find(modbus_server_t *srv,
+                                             modbus_reg_type_e type,
+                                             uint16_t addr, uint16_t qty);
+
+/* 从区间读/写 qty 个逻辑值；返回 0 成功，-1 表示区间未配置数据源 */
+int modbus_server_range_read(modbus_reg_range_t *range, uint16_t addr, uint16_t qty,
+                             uint16_t *values);
+int modbus_server_range_write(modbus_reg_range_t *range, uint16_t addr, uint16_t qty,
+                              const uint16_t *values);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* MODBUS_SERVER_REGS_H */
+#endif /* MODBUS_SERVER_REGISTERS_H */
