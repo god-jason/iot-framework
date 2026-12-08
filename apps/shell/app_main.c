@@ -2,8 +2,8 @@
  * app_main.c - PC 平台交互示例（terminal 命令行）
  *
  * 本文件实现 app_main()，由 platforms/pc/pc_main.c 创建为独立任务。
- * 终端走 apps/shell/app_term.c（与 f103rc 结构一致）：打开 uart0
- * （PC 映射 stdin/stdout）并在独立任务里跑 terminal_tick。
+ * 终端走 src/command/terminal_default：打开 uart0（PC 映射 stdin/stdout），
+ * 由 app 主循环调用 terminal_default_tick()，不再单独创建任务。
  * 不再依赖 roshell：无 hello 口令，上电即可输入命令。
  *
  * 网关：uart1..uart5 为 TCP 模拟串口（65501..65505）；gateway_start()
@@ -53,7 +53,7 @@
 #include "modbus_server_default.h"
 #include "net.h"
 #include "app_modbus.h"
-#include "app_term.h"
+#include "terminal_default.h"
 #include "uart_stream.h"
 #include "modbus_protocol.h"
 #include "banner.h"
@@ -66,7 +66,7 @@
 static uint64_t s_mem_pool[(APP_MEM_POOL_SIZE + 7U) / 8U];
 
 static hal_uart_t s_uart;                 /* uart0：shell 控制台 */
-static uart_stream_t s_term_stream;       /* uart0 -> stream，交给 app_term */
+static uart_stream_t s_term_stream;       /* uart0 -> stream，交给 terminal_default */
 
 /* 配置：绑定 VFS JSON 后端并注册配置类型 */
 static int app_config_init(void)
@@ -166,8 +166,7 @@ void app_main(void *arg)
         /* 打开串口流后交给终端：终端本身不直接访问 UART */
         if (hal_uart_init(&s_uart, &ucfg) != HAL_OK ||
             uart_stream_attach(&s_term_stream, &s_uart, 3000U) != 0 ||
-            app_term_init((stream_t *)&s_term_stream) != 0 ||
-            app_term_start() != 0) {
+            terminal_default_init((stream_t *)&s_term_stream) != 0) {
             ros_printf("term: init failed\n");
             app_set_exit_code(1);
             return;
@@ -186,6 +185,10 @@ void app_main(void *arg)
         (void)modbus_server_default_tick();
         /* 平台收发：心跳/下行/重连；等待时长决定从站响应延迟，取 20ms */
         (void)master_tick(20U);
+        if (!terminal_default_tick()) {
+            ros_stop();
+            break;
+        }
         ros_sleep_ms(1U);
     }
 }

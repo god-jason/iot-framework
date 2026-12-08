@@ -7,7 +7,7 @@ if not is_plat("cross") then
     local platform = ROS_PLATFORM_NAME or "pc"
 
     ros_host_app("app-shell", {
-        files = { "app_main.c", "app_term.c",
+        files = { "app_main.c",
                   "app_fs.c", "app_modbus.c",
                   path.join(ROS_ROOT, "src/app/version.c") },
         defines = { "ROS_PC_REAL_TIME",

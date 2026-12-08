@@ -34,7 +34,7 @@
 #include "modbus_server_config.h"
 #include "app_device.h"
 #include "app_modbus.h"
-#include "app_term.h"
+#include "terminal_default.h"
 #include "app_uart.h"
 #include "banner.h"
 #include "gateway.h"
@@ -54,7 +54,7 @@
 #endif
 static uint64_t s_mem_pool[(ROS_MEM_HEAP_SIZE + 7U) / 8U];
 
-static uart_stream_t s_term_stream;         /* UART1 -> stream，交给 app_term */
+static uart_stream_t s_term_stream;         /* UART1 -> stream，交给 terminal_default */
 
 /* 配置：初始化 FKV 后端并注册配置类型 */
 static int app_config_init(void)
@@ -109,10 +109,9 @@ void app_main(void *arg)
         ros_printf("gateway: start failed\n");
     }
 
-    /* 终端：UART1（app_uart_console）包装成 stream 交给 app_term */
+    /* 终端：UART1（app_uart_console）包装成 stream，由主循环 tick 驱动 */
     if (uart_stream_attach(&s_term_stream, app_uart_console(), 3000U) != 0 ||
-        app_term_init((stream_t *)&s_term_stream) != 0 ||
-        app_term_start() != 0) {
+        terminal_default_init((stream_t *)&s_term_stream) != 0) {
         ros_printf("term: init failed\n");
     }
 
@@ -124,10 +123,14 @@ void app_main(void *arg)
         (void)master_init(NULL);        /* 首连与重连都在 master_tick 内 */
     }
 
-    /* app 任务兼作 Modbus 从站与平台收发循环 */
+    /* app 任务兼作 Modbus 从站、终端与平台收发循环 */
     for (;;) {
         (void)modbus_server_default_tick();
         (void)master_tick(20U);
+        if (!terminal_default_tick()) {
+            ros_stop();
+            break;
+        }
         ros_sleep_ms(1U);
     }
 }
