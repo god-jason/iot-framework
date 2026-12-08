@@ -8,7 +8,7 @@
  *
  * 两种用法：
  *   1) file_stream_open()   由本对象负责打开/关闭文件；
- *   2) file_stream_attach() 直接把已有的 vfs_file_t 嵌进来（close 不关闭它，
+ *   2) file_stream_attach() 直接把已有的 fs_file_t 嵌进来（close 不关闭它，
  *      生命周期仍由调用方管理）。
  *
  * 读语义：返回 >0 字节数；文件结束返回 -1（与 stream 约定一致：<0 为 EOF）；
@@ -22,7 +22,7 @@
 #include <stdbool.h>
 
 #include "stream.h"
-#include "vfs.h"
+#include "fs.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -30,8 +30,8 @@ extern "C" {
 
 typedef struct {
     stream_t    base;         /* 必须是第一个成员（便于强转） */
-    vfs_file_t *file;         /* 指向的文件句柄（自有或外部嵌入） */
-    vfs_file_t  owned;        /* file_stream_open 时使用 */
+    fs_file_t *file;         /* 指向的文件句柄（自有或外部嵌入） */
+    fs_file_t  owned;        /* file_stream_open 时使用 */
     bool        owns;         /* close 时是否需要关闭 file */
     bool        opened;
     bool        eof;
@@ -49,12 +49,12 @@ int  file_stream_open_write(file_stream_t *fs, const char *path);
  *   - 不复制、不接管所有权，file_stream_close() 只解除绑定；
  *   - file 为 NULL 返回 -1。
  */
-int  file_stream_attach(file_stream_t *fs, vfs_file_t *file);
+int  file_stream_attach(file_stream_t *fs, fs_file_t *file);
 
 bool file_stream_opened(const file_stream_t *fs);
 bool file_stream_eof(const file_stream_t *fs);
 
-/* 关闭（可重复调用）；仅当由本对象打开时才真正 vfs_close */
+/* 关闭（可重复调用）；仅当由本对象打开时才真正 fs_close */
 void file_stream_close(file_stream_t *fs);
 
 #ifdef __cplusplus

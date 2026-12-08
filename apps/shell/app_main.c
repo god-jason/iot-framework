@@ -47,7 +47,7 @@
 #include "config_vfs.h"
 #include "master_config.h"
 #include "modbus_server_config.h"
-#include "app_fs.h"
+#include "fs_pc.h"
 #include "gateway.h"
 #include "master.h"
 #include "modbus_server_default.h"
@@ -83,7 +83,7 @@ static int app_config_init(void)
 static int cmd_quit(cmd_ctx_t *ctx, const char *args)
 {
     (void)args;
-    app_fs_deinit();
+    fs_pc_deinit();
     cmd_printf(ctx, "bye\n");
     ros_stop();
     return 0;
@@ -136,7 +136,7 @@ void app_main(void *arg)
 
     app_register_commands();            /* 命令统一注册（本文件） */
     /* 文件系统：把 ./files 挂载为 VFS 根（配置、网关 JSON 都在这里） */
-    (void)app_fs_init(NULL);
+    (void)fs_pc_init(NULL);
 
     /* Modbus：先加载配置，再初始化从站并注册 modbus 协议 */
     (void)app_config_init();

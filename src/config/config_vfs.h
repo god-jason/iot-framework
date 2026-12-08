@@ -5,7 +5,7 @@
  * config_vfs.h - src/config 的 VFS JSON 存储后端
  *
  * 把配置项写成 "<dir>/<key>.json"，读取时通过 JSON 流反序列化。
- * 调用前 VFS 必须已挂载（如 apps/shell 的 app_fs_init）。
+ * 调用前 VFS 必须已挂载（如 apps/shell 的 fs_pc_init）。
  */
 
 #ifdef __cplusplus

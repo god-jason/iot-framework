@@ -17,7 +17,7 @@
 #include "command.h"
 #include "ros.h"
 #include "fs.h"
-#include "vfs.h"
+#include "fs.h"
 
 #include <string.h>
 
@@ -100,13 +100,13 @@ typedef struct {
     const char *cwd;                        /* 会话工作目录 */
     const char *fixed;                      /* 非 NULL：忽略对端文件名，写到这里 */
     char        abs[RS_CWD_MAX];            /* 实际打开的绝对路径（错误提示用） */
-    vfs_file_t  file;
+    fs_file_t  file;
     bool        opened;
-} ym_vfs_sink_t;
+} ym_fs_sink_t;
 
-static int ym_vfs_open(void *ctx, const char *name, uint32_t size, void **fh)
+static int ym_fs_open(void *ctx, const char *name, uint32_t size, void **fh)
 {
-    ym_vfs_sink_t *s = (ym_vfs_sink_t *)ctx;
+    ym_fs_sink_t *s = (ym_fs_sink_t *)ctx;
     int rc;
 
     (void)size;
@@ -116,7 +116,7 @@ static int ym_vfs_open(void *ctx, const char *name, uint32_t size, void **fh)
         ym_join(s->cwd, ym_basename(name), s->abs, sizeof(s->abs));
     }
     memset(&s->file, 0, sizeof(s->file));
-    rc = vfs_open(s->abs, FS_O_CREAT | FS_O_TRUNC | FS_O_WRONLY, &s->file);
+    rc = fs_open(s->abs, FS_O_CREAT | FS_O_TRUNC | FS_O_WRONLY, &s->file);
     if (rc != FS_OK) {
         return -1;
     }
@@ -125,27 +125,27 @@ static int ym_vfs_open(void *ctx, const char *name, uint32_t size, void **fh)
     return 0;
 }
 
-static int ym_vfs_write(void *ctx, void *fh, const void *data, uint32_t len)
+static int ym_fs_write(void *ctx, void *fh, const void *data, uint32_t len)
 {
-    ym_vfs_sink_t *s = (ym_vfs_sink_t *)ctx;
+    ym_fs_sink_t *s = (ym_fs_sink_t *)ctx;
     int32_t n;
 
     (void)fh;
-    n = vfs_write(&s->file, data, len);
+    n = fs_write(&s->file, data, len);
     return (n == (int32_t)len) ? 0 : -1;
 }
 
-static int ym_vfs_close(void *ctx, void *fh, bool ok)
+static int ym_fs_close(void *ctx, void *fh, bool ok)
 {
-    ym_vfs_sink_t *s = (ym_vfs_sink_t *)ctx;
+    ym_fs_sink_t *s = (ym_fs_sink_t *)ctx;
 
     (void)fh;
     if (!s->opened) {
         return 0;
     }
-    (void)vfs_close(&s->file);
+    (void)fs_close(&s->file);
     if (!ok) {
-        (void)vfs_unlink(s->abs);           /* 传输失败：删掉半截文件 */
+        (void)fs_unlink(s->abs);           /* 传输失败：删掉半截文件 */
     }
     s->opened = false;
     return 0;
@@ -153,9 +153,9 @@ static int ym_vfs_close(void *ctx, void *fh, bool ok)
 
 /* ------------------------------ 发送端读源 ------------------------------ */
 
-static int ym_vfs_read(void *fh, void *buf, uint32_t len)
+static int ym_fs_read(void *fh, void *buf, uint32_t len)
 {
-    return (int)vfs_read((vfs_file_t *)fh, buf, len);
+    return (int)fs_read((fs_file_t *)fh, buf, len);
 }
 
 /* ------------------------------ rz ------------------------------ */
@@ -167,7 +167,7 @@ static int cmd_rz(cmd_ctx_t *ctx, const char *args)
     int argc = cmd_args_split(args, abuf, sizeof(abuf), argv, 2);
     roshell_t *rs = (roshell_t *)ctx->user;
     const char *path = (argc >= 1) ? argv[0] : NULL;
-    ym_vfs_sink_t sink;
+    ym_fs_sink_t sink;
     ym_sink_t sink_ops;
     ym_io_t io;
     ym_stat_t st;
@@ -189,9 +189,9 @@ static int cmd_rz(cmd_ctx_t *ctx, const char *args)
     memset(&sink, 0, sizeof(sink));
     sink.cwd = rs_shell_cwd(rs);
     sink.fixed = (path != NULL && path[0] != '\0') ? path : NULL;
-    sink_ops.open = ym_vfs_open;
-    sink_ops.write = ym_vfs_write;
-    sink_ops.close = ym_vfs_close;
+    sink_ops.open = ym_fs_open;
+    sink_ops.write = ym_fs_write;
+    sink_ops.close = ym_fs_close;
     sink_ops.ctx = &sink;
 
     io.read = ym_ctx_read;
@@ -234,7 +234,7 @@ static int cmd_sz(cmd_ctx_t *ctx, const char *args)
     const char *path = (argc >= 1) ? argv[0] : NULL;
     char abs[RS_CWD_MAX];
     fs_stat_t stat;
-    vfs_file_t f;
+    fs_file_t f;
     ym_io_t io;
     ym_stat_t st;
     const char *base;
@@ -251,7 +251,7 @@ static int cmd_sz(cmd_ctx_t *ctx, const char *args)
     ym_join(rs_shell_cwd(rs), path, abs, sizeof(abs));
 
     memset(&stat, 0, sizeof(stat));
-    rc = vfs_stat(abs, &stat);
+    rc = fs_stat(abs, &stat);
     if (rc != FS_OK) {
         cmd_printf(ctx, "sz: %s: %s\n", abs, fs_strerror(rc));
         return -1;
@@ -270,7 +270,7 @@ static int cmd_sz(cmd_ctx_t *ctx, const char *args)
     }
 
     memset(&f, 0, sizeof(f));
-    rc = vfs_open(abs, FS_O_RDONLY, &f);
+    rc = fs_open(abs, FS_O_RDONLY, &f);
     if (rc != FS_OK) {
         (void)ros_mutex_unlock(&s_ym_lock);
         cmd_printf(ctx, "sz: %s: %s\n", abs, fs_strerror(rc));
@@ -287,10 +287,10 @@ static int cmd_sz(cmd_ctx_t *ctx, const char *args)
 
     rs_repl_set_raw(rs, true);
     rs_repl_raw_purge(rs);
-    rc = ym_send(&io, base, stat.size, ym_vfs_read, &f, NULL, &st);
+    rc = ym_send(&io, base, stat.size, ym_fs_read, &f, NULL, &st);
     rs_repl_set_raw(rs, false);
     rs_repl_raw_purge(rs);
-    (void)vfs_close(&f);
+    (void)fs_close(&f);
     if (rc == YM_OK) {
         cmd_printf(ctx, "\nsz: %s: %u bytes, %u blocks, %u retries\n",
                    base, (unsigned)st.bytes, (unsigned)st.blocks,

@@ -14,7 +14,7 @@
 #include "ros.h"
 #include "fs.h"
 #include "mfs.h"
-#include "vfs.h"
+#include "fs.h"
 #include "fs_cmd.h"
 #include "roshell.h"
 #include "roshell_repl.h"
@@ -397,15 +397,15 @@ static int test_mfs_setup(test_mfs_t *m, uint8_t *disk)
 /* 读取整个文件，返回字节数或负错误码 */
 static int read_all(const char *path, void *buf, uint32_t cap)
 {
-    vfs_file_t f;
+    fs_file_t f;
     int32_t n;
 
     memset(&f, 0, sizeof(f));
-    if (vfs_open(path, FS_O_RDONLY, &f) != FS_OK) {
+    if (fs_open(path, FS_O_RDONLY, &f) != FS_OK) {
         return FS_ERR_IO;
     }
-    n = vfs_read(&f, buf, cap);
-    (void)vfs_close(&f);
+    n = fs_read(&f, buf, cap);
+    (void)fs_close(&f);
     return (int)n;
 }
 
@@ -413,8 +413,8 @@ void ut_fs(void)
 {
     static test_mfs_t mfs_a;
     static test_mfs_t mfs_b;
-    vfs_file_t f;
-    vfs_dir_t d;
+    fs_file_t f;
+    fs_dir_t d;
     fs_dirent_t ent;
     fs_stat_t st;
     fs_statfs_t sfs;
@@ -427,35 +427,35 @@ void ut_fs(void)
     tf_begin("fs/vfs-mount");
     TF_CHECK_INT(test_mfs_setup(&mfs_a, s_disk), FS_OK);
     TF_CHECK_INT(test_mfs_setup(&mfs_b, s_disk_b), FS_OK);
-    TF_CHECK_INT(vfs_mount("/a", &s_test_ops, &mfs_a), FS_OK);
-    TF_CHECK_INT(vfs_mount("/b", &s_test_ops, &mfs_b), FS_OK);
-    TF_CHECK_INT(vfs_mount("/a", &s_test_ops, &mfs_a), FS_ERR_EXIST);
-    TF_CHECK_INT(vfs_isdir("/a"), 1);
-    TF_CHECK_INT(vfs_mkdir("/a/logs"), FS_OK);
-    TF_CHECK_INT(vfs_mkdir("/a/logs"), FS_ERR_EXIST);
-    TF_CHECK_INT(vfs_isdir("/a/logs"), 1);
+    TF_CHECK_INT(fs_mount("/a", &s_test_ops, &mfs_a), FS_OK);
+    TF_CHECK_INT(fs_mount("/b", &s_test_ops, &mfs_b), FS_OK);
+    TF_CHECK_INT(fs_mount("/a", &s_test_ops, &mfs_a), FS_ERR_EXIST);
+    TF_CHECK_INT(fs_isdir("/a"), 1);
+    TF_CHECK_INT(fs_mkdir("/a/logs"), FS_OK);
+    TF_CHECK_INT(fs_mkdir("/a/logs"), FS_ERR_EXIST);
+    TF_CHECK_INT(fs_isdir("/a/logs"), 1);
     tf_end();
 
     tf_begin("fs/file-write-read");
     memset(&f, 0, sizeof(f));
-    TF_CHECK_INT(vfs_open("/a/logs/a.txt",
+    TF_CHECK_INT(fs_open("/a/logs/a.txt",
                           FS_O_CREAT | FS_O_RDWR, &f), FS_OK);
-    TF_CHECK_INT(vfs_write(&f, "hello mfs", 9), 9);
-    TF_CHECK_INT(vfs_tell(&f), 9);
-    TF_CHECK_INT(vfs_size(&f), 9);
-    TF_CHECK_INT(vfs_seek(&f, 0, FS_SEEK_SET), FS_OK);
+    TF_CHECK_INT(fs_write(&f, "hello mfs", 9), 9);
+    TF_CHECK_INT(fs_tell(&f), 9);
+    TF_CHECK_INT(fs_size(&f), 9);
+    TF_CHECK_INT(fs_seek(&f, 0, FS_SEEK_SET), FS_OK);
     memset(buf, 0, sizeof(buf));
-    TF_CHECK_INT(vfs_read(&f, buf, 9), 9);
+    TF_CHECK_INT(fs_read(&f, buf, 9), 9);
     TF_CHECK_STR(buf, "hello mfs");
-    TF_CHECK_INT(vfs_close(&f), FS_OK);
+    TF_CHECK_INT(fs_close(&f), FS_OK);
     tf_end();
 
     tf_begin("fs/file-append");
     memset(&f, 0, sizeof(f));
-    TF_CHECK_INT(vfs_open("/a/logs/a.txt", FS_O_WRONLY | FS_O_APPEND,
+    TF_CHECK_INT(fs_open("/a/logs/a.txt", FS_O_WRONLY | FS_O_APPEND,
                           &f), FS_OK);
-    TF_CHECK_INT(vfs_write(&f, "!", 1), 1);
-    TF_CHECK_INT(vfs_close(&f), FS_OK);
+    TF_CHECK_INT(fs_write(&f, "!", 1), 1);
+    TF_CHECK_INT(fs_close(&f), FS_OK);
     memset(buf, 0, sizeof(buf));
     n = read_all("/a/logs/a.txt", buf, sizeof(buf));
     TF_CHECK_INT(n, 10);
@@ -463,10 +463,10 @@ void ut_fs(void)
     tf_end();
 
     tf_begin("fs/rename-stat");
-    TF_CHECK_INT(vfs_rename("/a/logs/a.txt", "/a/logs/b.txt"), FS_OK);
-    TF_CHECK_INT(vfs_exists("/a/logs/a.txt"), 0);
-    TF_CHECK_INT(vfs_exists("/a/logs/b.txt"), 1);
-    TF_CHECK_INT(vfs_stat("/a/logs/b.txt", &st), FS_OK);
+    TF_CHECK_INT(fs_rename("/a/logs/a.txt", "/a/logs/b.txt"), FS_OK);
+    TF_CHECK_INT(fs_exists("/a/logs/a.txt"), 0);
+    TF_CHECK_INT(fs_exists("/a/logs/b.txt"), 1);
+    TF_CHECK_INT(fs_stat("/a/logs/b.txt", &st), FS_OK);
     TF_CHECK_STR(st.name, "b.txt");
     TF_CHECK_INT(st.type, FS_TYPE_FILE);
     TF_CHECK_INT(st.size, 10);
@@ -474,10 +474,10 @@ void ut_fs(void)
 
     tf_begin("fs/readdir");
     memset(&d, 0, sizeof(d));
-    TF_CHECK_INT(vfs_opendir("/a/logs", &d), FS_OK);
+    TF_CHECK_INT(fs_opendir("/a/logs", &d), FS_OK);
     n = 0;
     for (;;) {
-        int rc = vfs_readdir(&d, &ent);
+        int rc = fs_readdir(&d, &ent);
         if (rc == 1) {
             break;
         }
@@ -489,11 +489,11 @@ void ut_fs(void)
         TF_CHECK_STR(ent.name, "b.txt");
     }
     TF_CHECK_INT(n, 1);
-    TF_CHECK_INT(vfs_closedir(&d), FS_OK);
+    TF_CHECK_INT(fs_closedir(&d), FS_OK);
     tf_end();
 
     tf_begin("fs/statfs");
-    TF_CHECK_INT(vfs_statfs("/a", &sfs), FS_OK);
+    TF_CHECK_INT(fs_statfs("/a", &sfs), FS_OK);
     TF_CHECK_INT(sfs.total_blocks, (int)(T_BLOCK_COUNT - 2u));
     TF_CHECK_INT(sfs.block_size, (int)T_BLOCK_SIZE);
     TF_CHECK(sfs.used_blocks > 0u);
@@ -501,8 +501,8 @@ void ut_fs(void)
     tf_end();
 
     tf_begin("fs/remount");
-    TF_CHECK_INT(vfs_umount("/a"), FS_OK);
-    TF_CHECK_INT(vfs_mount("/a", &s_test_ops, &mfs_a), FS_OK);
+    TF_CHECK_INT(fs_umount("/a"), FS_OK);
+    TF_CHECK_INT(fs_mount("/a", &s_test_ops, &mfs_a), FS_OK);
     memset(buf, 0, sizeof(buf));
     n = read_all("/a/logs/b.txt", buf, sizeof(buf));
     TF_CHECK_INT(n, 10);
@@ -510,19 +510,19 @@ void ut_fs(void)
     tf_end();
 
     tf_begin("fs/vfs-multi-fs");
-    TF_CHECK_INT(vfs_mkdir("/b/dir"), FS_OK);
+    TF_CHECK_INT(fs_mkdir("/b/dir"), FS_OK);
     memset(&f, 0, sizeof(f));
-    TF_CHECK_INT(vfs_open("/b/dir/x.txt",
+    TF_CHECK_INT(fs_open("/b/dir/x.txt",
                           FS_O_CREAT | FS_O_RDWR, &f), FS_OK);
-    TF_CHECK_INT(vfs_write(&f, "B", 1), 1);
-    TF_CHECK_INT(vfs_close(&f), FS_OK);
+    TF_CHECK_INT(fs_write(&f, "B", 1), 1);
+    TF_CHECK_INT(fs_close(&f), FS_OK);
     memset(buf, 0, sizeof(buf));
     n = read_all("/b/dir/x.txt", buf, sizeof(buf));
     TF_CHECK_INT(n, 1);
     TF_CHECK_STR(buf, "B");
     /* 两个挂载点互不影响 */
-    TF_CHECK_INT(vfs_exists("/a/dir/x.txt"), 0);
-    TF_CHECK_INT(vfs_rename("/b/dir/x.txt", "/a/x.txt"),
+    TF_CHECK_INT(fs_exists("/a/dir/x.txt"), 0);
+    TF_CHECK_INT(fs_rename("/b/dir/x.txt", "/a/x.txt"),
                  FS_ERR_NOTSUP);
     tf_end();
 
@@ -551,13 +551,13 @@ void ut_fs(void)
                 "end\n";
 
             memset(&f, 0, sizeof(f));
-            TF_CHECK_INT(vfs_open("/a/loop.txt",
+            TF_CHECK_INT(fs_open("/a/loop.txt",
                                   FS_O_CREAT | FS_O_TRUNC | FS_O_WRONLY, &f),
                          FS_OK);
-            TF_CHECK_INT(vfs_write(&f, s_loop_script,
+            TF_CHECK_INT(fs_write(&f, s_loop_script,
                                    (uint32_t)(sizeof(s_loop_script) - 1U)),
                          (int32_t)(sizeof(s_loop_script) - 1U));
-            TF_CHECK_INT(vfs_close(&f), FS_OK);
+            TF_CHECK_INT(fs_close(&f), FS_OK);
         }
 
         rs = rs_create();
@@ -584,16 +584,16 @@ void ut_fs(void)
 
     tf_begin("fs/errors-remove");
     memset(&f, 0, sizeof(f));
-    TF_CHECK_INT(vfs_open("/a/none.txt", FS_O_RDONLY, &f),
+    TF_CHECK_INT(fs_open("/a/none.txt", FS_O_RDONLY, &f),
                  FS_ERR_NOENT);
-    TF_CHECK_INT(vfs_unlink("/a/logs"), FS_ERR_ISDIR);
-    TF_CHECK_INT(vfs_unlink("/a/logs/b.txt"), FS_OK);
-    TF_CHECK_INT(vfs_exists("/a/logs/b.txt"), 0);
-    TF_CHECK_INT(vfs_rmdir("/a/logs"), FS_OK);
-    TF_CHECK_INT(vfs_exists("/a/logs"), 0);
-    TF_CHECK_INT(vfs_stat("/other/x", &st), FS_ERR_NOENT);
-    TF_CHECK_INT(vfs_umount("/nope"), FS_ERR_NOENT);
-    TF_CHECK_INT(vfs_umount("/a"), FS_OK);
-    TF_CHECK_INT(vfs_umount("/b"), FS_OK);
+    TF_CHECK_INT(fs_unlink("/a/logs"), FS_ERR_ISDIR);
+    TF_CHECK_INT(fs_unlink("/a/logs/b.txt"), FS_OK);
+    TF_CHECK_INT(fs_exists("/a/logs/b.txt"), 0);
+    TF_CHECK_INT(fs_rmdir("/a/logs"), FS_OK);
+    TF_CHECK_INT(fs_exists("/a/logs"), 0);
+    TF_CHECK_INT(fs_stat("/other/x", &st), FS_ERR_NOENT);
+    TF_CHECK_INT(fs_umount("/nope"), FS_ERR_NOENT);
+    TF_CHECK_INT(fs_umount("/a"), FS_OK);
+    TF_CHECK_INT(fs_umount("/b"), FS_OK);
     tf_end();
 }

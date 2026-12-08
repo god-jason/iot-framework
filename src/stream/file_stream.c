@@ -23,11 +23,11 @@ static int file_read(stream_t *s, void *buf, uint32_t len, uint32_t timeout_ms)
         return -1;
     }
     /*
-     * 读：vfs_read 返回实际字节数，0 表示文件尾。
+     * 读：fs_read 返回实际字节数，0 表示文件尾。
      * stream 约定 <0 为 EOF，这里把"文件尾"和"读错误"统一折算成 -1，
      * 同时置 eof 让上层（如 file_stream_eof）能区分是否正常读完。
      */
-    n = vfs_read(fs->file, buf, len);
+    n = fs_read(fs->file, buf, len);
     if (n > 0) {
         return (int)n;
     }
@@ -49,7 +49,7 @@ static int file_write(stream_t *s, const void *buf, uint32_t len)
         return 0;
     }
     /* 写：如实返回写入字节数；0/负值（磁盘满、只读）统一折算成 -1 */
-    n = vfs_write(fs->file, buf, len);
+    n = fs_write(fs->file, buf, len);
     return (n > 0) ? (int)n : -1;
 }
 
@@ -61,7 +61,7 @@ static int file_close_cb(stream_t *s)
 
 /* ============================== 绑定 ============================== */
 
-static void file_bind(file_stream_t *fs, vfs_file_t *file, bool owns)
+static void file_bind(file_stream_t *fs, fs_file_t *file, bool owns)
 {
     fs->file = file;
     fs->owns = owns;
@@ -81,7 +81,7 @@ int file_stream_open(file_stream_t *fs, const char *path, uint32_t flags)
         return -1;
     }
     memset(fs, 0, sizeof(*fs));
-    rc = vfs_open(path, flags, &fs->owned);
+    rc = fs_open(path, flags, &fs->owned);
     if (rc != FS_OK) {
         return -1;
     }
@@ -100,7 +100,7 @@ int file_stream_open_write(file_stream_t *fs, const char *path)
                             FS_O_CREAT | FS_O_TRUNC | FS_O_WRONLY);
 }
 
-int file_stream_attach(file_stream_t *fs, vfs_file_t *file)
+int file_stream_attach(file_stream_t *fs, fs_file_t *file)
 {
     if (fs == NULL || file == NULL) {
         return -1;
@@ -126,7 +126,7 @@ void file_stream_close(file_stream_t *fs)
         return;
     }
     if (fs->owns && fs->file != NULL) {
-        (void)vfs_close(fs->file);
+        (void)fs_close(fs->file);
     }
     fs->file = NULL;
     fs->opened = false;

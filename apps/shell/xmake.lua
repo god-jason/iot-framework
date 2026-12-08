@@ -8,7 +8,7 @@ if not is_plat("cross") then
 
     ros_host_app("app-shell", {
         files = { "app_main.c",
-                  "app_fs.c", "app_modbus.c",
+                  "app_modbus.c",
                   path.join(ROS_ROOT, "src/app/version.c") },
         defines = { "ROS_PC_REAL_TIME",
                     "PROJECT=\"" .. project .. "\"",

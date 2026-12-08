@@ -3,7 +3,7 @@
  *
  * set：结构体经 to_json_stream 写成 "<dir>/<key>.json"；
  * get：读取 JSON 文件并通过 from_json_stream 还原为 ros_mem 结构体；
- * exists/delete 直接使用 vfs_exists / vfs_unlink。
+ * exists/delete 直接使用 fs_exists / fs_unlink。
  */
 
 #include "config_vfs.h"
@@ -14,7 +14,7 @@
 #include "file_stream.h"
 #include "ros_mem.h"
 #include "strings.h"
-#include "vfs.h"
+#include "fs.h"
 
 #include <stdbool.h>
 #include <string.h>
@@ -42,13 +42,13 @@ static int cfg_path(const char *key, char *buf, uint32_t cap)
 /* 确保配置目录存在 */
 static void cfg_dir_ensure(void)
 {
-    if (vfs_exists(s_dir) != 1) {
-        (void)vfs_mkdir(s_dir);             /* 已存在时忽略错误 */
+    if (fs_exists(s_dir) != 1) {
+        (void)fs_mkdir(s_dir);             /* 已存在时忽略错误 */
     }
 }
 
 /* 类型化写入：结构体 -> JSON 文件流 */
-static int vfs_store_set(const config_item_t *item, const void *data)
+static int fs_store_set(const config_item_t *item, const void *data)
 {
     char path[CONFIG_VFS_PATH_MAX];
     file_stream_t fs;
@@ -68,7 +68,7 @@ static int vfs_store_set(const config_item_t *item, const void *data)
 }
 
 /* 类型化读取：JSON 文件流 -> ros_mem 结构体 */
-static void *vfs_store_get(const config_item_t *item)
+static void *fs_store_get(const config_item_t *item)
 {
     char path[CONFIG_VFS_PATH_MAX];
     file_stream_t fs;
@@ -79,7 +79,7 @@ static void *vfs_store_get(const config_item_t *item)
         cfg_path(item->id, path, sizeof(path)) != 0) {
         return NULL;
     }
-    if (vfs_exists(path) != 1) {
+    if (fs_exists(path) != 1) {
         return NULL;
     }
     out = ros_mem_malloc(item->size);
@@ -101,7 +101,7 @@ static void *vfs_store_get(const config_item_t *item)
 }
 
 /* 1=存在，0=不存在，负值=错误 */
-static int vfs_store_exists(const config_item_t *item)
+static int fs_store_exists(const config_item_t *item)
 {
     char path[CONFIG_VFS_PATH_MAX];
 
@@ -109,11 +109,11 @@ static int vfs_store_exists(const config_item_t *item)
         cfg_path(item->id, path, sizeof(path)) != 0) {
         return 0;
     }
-    return vfs_exists(path);
+    return fs_exists(path);
 }
 
 /* 删除；不存在也算成功 */
-static int vfs_store_delete(const config_item_t *item)
+static int fs_store_delete(const config_item_t *item)
 {
     char path[CONFIG_VFS_PATH_MAX];
     int rc;
@@ -122,15 +122,15 @@ static int vfs_store_delete(const config_item_t *item)
         cfg_path(item->id, path, sizeof(path)) != 0) {
         return CONFIG_ERR_PARAM;
     }
-    rc = vfs_unlink(path);
+    rc = fs_unlink(path);
     return (rc == FS_OK || rc == FS_ERR_NOENT) ? CONFIG_OK : CONFIG_ERR_IO;
 }
 
 static const config_ops_t s_store_ops = {
-    .set = vfs_store_set,
-    .get = vfs_store_get,
-    .exists = vfs_store_exists,
-    .delete = vfs_store_delete
+    .set = fs_store_set,
+    .get = fs_store_get,
+    .exists = fs_store_exists,
+    .delete = fs_store_delete
 };
 
 int config_vfs_init(const char *dir)

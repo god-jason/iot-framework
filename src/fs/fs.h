@@ -2,16 +2,17 @@
 #define FS_H
 
 /*
- * fs.h - 通用文件系统接口（FSAL）
+ * fs.h - 通用文件系统接口（FSAL + 虚拟文件系统）
  * ============================================================================
  *
  * 本文件定义与具体文件系统无关的：
  *   - 错误码、打开标志、Seek 基准；
  *   - 文件/目录/空间统计数据结构；
- *   - 文件系统后端操作表 fs_ops_t。
+ *   - 文件系统后端操作表 fs_ops_t；
+ *   - 虚拟文件系统（VFS）：挂载表与路径前缀分发。
  *
- * 后端（当前为 littlefs）实现 fs_ops_t，由 VFS 挂载到某个路径前缀。
- * 上层应用统一通过 vfs.h 访问，不直接依赖具体文件系统。
+ * 后端（littlefs / MFS / 目录等）实现 fs_ops_t，由 fs_mount() 挂载到
+ * 某个路径前缀；上层应用统一通过 fs_* 接口访问，不直接依赖具体文件系统。
  */
 
 #include <stdint.h>
@@ -75,7 +76,16 @@ typedef enum {
     FS_ERR_NOTSUP       = -100,
     FS_ERR_FORMAT       = -101,
     FS_ERR_STATE        = -102,
-    FS_ERR_BUSY         = -103
+    FS_ERR_BUSY         = -103,
+
+    /* 与 MFS_ERR_* 数值保持一致的后端扩展错误 */
+    FS_ERR_PARAM        = -1,
+    FS_ERR_CRC          = -3,
+    FS_ERR_VERSION      = -108,
+    FS_ERR_READONLY     = -104,
+    FS_ERR_TIMEOUT      = -105,
+    FS_ERR_POWERLOSS    = -106,
+    FS_ERR_BADBLOCK     = -107
 } fs_error_t;
 
 /*
@@ -148,6 +158,75 @@ typedef struct fs_ops {
 
 /* 错误码转可读字符串 */
 const char *fs_strerror(int error);
+
+/* ================= 虚拟文件系统（VFS）：挂载与路径分发 ================= */
+
+/*
+ * 路径规则：
+ *   - 挂载点必须以 '/' 开头，根挂载点为 "/"；
+ *   - 访问路径在挂载点之后的部分（去掉挂载前缀）传给后端；
+ *   - 例如挂载点 "/logs"，访问 "/logs/a.txt" 时后端收到 "/a.txt"。
+ *
+ * 句柄使用约定：
+ *   - fs_file_t / fs_dir_t 由调用者分配，使用前必须 memset 为 0；
+ *   - fs_format 要求该挂载点没有打开的文件/目录句柄。
+ */
+
+#ifndef FS_MAX_MOUNTS
+#define FS_MAX_MOUNTS       8
+#endif
+
+#ifndef FS_MOUNT_MAX
+#define FS_MOUNT_MAX        32
+#endif
+
+struct fs_mount;
+
+/* 文件句柄：由调用者分配，open 成功后 used=1 */
+typedef struct {
+    struct fs_mount *mnt;
+    void *fp;
+    uint32_t flags;
+    uint8_t used;
+} fs_file_t;
+
+/* 目录句柄：由调用者分配 */
+typedef struct {
+    struct fs_mount *mnt;
+    void *dp;
+    uint8_t used;
+} fs_dir_t;
+
+/* 挂载/卸载/格式化；mp 为挂载点（"/" 或 "/xxx"） */
+int fs_mount(const char *mp, const fs_ops_t *ops, void *ctx);
+int fs_umount(const char *mp);
+int fs_format(const char *mp);
+
+/* 空间统计；path 可为挂载点或其下任意路径 */
+int fs_statfs(const char *path, fs_statfs_t *stat);
+
+/* 文件操作 */
+int fs_open(const char *path, uint32_t flags, fs_file_t *file);
+int fs_close(fs_file_t *file);
+int32_t fs_read(fs_file_t *file, void *buf, uint32_t size);
+int32_t fs_write(fs_file_t *file, const void *buf, uint32_t size);
+int fs_seek(fs_file_t *file, int32_t offset, int whence);
+int32_t fs_tell(fs_file_t *file);
+uint32_t fs_size(fs_file_t *file);
+
+/* 命名空间操作 */
+int fs_stat(const char *path, fs_stat_t *stat);
+int fs_exists(const char *path);        /* 1=存在，0=不存在，负值=错误 */
+int fs_isdir(const char *path);         /* 1=目录，0=非目录，负值=错误 */
+int fs_mkdir(const char *path);
+int fs_rmdir(const char *path);
+int fs_unlink(const char *path);
+int fs_rename(const char *oldpath, const char *newpath);
+
+/* 目录遍历：0=有项，1=结束，负值=错误 */
+int fs_opendir(const char *path, fs_dir_t *dir);
+int fs_readdir(fs_dir_t *dir, fs_dirent_t *entry);
+int fs_closedir(fs_dir_t *dir);
 
 #ifdef __cplusplus
 }

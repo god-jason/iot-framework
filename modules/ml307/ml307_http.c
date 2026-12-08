@@ -29,7 +29,7 @@
 #include "ros.h"
 
 #ifdef FS_ENABLE
-#include "vfs.h"
+#include "fs.h"
 #endif
 
 #include <stdlib.h>
@@ -496,7 +496,7 @@ int http_post(const char *url, const http_header_t *headers,
 #ifdef FS_ENABLE
 
 typedef struct {
-    vfs_file_t fp;
+    fs_file_t fp;
 } ml307_http_file_t;
 
 static int ml307_http_file_write(const uint8_t *data, uint32_t len, void *user)
@@ -506,7 +506,7 @@ static int ml307_http_file_write(const uint8_t *data, uint32_t len, void *user)
     if (f == NULL) {
         return -1;
     }
-    return (vfs_write(&f->fp, data, len) == (int32_t)len) ? 0 : -1;
+    return (fs_write(&f->fp, data, len) == (int32_t)len) ? 0 : -1;
 }
 
 int http_download(const char *url, const http_header_t *headers,
@@ -521,15 +521,15 @@ int http_download(const char *url, const http_header_t *headers,
         return NET_ERR_PARAM;
     }
     memset(&f, 0, sizeof(f));
-    rc = vfs_open(path, FS_O_WRONLY | FS_O_CREAT | FS_O_TRUNC, &f.fp);
+    rc = fs_open(path, FS_O_WRONLY | FS_O_CREAT | FS_O_TRUNC, &f.fp);
     if (rc != FS_OK) {
         return NET_ERR_IO;
     }
     rc = http_get(url, headers, header_count, &rsp, ml307_http_file_write,
                   &f, timeout_ms);
-    (void)vfs_close(&f.fp);
+    (void)fs_close(&f.fp);
     if (rc != NET_OK || rsp.status < 200 || rsp.status >= 300) {
-        (void)vfs_unlink(path);
+        (void)fs_unlink(path);
         return (rc != NET_OK) ? rc : NET_ERR_IO;
     }
     return NET_OK;

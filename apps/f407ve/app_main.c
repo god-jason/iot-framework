@@ -38,7 +38,7 @@
 #include "master_config.h"
 #include "modbus_server_config.h"
 #include "app_device.h"
-#include "app_fs.h"
+#include "fs_mfs.h"
 #include "app_modbus.h"
 #include "terminal_default.h"
 #include "banner.h"
@@ -59,6 +59,16 @@
 static uint64_t s_mem_pool[(ROS_MEM_HEAP_SIZE + 7U) / 8U];
 
 static uart_stream_t s_term_stream;         /* UART1 -> stream，交给 terminal_default */
+
+/* SPI Flash 文件系统参数：SPI1 + PA15 片选，W25Q16 整片 2MB */
+static const fs_mfs_cfg_t s_fs_cfg = {
+    .mount = "/",
+    .spi_id = 0U,
+    .cs_pin = HAL_PIN(0, 15),
+    .baudrate = 10000000U,
+    .partition_size = 2048U * 1024U,
+    .sector_size = 4096U
+};
 
 /* 配置：初始化 FKV 后端并注册配置类型 */
 static int app_config_init(void)
@@ -109,7 +119,7 @@ void app_main(void *arg)
 
     ros_puts("ml307 demo app ready: type 'help' for commands\r\n");
 
-    (void)app_fs_init();
+    (void)fs_mfs_init(&s_fs_cfg);
 
     /* Modbus RTU 从站（按配置打开串口）+ 协议注册 */
     app_modbus_init();

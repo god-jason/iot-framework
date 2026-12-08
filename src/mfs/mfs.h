@@ -114,37 +114,38 @@ typedef struct mfs_dir mfs_dir_t;   /* 目录句柄 */
  * 约定：
  *   - 所有接口成功返回 0（MFS_OK）；
  *   - 读写接口失败返回负错误码，成功返回实际字节数；
- *   - mfs_readdir 用 0/1 表示“读到一项/结束”，负值才是错误。
+ *   - mfs_readdir 用 0/1 表示“读到一项/结束”，负值才是错误；
+ *   - 数值与 src/fs/fs.h 的 FS_ERR_* / FS_O_* 对齐，VFS 适配层可直接透传。
  */
 typedef enum {
     MFS_OK                = 0,   /* 成功 */
 
     MFS_ERR_PARAM         = -1,  /* 参数非法 */
-    MFS_ERR_IO            = -2,  /* 底层块设备读写失败 */
+    MFS_ERR_IO            = -5,  /* 底层块设备读写失败（同 FS_ERR_IO） */
     MFS_ERR_CRC           = -3,  /* 记录 CRC 校验失败或记录未提交 */
-    MFS_ERR_FORMAT        = -4,  /* 未格式化或 Superblock 无效 */
-    MFS_ERR_VERSION       = -5,  /* 版本不兼容 */
+    MFS_ERR_FORMAT        = -101,/* 未格式化或 Superblock 无效 */
+    MFS_ERR_VERSION       = -108,/* 版本不兼容 */
 
-    MFS_ERR_NOENT         = -6,  /* 文件/目录不存在 */
-    MFS_ERR_EXIST         = -7,  /* 已存在 */
-    MFS_ERR_NOTDIR        = -8,  /* 路径中间分量不是目录 */
-    MFS_ERR_ISDIR         = -9,  /* 目标是目录 */
+    MFS_ERR_NOENT         = -2,  /* 文件/目录不存在 */
+    MFS_ERR_EXIST         = -17, /* 已存在 */
+    MFS_ERR_NOTDIR        = -20, /* 路径中间分量不是目录 */
+    MFS_ERR_ISDIR         = -21, /* 目标是目录 */
 
-    MFS_ERR_NOSPC         = -10, /* 空间不足 */
-    MFS_ERR_NOMEM         = -11, /* 句柄耗尽 */
-    MFS_ERR_BUSY          = -12, /* 忙 */
-    MFS_ERR_INVAL         = -13, /* 非法值（如路径格式错误） */
+    MFS_ERR_NOSPC         = -28, /* 空间不足 */
+    MFS_ERR_NOMEM         = -12, /* 句柄耗尽 */
+    MFS_ERR_BUSY          = -103,/* 忙 */
+    MFS_ERR_INVAL         = -22, /* 非法值（如路径格式错误） */
 
-    MFS_ERR_READONLY      = -14, /* 只读挂载 */
-    MFS_ERR_CORRUPT       = -15, /* 元数据损坏 */
-    MFS_ERR_NOTEMPTY      = -16, /* 目录非空 */
-    MFS_ERR_BADF          = -17, /* 句柄无效 */
+    MFS_ERR_READONLY      = -104,/* 只读挂载 */
+    MFS_ERR_CORRUPT       = -84, /* 元数据损坏 */
+    MFS_ERR_NOTEMPTY      = -39, /* 目录非空 */
+    MFS_ERR_BADF          = -9,  /* 句柄无效 */
 
-    MFS_ERR_NOTSUP        = -18, /* 当前版本不支持 */
-    MFS_ERR_TIMEOUT       = -19, /* 超时 */
-    MFS_ERR_STATE         = -20, /* 状态不允许（如未挂载） */
-    MFS_ERR_POWERLOSS     = -21, /* 掉电恢复相关 */
-    MFS_ERR_BADBLOCK      = -22  /* 坏块 */
+    MFS_ERR_NOTSUP        = -100,/* 当前版本不支持 */
+    MFS_ERR_TIMEOUT       = -105,/* 超时 */
+    MFS_ERR_STATE         = -102,/* 状态不允许（如未挂载） */
+    MFS_ERR_POWERLOSS     = -106,/* 掉电恢复相关 */
+    MFS_ERR_BADBLOCK      = -107 /* 坏块 */
 } mfs_error_t;
 
 /*
@@ -294,10 +295,10 @@ struct mfs {
 #define MFS_O_WRONLY        0x0002   /* 只写 */
 #define MFS_O_RDWR          0x0003   /* 读写 */
 
-#define MFS_O_CREAT         0x0004   /* 不存在则创建 */
-#define MFS_O_EXCL          0x0008   /* 与 CREAT 同用，已存在则报错 */
-#define MFS_O_APPEND        0x0010   /* 每次写前定位到文件尾 */
-#define MFS_O_TRUNC         0x0020   /* 打开时清空文件 */
+#define MFS_O_CREAT         0x0100   /* 不存在则创建 */
+#define MFS_O_EXCL          0x0200   /* 与 CREAT 同用，已存在则报错 */
+#define MFS_O_APPEND        0x0800   /* 每次写前定位到文件尾 */
+#define MFS_O_TRUNC         0x0400   /* 打开时清空文件 */
 
 /* Seek 基准 */
 #define MFS_SEEK_SET        0        /* 从文件头开始 */

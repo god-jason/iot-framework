@@ -15,7 +15,7 @@
 
 #include "ros.h"
 #include "command.h"
-#include "vfs.h"
+#include "fs.h"
 
 #include <string.h>
 
@@ -145,7 +145,7 @@ static int cmd_cd(cmd_ctx_t *ctx, const char *args)
     }
     fs_path_abs(ctx->cwd, path, abs, sizeof(abs));
 
-    rc = vfs_isdir(abs);
+    rc = fs_isdir(abs);
     if (rc != 1) {
         cmd_printf(ctx, "cd: %s: %s\n", abs,
                    (rc == 0) ? "not a directory" : fs_strerror(rc));
@@ -167,7 +167,7 @@ static int cmd_cd(cmd_ctx_t *ctx, const char *args)
 /* 递归列出目录内容 */
 static void ls_dir(cmd_ctx_t *ctx, const char *path, uint32_t depth)
 {
-    vfs_dir_t dir;
+    fs_dir_t dir;
     fs_dirent_t ent;
     char child[LS_MAX_CHILD][FS_NAME_MAX + 1];
     uint32_t count = 0U;
@@ -176,14 +176,14 @@ static void ls_dir(cmd_ctx_t *ctx, const char *path, uint32_t depth)
 
     cmd_printf(ctx, "%s:\n", path);
     memset(&dir, 0, sizeof(dir));
-    rc = vfs_opendir(path, &dir);
+    rc = fs_opendir(path, &dir);
     if (rc != FS_OK) {
         cmd_printf(ctx, "ls: %s: %s\n", path, fs_strerror(rc));
         return;
     }
 
     for (;;) {
-        rc = vfs_readdir(&dir, &ent);
+        rc = fs_readdir(&dir, &ent);
         if (rc == 1) {
             break;                       /* 遍历结束 */
         }
@@ -199,7 +199,7 @@ static void ls_dir(cmd_ctx_t *ctx, const char *path, uint32_t depth)
             count++;
         }
     }
-    (void)vfs_closedir(&dir);
+    (void)fs_closedir(&dir);
 
     if (depth >= LS_MAX_DEPTH) {
         return;
@@ -233,7 +233,7 @@ static int cmd_cat(cmd_ctx_t *ctx, const char *args)
     char abuf[CMD_CWD_MAX];
     char *argv[2];
     int argc = cmd_args_split(args, abuf, sizeof(abuf), argv, 2);
-    vfs_file_t f;
+    fs_file_t f;
     const char *path = (argc >= 1) ? argv[0] : NULL;
     char abs[CMD_CWD_MAX];
     uint8_t buf[128];
@@ -248,19 +248,19 @@ static int cmd_cat(cmd_ctx_t *ctx, const char *args)
     fs_path_abs(ctx->cwd, path, abs, sizeof(abs));
 
     memset(&f, 0, sizeof(f));
-    rc = vfs_open(abs, FS_O_RDONLY, &f);
+    rc = fs_open(abs, FS_O_RDONLY, &f);
     if (rc != FS_OK) {
         cmd_printf(ctx, "cat: %s: %s\n", abs, fs_strerror(rc));
         return -1;
     }
 
-    while ((n = vfs_read(&f, buf, sizeof(buf))) > 0) {
+    while ((n = fs_read(&f, buf, sizeof(buf))) > 0) {
         (void)stream_write(out, buf, (uint32_t)n);
     }
     if (n < 0) {
         cmd_printf(ctx, "\ncat: %s\n", fs_strerror(n));
     }
-    (void)vfs_close(&f);
+    (void)fs_close(&f);
     return (n < 0) ? -1 : 0;
 }
 
@@ -279,7 +279,7 @@ static int cmd_mkdir(cmd_ctx_t *ctx, const char *args)
         return -1;
     }
     fs_path_abs(ctx->cwd, path, abs, sizeof(abs));
-    rc = vfs_mkdir(abs);
+    rc = fs_mkdir(abs);
     if (rc != FS_OK) {
         cmd_printf(ctx, "mkdir: %s: %s\n", abs, fs_strerror(rc));
         return -1;
@@ -302,7 +302,7 @@ static int cmd_rm(cmd_ctx_t *ctx, const char *args)
         return -1;
     }
     fs_path_abs(ctx->cwd, path, abs, sizeof(abs));
-    rc = vfs_unlink(abs);
+    rc = fs_unlink(abs);
     if (rc == FS_ERR_ISDIR) {
         cmd_printf(ctx, "rm: %s: is a directory (use rmdir)\n", abs);
         return -1;
@@ -329,7 +329,7 @@ static int cmd_rmdir(cmd_ctx_t *ctx, const char *args)
         return -1;
     }
     fs_path_abs(ctx->cwd, path, abs, sizeof(abs));
-    rc = vfs_rmdir(abs);
+    rc = fs_rmdir(abs);
     if (rc != FS_OK) {
         cmd_printf(ctx, "rmdir: %s: %s\n", abs, fs_strerror(rc));
         return -1;
@@ -353,7 +353,7 @@ static int cmd_stat(cmd_ctx_t *ctx, const char *args)
         return -1;
     }
     fs_path_abs(ctx->cwd, path, abs, sizeof(abs));
-    rc = vfs_stat(abs, &st);
+    rc = fs_stat(abs, &st);
     if (rc != FS_OK) {
         cmd_printf(ctx, "stat: %s: %s\n", abs, fs_strerror(rc));
         return -1;
@@ -376,7 +376,7 @@ static int cmd_df(cmd_ctx_t *ctx, const char *args)
     int rc;
 
     fs_path_abs(ctx->cwd, path, abs, sizeof(abs));
-    rc = vfs_statfs(abs, &st);
+    rc = fs_statfs(abs, &st);
     if (rc != FS_OK) {
         cmd_printf(ctx, "df: %s: %s\n", abs, fs_strerror(rc));
         return -1;
@@ -402,7 +402,7 @@ static int cmd_put(cmd_ctx_t *ctx, const char *args)
     char abuf[CMD_CWD_MAX];
     char *argv[8];
     int argc = cmd_args_split(args, abuf, sizeof(abuf), argv, 8);
-    vfs_file_t f;
+    fs_file_t f;
     char abs[CMD_CWD_MAX];
     uint32_t written = 0U;
     int i;
@@ -415,7 +415,7 @@ static int cmd_put(cmd_ctx_t *ctx, const char *args)
     fs_path_abs(ctx->cwd, argv[0], abs, sizeof(abs));
 
     memset(&f, 0, sizeof(f));
-    rc = vfs_open(abs, FS_O_CREAT | FS_O_TRUNC | FS_O_WRONLY, &f);
+    rc = fs_open(abs, FS_O_CREAT | FS_O_TRUNC | FS_O_WRONLY, &f);
     if (rc != FS_OK) {
         cmd_printf(ctx, "put: %s: %s\n", abs, fs_strerror(rc));
         return -1;
@@ -425,24 +425,24 @@ static int cmd_put(cmd_ctx_t *ctx, const char *args)
         int32_t n;
 
         if (i > 1) {
-            if (vfs_write(&f, " ", 1U) != 1) {
+            if (fs_write(&f, " ", 1U) != 1) {
                 goto write_fail;
             }
             written++;
         }
         len = (uint32_t)strlen(argv[i]);
-        n = vfs_write(&f, argv[i], len);
+        n = fs_write(&f, argv[i], len);
         if (n != (int32_t)len) {
             goto write_fail;
         }
         written += len;
     }
-    (void)vfs_close(&f);
+    (void)fs_close(&f);
     cmd_printf(ctx, "put: %u bytes -> %s\n", (unsigned)written, abs);
     return 0;
 
 write_fail:
-    (void)vfs_close(&f);
+    (void)fs_close(&f);
     cmd_printf(ctx, "put: %s: write failed\n", abs);
     return -1;
 }
@@ -459,7 +459,7 @@ static int cmd_format(cmd_ctx_t *ctx, const char *args)
     if (path == NULL || path[0] == '\0') {
         path = "/";
     }
-    rc = vfs_format(path);
+    rc = fs_format(path);
     if (rc != FS_OK) {
         cmd_printf(ctx, "format: %s: %s\n", path, fs_strerror(rc));
         return -1;
