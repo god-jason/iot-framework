@@ -43,7 +43,10 @@
 #include "servo_cmd.h"
 #include "stepper_cmd.h"
 #include "gateway_cmd.h"
-#include "app_config.h"
+#include "config.h"
+#include "config_vfs.h"
+#include "master_config.h"
+#include "modbus_server_config.h"
 #include "app_fs.h"
 #include "gateway.h"
 #include "master.h"
@@ -64,6 +67,16 @@ static uint64_t s_mem_pool[(APP_MEM_POOL_SIZE + 7U) / 8U];
 
 static hal_uart_t s_uart;                 /* uart0：shell 控制台 */
 static uart_stream_t s_term_stream;       /* uart0 -> stream，交给 app_term */
+
+/* 配置：绑定 VFS JSON 后端并注册配置类型 */
+static int app_config_init(void)
+{
+    (void)config_vfs_init(NULL);
+
+    CFG_REGISTER(MODBUS_SERVER_CFG_KEY, modbus_server_cfg_t, 0x0000U);
+    CFG_REGISTER(MASTER_CFG_KEY, master_cfg_t, 0x0100U);
+    return 0;
+}
 
 /* ------------------------------ 命令注册 ------------------------------ */
 

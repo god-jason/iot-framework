@@ -27,7 +27,11 @@
 #include "motor_cmd.h"
 #include "servo_cmd.h"
 #include "stepper_cmd.h"
-#include "app_config.h"
+#include "boot_kv.h"
+#include "config.h"
+#include "config_fkv.h"
+#include "master_config.h"
+#include "modbus_server_config.h"
 #include "app_device.h"
 #include "app_modbus.h"
 #include "app_term.h"
@@ -51,6 +55,19 @@
 static uint64_t s_mem_pool[(ROS_MEM_HEAP_SIZE + 7U) / 8U];
 
 static uart_stream_t s_term_stream;         /* UART1 -> stream，交给 app_term */
+
+/* 配置：初始化 FKV 后端并注册配置类型 */
+static int app_config_init(void)
+{
+    if (boot_kv_init() != 0) {
+        return -1;
+    }
+    (void)config_fkv_init(boot_kv());
+
+    CFG_REGISTER(MODBUS_SERVER_CFG_KEY, modbus_server_cfg_t, 0x0000U);
+    CFG_REGISTER(MASTER_CFG_KEY, master_cfg_t, 0x0100U);
+    return 0;
+}
 
 /* 命令集中注册：各组件不再隐式注册 */
 static void app_register_commands(void)

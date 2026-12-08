@@ -5,7 +5,7 @@
  * master_config.h - 平台接入配置结构（由 master 组件持有）
  *
  * 配置项以 MASTER_CFG_KEY 注册到 src/config；寄存器地址由应用在
- * app_config.c 中用 CFG_REGISTER 统一分配。master_start() 启动时读取。
+ * app_main.c 的 app_config_init() 中用 CFG_REGISTER 统一分配。master_start() 启动时读取。
  */
 
 #include "struct.h"

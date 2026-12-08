@@ -20,7 +20,7 @@
  *
  * 使用顺序：
  *   master_callbacks_t cbs = { ... };
- *   CFG_REGISTER(MASTER_CFG_KEY, master_cfg_t, <寄存器地址>);  // app_config.c
+ *   CFG_REGISTER(MASTER_CFG_KEY, master_cfg_t, <寄存器地址>);  // app_main.c
  *   master_init(&cbs);            // 保存下行回调
  *   master_start();               // 读取配置并连接/订阅
  *   while (...) {
