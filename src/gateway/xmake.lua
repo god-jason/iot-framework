@@ -13,6 +13,7 @@ ros_object("ros-gateway", {
     scope = "both",
     files = {
         "gateway.c",
+        "gateway_load.c",
         "gateway_master.c",
         "gateway_dev.c",
         "gateway_uplink.c",

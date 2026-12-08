@@ -8,6 +8,14 @@
 #ifndef GATEWAY_CONFIG_H
 #define GATEWAY_CONFIG_H
 
+#include "thing_link.h"
+#include "thing_device.h"
+
+/* ============================== 配置键 ============================== */
+
+#define GATEWAY_CFG_KEY_LINKS       "links"
+#define GATEWAY_CFG_KEY_DEVICES     "devices"
+
 /* ============================== 容量 ============================== */
 
 #ifndef GATEWAY_MAX_LINKS
@@ -46,9 +54,5 @@
 #define GATEWAY_DEFAULT_REPORT 60000U  /* 默认上报周期 ms */
 #define GATEWAY_DEFAULT_TIMEOUT 500U   /* 单事务超时 ms */
 #define GATEWAY_REPORT_MAX_POINTS 20U  /* 单帧最多点数 */
-
-#ifndef GATEWAY_JSON_MAX
-#define GATEWAY_JSON_MAX       4096U   /* 单个 JSON 文件读取上限 */
-#endif
 
 #endif /* GATEWAY_CONFIG_H */

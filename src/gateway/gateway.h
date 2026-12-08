@@ -11,8 +11,10 @@
  *   s_masters : link_id -> gateway_master_t*
  *   s_devices : device_id -> gateway_dev_t*
  *
- * 加载来源：VFS 根目录下的 JSON 文件
- *   links.json / devices.json / <product_id>.json
+ * 加载来源：
+ *   - FS_ENABLE：VFS 根目录下的 JSON 文件
+ *       links.json / devices.json / <product_id>.json
+ *   - 其他：fkv 配置（links / devices 列表，物模型按 pid 作为键）
  */
 
 #ifndef GATEWAY_H
@@ -22,6 +24,7 @@
 #include <stdbool.h>
 
 #include "gateway_config.h"
+#include "gateway_load.h"
 #include "thing.h"
 #include "thing_link.h"
 #include "gateway_master.h"
@@ -52,17 +55,7 @@ void gateway_unload(void);      /* 停止并释放主站、设备、流与模型
 
 /* ============================== 分项加载 ============================== */
 
-/* 链路：每个 link 后续会创建一个主站 */
-int  gateway_load_link(void);
-int  gateway_load_link_json(const char *dir);
-
-/* 物模型：按 devices 中的 product_id 加载并注册 */
-int  gateway_load_model(void);
-int  gateway_load_model_json(const char *dir);
-
-/* 设备：解析后挂载到 link_id 对应的主站 */
-int  gateway_load_devices(void);
-int  gateway_load_devices_json(const char *dir);
+/* 链路 / 物模型 / 设备加载接口见 gateway_load.h */
 
 /* ============================== 全局索引 ============================== */
 

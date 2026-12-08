@@ -1,9 +1,11 @@
-[
-  {
-    "id": "uart-1",
-    "protocol": "modbus",
-    "uart": 1,
-    "baudrate": 9600,
-    "timeout_ms": 500
-  }
-]
+{
+  "links": [
+    {
+      "id": "uart-1",
+      "protocol": "modbus",
+      "uart": 1,
+      "baudrate": 9600,
+      "timeout_ms": 500
+    }
+  ]
+}

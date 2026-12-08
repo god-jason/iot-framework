@@ -259,6 +259,12 @@ uint32_t thing_model_count(void);
 /* 清空注册表（只清条目，不释放模型） */
 void thing_model_reset(void);
 
+/*
+ * 释放并清空注册表中所有模型：对每个已注册模型执行 STRUCT_FREE +
+ * ros_mem_free。仅用于模型由堆分配的场景（gateway 加载的模型池）。
+ */
+void thing_model_free_all(void);
+
 
 #ifdef __cplusplus
 }

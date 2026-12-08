@@ -58,6 +58,12 @@ extern const st_enum_t link_protocol_enum;
 STRUCT_DEFINE(link_t, LINK_FIELDS)
 #undef LINK_FIELDS
 
+/* 连接数组（配置文件 links 段）*/
+#define LINKS_FIELDS(X) \
+    X(vec_obj, links, link_t)
+STRUCT_DEFINE(links_t, LINKS_FIELDS)
+#undef LINKS_FIELDS
+
 #ifdef __cplusplus
 }
 #endif

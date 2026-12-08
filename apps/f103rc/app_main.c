@@ -66,6 +66,10 @@ static int app_config_init(void)
 
     CFG_REGISTER(MODBUS_SERVER_CFG_KEY, modbus_server_cfg_t, 0x0000U);
     CFG_REGISTER(MASTER_CFG_KEY, master_cfg_t, 0x0100U);
+    CFG_REGISTER(GATEWAY_CFG_KEY_LINKS, links_t, 0x0200U);
+    CFG_REGISTER(GATEWAY_CFG_KEY_DEVICES, devices_t, 0x0300U);
+    /* 物模型不在此注册：网关按设备 product_id 依次注册 thing_model_t
+     * （key = pid，寄存器地址 0xF000、0xF100、0xF200 ...） */
     return 0;
 }
 

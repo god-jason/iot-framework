@@ -5,6 +5,7 @@
 #include "thing.h"
 
 #include "map.h"
+#include "ros.h"
 #include "strings.h"
 #include "struct_flatten.h"
 #ifdef FS_ENABLE
@@ -205,4 +206,24 @@ void thing_model_reset(void)
     if (s_models_ready) {
         map_clear(&s_models);
     }
+}
+
+void thing_model_free_all(void)
+{
+    map_iter_t it;
+    map_item_t item;
+
+    if (!s_models_ready) {
+        return;
+    }
+    map_iter_begin(&s_models, &it);
+    while (map_iter_next(&it, &item)) {
+        thing_model_t *m = (thing_model_t *)item.value;
+
+        if (m != NULL) {
+            STRUCT_FREE(thing_model_t, m);
+            ros_mem_free(m);
+        }
+    }
+    map_clear(&s_models);
 }
