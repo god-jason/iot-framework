@@ -44,9 +44,9 @@
 #include "uart_stream.h"
 #include "version.h"
 
-/* 内核内存池：大小取 xmake 中的 ROS_MEM_HEAP_SIZE（F1 默认 7168） */
+/* 内核内存池：大小取 xmake 中的 ROS_MEM_HEAP_SIZE（F1 默认 12288） */
 #ifndef ROS_MEM_HEAP_SIZE
-#define ROS_MEM_HEAP_SIZE (7U * 1024U)
+#define ROS_MEM_HEAP_SIZE (12U * 1024U)
 #endif
 static uint64_t s_mem_pool[(ROS_MEM_HEAP_SIZE + 7U) / 8U];
 

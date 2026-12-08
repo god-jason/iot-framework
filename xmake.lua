@@ -261,7 +261,7 @@ local function ros_cross_defines(extra)
         add_defines("ROS_USE_TRACE=0")
         -- F1 的 tickless 仍为 WFI 占位（未做 LPTIM 补偿），先关闭避免 tick 失真
         add_defines("ROS_USE_TICKLESS=0")
-        add_defines("ROS_MEM_HEAP_SIZE=7168")
+        add_defines("ROS_MEM_HEAP_SIZE=12288")
         add_defines("ML307_NET_MAX_SOCKETS=1", "ML307_NET_RX_MAX=256")
         add_defines("NET_STREAM_TX_MAX=64", "NET_STREAM_RX_MAX=64")
         -- F1 堆紧张：调度器任务表只需 3 个槽位，减半降低堆占用
