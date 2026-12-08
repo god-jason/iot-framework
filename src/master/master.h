@@ -24,7 +24,7 @@
  *   master_init(&cbs);            // 保存下行回调
  *   master_start();               // 读取配置并连接/订阅
  *   while (...) {
- *       master_tick(200);          // 收发 + 断线重连 + 心跳
+ *       master_tick();             // 收发 + 断线重连 + 心跳
  *   }
  *   master_stop();
  *
@@ -64,6 +64,11 @@ extern "C" {
  */
 #ifndef MASTER_CONNECT_TIMEOUT_MS
 #define MASTER_CONNECT_TIMEOUT_MS  20000U
+#endif
+
+/* master_tick() 单次等待入站报文的时长（毫秒，编译期可覆盖） */
+#ifndef MASTER_TICK_TIMEOUT_MS
+#define MASTER_TICK_TIMEOUT_MS     20U
 #endif
 
 #define MASTER_HOST_MAX        64U     /* 域名 / IP 缓冲长度 */
@@ -129,11 +134,11 @@ void master_stop(void);
 /*
  * 推进一次收发。
  *   - 未连接：按指数退避自动重连（MASTER_RETRY_MIN_MS 起逐次翻倍，
- *     MASTER_RETRY_MAX_MS 封顶；退避期间返回 NET_ERR_CLOSED）；
+ *     MASTER_RETRY_MAX_MS 封顶；退避期间直接返回）；
  *   - 已连接：处理入站报文 + 心跳；检测到掉线时置为未连接并重新退避。
- * timeout_ms 为等待入站报文的时长。返回 NET_* 或 0。
+ * 单次等待入站报文的时长由 MASTER_TICK_TIMEOUT_MS 决定（默认 20ms）。
  */
-int  master_tick(uint32_t timeout_ms);
+void master_tick(void);
 
 bool master_is_online(void);
 bool master_is_inited(void);

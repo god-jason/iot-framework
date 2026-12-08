@@ -439,14 +439,14 @@ const char *master_model_id(void)
     return s_m.model_id;
 }
 
-int master_tick(uint32_t timeout_ms)
+void master_tick(void)
 {
     uint32_t now;
     uint32_t keepalive_ms;
     int rc;
 
     if (!s_m.inited) {
-        return NET_ERR_PARAM;
+        return;
     }
 
     if (!s_m.online) {
@@ -455,7 +455,7 @@ int master_tick(uint32_t timeout_ms)
         now = ros_tick_get();
         if (s_m.last_attempt != 0U &&
             (uint32_t)(now - s_m.last_attempt) < s_m.retry_ms) {
-            return NET_ERR_CLOSED;      /* 重连退避中 */
+            return;                     /* 重连退避中 */
         }
         rc = master_start();
         if (rc != NET_OK) {
@@ -468,20 +468,20 @@ int master_tick(uint32_t timeout_ms)
             s_m.last_attempt = ros_tick_get();
             LOG_W("master", "connect failed (%d), retry in %u ms", rc,
                   (unsigned)retry);
-            return rc;
+            return;
         }
         LOG_I("master", "online: %s:%u id=%s", s_m.host, (unsigned)s_m.port,
               s_m.device_id);
     }
 
-    rc = mqtt_poll(&s_m.mqtt, timeout_ms);
+    rc = mqtt_poll(&s_m.mqtt, MASTER_TICK_TIMEOUT_MS);
     if (rc == NET_ERR_CLOSED || rc == NET_ERR_IO) {
         s_m.online = false;
         s_m.retry_ms = MASTER_RETRY_MIN_MS;
         s_m.last_attempt = ros_tick_get();
         LOG_W("master", "offline (%d), retry in %u ms", rc,
               (unsigned)MASTER_RETRY_MIN_MS);
-        return rc;
+        return;
     }
 
     keepalive_ms = (uint32_t)s_m.keepalive_s * 1000U / 2U;
@@ -490,7 +490,6 @@ int master_tick(uint32_t timeout_ms)
         s_m.last_ping = now;
         (void)mqtt_ping(&s_m.mqtt);
     }
-    return rc;
 }
 
 /* ============================================================================

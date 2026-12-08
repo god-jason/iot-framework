@@ -125,12 +125,9 @@ void app_main(void *arg)
 
     /* app 任务兼作 Modbus 从站、终端与平台收发循环 */
     for (;;) {
-        (void)modbus_server_default_tick();
-        (void)master_tick(20U);
-        if (!terminal_default_tick()) {
-            ros_stop();
-            break;
-        }
+        modbus_server_default_tick();
+        master_tick();
+        terminal_default_tick();
         ros_sleep_ms(1U);
     }
 }

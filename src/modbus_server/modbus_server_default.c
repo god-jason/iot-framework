@@ -141,12 +141,12 @@ int modbus_server_default_start(void)
     return 0;
 }
 
-int modbus_server_default_tick(void)
+void modbus_server_default_tick(void)
 {
     if (!s_default.started || s_default.srv == NULL) {
-        return MODBUS_ERR_PARAM;
+        return;
     }
-    return modbus_server_tick(s_default.srv);
+    (void)modbus_server_tick(s_default.srv);
 }
 
 void modbus_server_default_stop(void)

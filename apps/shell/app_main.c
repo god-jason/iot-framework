@@ -182,13 +182,12 @@ void app_main(void *arg)
      * 任务保持存活，ps 里也能看到文件系统/终端等初始化期的堆占用 */
     for (;;) {
         /* Modbus 从站：收包/处理/应答（本循环驱动，不再另建任务） */
-        (void)modbus_server_default_tick();
-        /* 平台收发：心跳/下行/重连；等待时长决定从站响应延迟，取 20ms */
-        (void)master_tick(20U);
-        if (!terminal_default_tick()) {
-            ros_stop();
-            break;
-        }
+        modbus_server_default_tick();
+        /* 平台收发：心跳/下行/重连 */
+        master_tick();
+        /* 终端：读输入、执行命令、驱动异步 job */
+        terminal_default_tick();
+        
         ros_sleep_ms(1U);
     }
 }

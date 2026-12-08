@@ -38,10 +38,9 @@ int  modbus_server_default_start(void);
 
 /*
  * 驱动一次收发（收字节 -> 帧间静默判帧 -> 处理 -> 应答）。
- * 返回 0 无完整帧或已处理；MODBUS_ERR_TRANSPORT 读/写失败；
- * MODBUS_ERR_PARAM 未 start 或实例不可用。
+ * 未 start 或实例不可用时为空操作。
  */
-int  modbus_server_default_tick(void);
+void modbus_server_default_tick(void);
 
 /* 停止接收任务、销毁实例并关闭 UART（可重复调用，配置保留） */
 void modbus_server_default_stop(void);

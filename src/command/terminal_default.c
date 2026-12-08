@@ -7,6 +7,7 @@
 
 #include "terminal_default.h"
 
+#include "ros.h"
 #include "terminal.h"
 
 static terminal_t s_term;
@@ -27,12 +28,14 @@ int terminal_default_init(stream_t *io)
     return 0;
 }
 
-bool terminal_default_tick(void)
+void terminal_default_tick(void)
 {
     if (!s_inited) {
-        return true;                        /* 未初始化：空操作 */
+        return;                             /* 未初始化：空操作 */
     }
-    return terminal_tick(&s_term);
+    if (!terminal_tick(&s_term)) {
+        ros_stop();                         /* exit / 输入关闭：停止调度器 */
+    }
 }
 
 void terminal_default_deinit(void)

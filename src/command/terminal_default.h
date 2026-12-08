@@ -25,10 +25,10 @@ int terminal_default_init(stream_t *io);
 
 /*
  * 驱动一帧：非阻塞读输入、执行命令并驱动异步 job。
- * 返回 false 表示终端已停止（exit / terminal_stop）或输入关闭；
- * 未初始化时返回 true（空操作）。
+ * 终端停止（exit / terminal_stop）或输入关闭时停止调度器。
+ * 未初始化时为空操作。
  */
-bool terminal_default_tick(void);
+void terminal_default_tick(void);
 
 /* 清理默认终端：停止所有 job，不关闭流；可重复调用 */
 void terminal_default_deinit(void);
