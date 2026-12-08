@@ -8,9 +8,11 @@
  *   4. 配置（KV）-> Modbus RTU 从站（modbus_server_default）+ 协议注册
  *   5. 网关：gateway_start()（加载 link/device/model 并周期采集）
  *   6. UART1 终端（stream_t 驱动）-> ML307 模组（at 引擎 + PDP）
- *   7. 主循环：驱动 Modbus 从站 tick
+ *   7. 平台接入：master_init(NULL)，主循环 master_tick（自动重连）
+ *   8. 主循环：驱动 Modbus 从站 tick 与平台收发
  *
- * 平台接入：本固件未编入 src/mqtt，master 只做参数校验（不建链）。
+ * 平台 MQTT 由 ML307 后端提供（modules/ml307/ml307_mqtt.c 实现 mqtt_* 接口），
+ * 因此不需要链接 src/mqtt。
  */
 
 #include "hal.h"
@@ -33,9 +35,9 @@
 #include "banner.h"
 #include "gateway.h"
 #include "log.h"
-#include "master_config.h"
+#include "master.h"
 #include "mem.h"
-#include "ml307_cmd.h"
+#include "ml307.h"
 #include "modbus_protocol.h"
 #include "modbus_server_default.h"
 #include "ros.h"
@@ -61,24 +63,6 @@ static void app_register_commands(void)
     motor_cmd_register();               /* motor */
     servo_cmd_register();               /* servo */
     stepper_cmd_register();             /* stepper */
-}
-
-/* 平台参数校验（本固件未编入 net/mqtt，仅打印） */
-static void app_master_check(void)
-{
-    const master_cfg_t *cfg = app_config_master();
-
-    if (cfg == NULL) {
-        LOG_E("master", "config not ready");
-        return;
-    }
-    if (cfg->host[0] == '\0' || cfg->device_id[0] == '\0') {
-        LOG_W("master", "host/device_id empty, platform disabled");
-        return;
-    }
-    LOG_I("master", "platform %s:%u id=%s keepalive=%u (link reserved)",
-          cfg->host, (unsigned)cfg->port, cfg->device_id,
-          (unsigned)cfg->keepalive_s);
 }
 
 void app_main(void *arg)
@@ -115,17 +99,18 @@ void app_main(void *arg)
         ros_printf("term: init failed\n");
     }
 
-    /* ML307：与 f407ve 相同的初始化方式（AT 引擎 + PDP），失败不影响本地功能 */
-    ml307_cmd_set_uart(app_uart_ml307());
-    if (ml307_cmd_ensure() != 0) {
-        LOG_W("ml307", "4G link not ready");
+    /* ML307：与 f407ve 相同的初始化方式（AT 引擎 + PDP），失败只跑本地功能 */
+    ml307_set_uart(app_uart_ml307());
+    if (ml307_ensure() != 0) {
+        LOG_W("master", "4G link not ready, platform disabled");
+    } else {
+        (void)master_init(NULL);        /* 首连与重连都在 master_tick 内 */
     }
 
-    app_master_check();
-
-    /* app 任务兼作 Modbus 从站驱动循环（不再另建任务） */
+    /* app 任务兼作 Modbus 从站与平台收发循环 */
     for (;;) {
         (void)modbus_server_default_tick();
-        ros_sleep_ms(10U);
+        (void)master_tick(20U);
+        ros_sleep_ms(1U);
     }
 }

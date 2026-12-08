@@ -5,11 +5,20 @@
 #include "at_urc.h"
 #include "hal_def.h"
 #include "datetime.h"
+#include "net.h"
 
 #include <stdlib.h>
 
+#define ML307_RX_BUF_SIZE       128U    /* 单次从模组串口泵取的字节数 */
+#define ML307_LINE_BUF_SIZE     768U    /* AT 行缓冲：需容纳 MQTT 下行 JSON */
+
 static ml307_state_t s_state = ML307_STATE_OFF;
 static bool s_connected = false;
+
+static bool s_at_ready;
+static hal_uart_t *s_uart;
+static uint8_t s_rx_buf[ML307_RX_BUF_SIZE];
+static char s_line_buf[ML307_LINE_BUF_SIZE];
 
 /* 从响应中提取一段连续数字（最少 min_digits 位） */
 static int extract_digits(const char *resp, char *out, uint32_t size, uint32_t min_digits)
@@ -97,6 +106,125 @@ int ml307_reset(void)
 int ml307_process(void)
 {
     return at_process();
+}
+
+void ml307_set_uart(hal_uart_t *uart)
+{
+    s_uart = uart;
+}
+
+/* 首次使用时初始化 AT 引擎、模组握手与 net 后端 */
+int ml307_ensure(void)
+{
+    at_config_t cfg;
+
+    if (s_at_ready) {
+        return 0;
+    }
+    if (s_uart == NULL) {
+        ros_puts("ml307: uart not configured");
+        return -1;
+    }
+    ros_puts("ml307: init uart");
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.uart = s_uart;
+    cfg.rx_buffer = s_rx_buf;
+    cfg.rx_buffer_size = (uint32_t)sizeof(s_rx_buf);
+    cfg.line_buffer = s_line_buf;
+    cfg.line_buffer_size = (uint32_t)sizeof(s_line_buf);
+    cfg.default_timeout = 500U;
+    cfg.default_retry = 0U;
+    cfg.echo_enabled = 0U;
+    if (ml307_init(&cfg) != 0) {
+        ros_puts("ml307: init failed");
+        return -1;
+    }
+    /*
+     * MCU 启动远快于模组：模组上电后需要数秒才能响应 AT。
+     * 这里最多等待约 10s（20 次 × 500ms），避免开机后第一命令直接失败。
+     */
+    {
+        int tries;
+
+        for (tries = 0; tries < 20; tries++) {
+            if (ml307_start() == 0) {
+                break;
+            }
+            if (tries == 0) {
+                ros_puts("ml307: waiting for module boot...");
+            }
+            ros_sleep_ms(500U);
+        }
+        if (tries >= 20) {
+            ros_puts("ml307: no AT response");
+            return -1;
+        }
+    }
+    ros_puts("ml307: ready");
+    /*
+     * 确保射频功能开启，并打印 SIM 状态，便于定位“无信号/未注册”。
+     * CFUN=1 失败通常表示模组已在全功能模式，忽略即可。
+     */
+    (void)at_exec("AT+CFUN=1", 5000);
+    (void)at_exec("AT+CPIN?", 3000);
+    if (at_get_response() != NULL) {
+        ros_printf("ml307: cpin=%s\n", at_get_response());
+    }
+
+    /*
+     * 等待蜂窝网络注册：模组刚上电时通常需要数秒到数十秒。
+     * 未注册时 CGACT 必然失败，先等再激活 PDP。
+     */
+    {
+        int registered = 0;
+        int i;
+
+        for (i = 0; i < 60; i++) {
+            int16_t csq = 0;
+
+            if (ml307_network_is_registered()) {
+                registered = 1;
+                break;
+            }
+            if ((i % 5) == 4) {
+                (void)ml307_get_csq(&csq, NULL);
+                ros_printf("ml307: waiting registration (csq=%d)...\n",
+                           (int)csq);
+            }
+            ros_sleep_ms(1000U);
+        }
+        (void)at_exec("AT+COPS?", 3000);
+        if (at_get_response() != NULL) {
+            ros_printf("ml307: cops=%s\n", at_get_response());
+        }
+        if (!registered) {
+            ros_puts("ml307: network not registered (check SIM/antenna)");
+        }
+    }
+
+    /* 激活 PDP；模组可能已激活而返回错误，忽略继续 */
+    {
+        int pdp = -1;
+        char ip[48];
+        int16_t csq = 0;
+        int16_t ber = 0;
+
+        (void)ml307_set_apn("CMNET", NULL, NULL);
+        pdp = ml307_network_connect(NULL);
+        (void)ml307_get_csq(&csq, &ber);
+        if (ml307_get_ip(ip, sizeof(ip)) != 0) {
+            ip[0] = '\0';
+        }
+        ros_printf("ml307: pdp=%d reg=%d csq=%d ip=%s\n", pdp,
+                   ml307_network_is_registered() ? 1 : 0, (int)csq,
+                   (ip[0] != '\0') ? ip : "n/a");
+    }
+    if (net_init() != NET_OK) {
+        ros_puts("net: init failed");
+        return -1;
+    }
+    s_at_ready = true;
+    return 0;
 }
 
 ml307_state_t ml307_get_state(void)

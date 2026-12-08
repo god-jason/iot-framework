@@ -42,7 +42,7 @@
 #include "log.h"
 #include "master.h"
 #include "mem.h"
-#include "ml307_cmd.h"
+#include "ml307.h"
 #include "modbus_protocol.h"
 #include "modbus_server_default.h"
 #include "uart_stream.h"
@@ -111,8 +111,8 @@ void app_main(void *arg)
     }
 
     /* ML307：AT 引擎 + PDP；失败只跑本地功能 */
-    ml307_cmd_set_uart(board_uart2());
-    if (ml307_cmd_ensure() != 0) {
+    ml307_set_uart(board_uart2());
+    if (ml307_ensure() != 0) {
         LOG_W("master", "4G link not ready, platform disabled");
     } else {
         (void)master_init(NULL);        /* 首连与重连都在 master_tick 内 */

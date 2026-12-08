@@ -1,7 +1,7 @@
 /*
  * ml307_cmd.c - ML307(4G) 模组命令
  *
- * 由应用通过 ml307_cmd_set_uart() 绑定串口后，命令首次执行时惰性初始化
+ * 由应用通过 ml307_set_uart() 绑定串口后，命令首次执行时惰性初始化
  * AT 引擎、模组握手与 net 后端。
  *
  * 默认不注册命令；需要时由应用显式调用 ml307_cmd_register()。
@@ -20,9 +20,6 @@
 
 #include <string.h>
 
-#define ML307_RX_BUF_SIZE       128U    /* 单次从模组串口泵取的字节数 */
-#define ML307_LINE_BUF_SIZE     768U    /* AT 行缓冲：需容纳 MQTT 下行 JSON */
-
 #define DEMO_MQTT_HOST          "broker.emqx.io"
 #define DEMO_MQTT_PORT          1883U
 #define DEMO_MQTT_TOPIC         "robotos/f407ve/status"
@@ -33,132 +30,7 @@
 #define DEMO_TCP_PORT           80U
 #define DEMO_PING_HOST          "www.baidu.com"
 
-static bool s_at_ready;
-static hal_uart_t *s_uart;
-static uint8_t s_rx_buf[ML307_RX_BUF_SIZE];
-static char s_line_buf[ML307_LINE_BUF_SIZE];
 static mqtt_client_t s_mqtt;
-
-/* ------------------------------------------------------------------ 初始化 */
-
-void ml307_cmd_set_uart(hal_uart_t *uart)
-{
-    s_uart = uart;
-}
-
-/* 首次使用时初始化 AT 引擎、模组握手与 net 后端 */
-int ml307_cmd_ensure(void)
-{
-    at_config_t cfg;
-
-    if (s_at_ready) {
-        return 0;
-    }
-    if (s_uart == NULL) {
-        ros_puts("ml307: uart not configured");
-        return -1;
-    }
-    ros_puts("ml307: init uart");
-    memset(&cfg, 0, sizeof(cfg));
-    cfg.uart = s_uart;
-    cfg.rx_buffer = s_rx_buf;
-    cfg.rx_buffer_size = (uint32_t)sizeof(s_rx_buf);
-    cfg.line_buffer = s_line_buf;
-    cfg.line_buffer_size = (uint32_t)sizeof(s_line_buf);
-    cfg.default_timeout = 500U;
-    cfg.default_retry = 0U;
-    cfg.echo_enabled = 0U;
-    if (ml307_init(&cfg) != 0) {
-        ros_puts("ml307: init failed");
-        return -1;
-    }
-    /*
-     * MCU 启动远快于模组：模组上电后需要数秒才能响应 AT。
-     * 这里最多等待约 10s（20 次 × 500ms），避免开机后第一命令直接失败。
-     */
-    {
-        int tries;
-
-        for (tries = 0; tries < 20; tries++) {
-            if (ml307_start() == 0) {
-                break;
-            }
-            if (tries == 0) {
-                ros_puts("ml307: waiting for module boot...");
-            }
-            ros_sleep_ms(500U);
-        }
-        if (tries >= 20) {
-            ros_puts("ml307: no AT response");
-            return -1;
-        }
-    }
-    ros_puts("ml307: ready");
-    /*
-     * 确保射频功能开启，并打印 SIM 状态，便于定位“无信号/未注册”。
-     * CFUN=1 失败通常表示模组已在全功能模式，忽略即可。
-     */
-    (void)at_exec("AT+CFUN=1", 5000);
-    (void)at_exec("AT+CPIN?", 3000);
-    if (at_get_response() != NULL) {
-        ros_printf("ml307: cpin=%s\n", at_get_response());
-    }
-
-    /*
-     * 等待蜂窝网络注册：模组刚上电时通常需要数秒到数十秒。
-     * 未注册时 CGACT 必然失败，先等再激活 PDP。
-     */
-    {
-        int registered = 0;
-        int i;
-
-        for (i = 0; i < 60; i++) {
-            int16_t csq = 0;
-
-            if (ml307_network_is_registered()) {
-                registered = 1;
-                break;
-            }
-            if ((i % 5) == 4) {
-                (void)ml307_get_csq(&csq, NULL);
-                ros_printf("ml307: waiting registration (csq=%d)...\n",
-                           (int)csq);
-            }
-            ros_sleep_ms(1000U);
-        }
-        (void)at_exec("AT+COPS?", 3000);
-        if (at_get_response() != NULL) {
-            ros_printf("ml307: cops=%s\n", at_get_response());
-        }
-        if (!registered) {
-            ros_puts("ml307: network not registered (check SIM/antenna)");
-        }
-    }
-
-    /* 激活 PDP；模组可能已激活而返回错误，忽略继续 */
-    {
-        int pdp = -1;
-        char ip[48];
-        int16_t csq = 0;
-        int16_t ber = 0;
-
-        (void)ml307_set_apn("CMNET", NULL, NULL);
-        pdp = ml307_network_connect(NULL);
-        (void)ml307_get_csq(&csq, &ber);
-        if (ml307_get_ip(ip, sizeof(ip)) != 0) {
-            ip[0] = '\0';
-        }
-        ros_printf("ml307: pdp=%d reg=%d csq=%d ip=%s\n", pdp,
-                   ml307_network_is_registered() ? 1 : 0, (int)csq,
-                   (ip[0] != '\0') ? ip : "n/a");
-    }
-    if (net_init() != NET_OK) {
-        ros_puts("net: init failed");
-        return -1;
-    }
-    s_at_ready = true;
-    return 0;
-}
 
 /* ------------------------------------------------------------- SIM 与信号 */
 
@@ -358,7 +230,7 @@ static int cmd_all(cmd_ctx_t *ctx, const char *args)
 {
     (void)ctx;
     (void)args;
-    if (ml307_cmd_ensure() != 0) {
+    if (ml307_ensure() != 0) {
         return -1;
     }
     (void)run_sim();
@@ -374,7 +246,7 @@ static int cmd_sim(cmd_ctx_t *ctx, const char *args)
 {
     (void)ctx;
     (void)args;
-    if (ml307_cmd_ensure() != 0) {
+    if (ml307_ensure() != 0) {
         return -1;
     }
     return run_sim();
@@ -388,7 +260,7 @@ static int cmd_http(cmd_ctx_t *ctx, const char *args)
     const char *url = (argc >= 1) ? argv[0] : NULL;
 
     (void)ctx;
-    if (ml307_cmd_ensure() != 0) {
+    if (ml307_ensure() != 0) {
         return -1;
     }
     return run_http((url != NULL && url[0] != '\0') ? url : DEMO_HTTP_URL);
@@ -403,7 +275,7 @@ static int cmd_net(cmd_ctx_t *ctx, const char *args)
     uint32_t port = 0U;
 
     (void)ctx;
-    if (ml307_cmd_ensure() != 0) {
+    if (ml307_ensure() != 0) {
         return -1;
     }
     (void)cmd_arg_uint((argc >= 2) ? argv[1] : NULL, &port);
@@ -425,7 +297,7 @@ static int cmd_mqtt(cmd_ctx_t *ctx, const char *args)
     uint32_t port = 0U;
 
     (void)ctx;
-    if (ml307_cmd_ensure() != 0) {
+    if (ml307_ensure() != 0) {
         return -1;
     }
     (void)cmd_arg_uint((argc >= 2) ? argv[1] : NULL, &port);
@@ -447,7 +319,7 @@ static int cmd_ntp(cmd_ctx_t *ctx, const char *args)
     const char *server = (argc >= 1) ? argv[0] : NULL;
     uint32_t ts = 0U;
 
-    if (ml307_cmd_ensure() != 0) {
+    if (ml307_ensure() != 0) {
         return -1;
     }
     if (ml307_get_ntp_time(server, &ts) != 0) {

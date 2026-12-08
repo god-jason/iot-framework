@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include "at.h"
+#include "hal_uart.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -63,6 +64,16 @@ int ml307_start(void);
 int ml307_stop(void);
 int ml307_reset(void);
 int ml307_process(void);
+
+/* 绑定模组串口（如 board_uart2()）；不访问硬件 */
+void ml307_set_uart(hal_uart_t *uart);
+
+/*
+ * 惰性初始化 AT 引擎 / 模组握手 / PDP / net 后端。
+ * 其它模块（如 master）在访问网络前应先调用本函数；已初始化时直接返回 0。
+ * 返回 0 成功；-1 失败（含未绑定串口）。
+ */
+int ml307_ensure(void);
 
 int ml307_get_imei(char *buffer, uint32_t size);
 int ml307_get_iccid(char *buffer, uint32_t size);
