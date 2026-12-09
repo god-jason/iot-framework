@@ -391,6 +391,30 @@ static int term_tick_jobs(terminal_t *term)
 /* 单次 tick 最多消化的输入字节数（防止一个 tick 里无限循环） */
 #define TERMINAL_TICK_READ_MAX   512U
 
+/* 单次读取的块大小：减少逐字节 stream_read / HAL 调用 */
+#define TERMINAL_READ_CHUNK      64U
+
+/* 处理一个输入字节；返回 false 表示终端已停止（exit），应结束本帧 */
+static bool term_feed_byte(terminal_t *term, unsigned char ch)
+{
+    term->prompt_shown = false;
+    if (ch == '\n' || ch == '\r') {
+        term->line[term->line_len] = '\0';
+        (void)terminal_exec_line(term, term->line);
+        term->line_len = 0U;
+        return term->running;
+    }
+    if (ch == '\b' || ch == 0x7FU) {
+        /* 退格：回删已输入的最后一个字符（回显由输入层负责） */
+        if (term->line_len > 0U) {
+            term->line_len--;
+        }
+    } else if (term->line_len + 1U < sizeof(term->line)) {
+        term->line[term->line_len++] = (char)ch;
+    }
+    return true;
+}
+
 /*
  * terminal_tick - 协作式一帧
  *
@@ -416,10 +440,14 @@ bool terminal_tick(terminal_t *term)
     /* 1) 驱动全部异步 job */
     (void)term_tick_jobs(term);
 
-    /* 2) 尽量读完当前可用数据 → 逐行执行（支持一次输入多行脚本） */
-    while (budget-- > 0U) {
-        unsigned char ch;
-        int r = stream_read(term->in, &ch, 1U, 0U);
+    /* 2) 尽量读完当前可用数据 → 逐行执行（支持一次输入多行脚本）。
+     *    一次读一块而不是逐字节读，避免每个字节都进一次 stream/HAL 调用。 */
+    while (budget > 0U) {
+        unsigned char chunk[TERMINAL_READ_CHUNK];
+        uint32_t want = (budget < sizeof(chunk)) ? budget
+                                                 : (uint32_t)sizeof(chunk);
+        int r = stream_read(term->in, chunk, want, 0U);
+        int i;
 
         if (r == 0) {
             break;                     /* 暂无数据 */
@@ -428,23 +456,14 @@ bool terminal_tick(terminal_t *term)
             eof = true;                /* 输入关闭 */
             break;
         }
-        term->prompt_shown = false;
-        if (ch == '\n' || ch == '\r') {
-            term->line[term->line_len] = '\0';
-            (void)terminal_exec_line(term, term->line);
-            term->line_len = 0U;
-            if (!term->running) {
-                break;                 /* exit：停止后续行 */
+        budget -= (uint32_t)r;
+        for (i = 0; i < r; i++) {
+            if (!term_feed_byte(term, chunk[i])) {
+                break;                 /* exit：停止后续字节 */
             }
-        } else if (ch != '\r') {
-            if (ch == '\b' || ch == 0x7FU) {
-                /* 退格：回删已输入的最后一个字符（回显由输入层负责） */
-                if (term->line_len > 0U) {
-                    term->line_len--;
-                }
-            } else if (term->line_len + 1U < sizeof(term->line)) {
-                term->line[term->line_len++] = (char)ch;
-            }
+        }
+        if (!term->running) {
+            break;
         }
     }
 

@@ -63,6 +63,10 @@ int gateway_master_detach(gateway_master_t *m, const char *dev_id);
 int gateway_master_poll(gateway_master_t *m, const char *dev_id);
 int gateway_master_poll_all(gateway_master_t *m);
 
+/* 直接按设备指针轮询（调用方已持有设备时使用，免去按 id 再线性查找） */
+struct gateway_device;
+int gateway_master_poll_dev(gateway_master_t *m, struct gateway_device *dev);
+
 /* 单属性读写：按物模型 key 定位寄存器并更新设备值表 */
 int gateway_master_read(gateway_master_t *m, const char *dev_id,
                         const char *key, var_t *value);

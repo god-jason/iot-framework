@@ -37,13 +37,15 @@
 extern int g_log_level;
 
 /*
- * 核心输出宏：tag 必须是字符串字面量（或字符串宏），
- * 在编译期与格式串拼接，减少运行时开销。
+ * 一条日志：先格式化到行缓冲，再通过 ros_puts 一次性写出（换行由
+ * ros_puts 追加）。相比旧实现（正文一次 printf + 换行一次 printf），
+ * 减少一次格式化与一次 IO/flush；tag 必须仍是字符串字面量或字符串宏。
  */
+void log_printf(const char *fmt, ...);
+
 #define LOG_OUTPUT(level, tag, ...)                        \
     do {                                                   \
-        ros_printf("[" level "][" tag "] " __VA_ARGS__);   \
-        ros_printf("\r\n");                                \
+        log_printf("[" level "][" tag "] " __VA_ARGS__);   \
     } while (0)
 
 #define LOG_D(tag, ...)                                \

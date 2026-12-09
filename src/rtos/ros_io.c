@@ -5,8 +5,8 @@
  *   当前任务绑定的 io → 全局默认 io（平台在 ros_init 中初始化）
  *   → 内置 null io（丢弃输出、无输入）。
  *
- * 读写/格式化等具体实现已迁到 src/stream/stream.c（stream_* 系列）；
- * 本文件只保留 stdio 选择逻辑与两个变参薄封装。
+ * 读写与格式化主体在 src/stream/stream.c（stream_* 系列）；
+ * 本文件保留 stdio 选择逻辑，以及 ros_printf / ros_scanf 两个变参薄封装。
  */
 
 #include "ros_io.h"
@@ -91,4 +91,29 @@ int ros_stdio_set(stream_t *io)
 stream_t *ros_io_null(void)
 {
     return &s_null_io;
+}
+
+/* ============================== stdio 风格变参封装 ============================== */
+
+/* 固定使用 ros_stdio()（当前任务 stdio，未绑定则默认），转发到 stream 变参实现 */
+int ros_printf(const char *fmt, ...)
+{
+    va_list ap;
+    int n;
+
+    va_start(ap, fmt);
+    n = stream_vprintf(ros_stdio(), fmt, ap);
+    va_end(ap);
+    return n;
+}
+
+int ros_scanf(const char *fmt, ...)
+{
+    va_list ap;
+    int n;
+
+    va_start(ap, fmt);
+    n = stream_vscanf(ros_stdio(), fmt, ap);
+    va_end(ap);
+    return n;
 }

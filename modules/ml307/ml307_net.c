@@ -41,7 +41,8 @@ typedef struct {
     bool used;
     bool connected;
     uint8_t rx[ML307_NET_RX_MAX];
-    uint32_t rx_len;
+    uint32_t rx_len;       /* 环形缓冲中已就绪字节数 */
+    uint32_t rx_head;      /* 环形缓冲读下标 */
     uint32_t rx_dropped;   /* 接收缓冲满时被丢弃的字节数（可观测） */
 } ml307_net_socket_t;
 
@@ -170,8 +171,19 @@ static void ml307_net_urc(const char *line, uint32_t len, void *user)
             s->rx_dropped += copy - room;   /* 缓冲满，记录丢弃 */
             copy = room;
         }
-        memcpy(&s->rx[s->rx_len], p, copy);
-        s->rx_len += copy;
+        if (copy > 0U) {
+            uint32_t tail = (s->rx_head + s->rx_len) % ML307_NET_RX_MAX;
+            uint32_t part = ML307_NET_RX_MAX - tail;
+
+            if (part > copy) {
+                part = copy;
+            }
+            memcpy(&s->rx[tail], p, part);
+            if (copy > part) {
+                memcpy(&s->rx[0], p + part, copy - part);
+            }
+            s->rx_len += copy;
+        }
         ros_port_critical_exit();
     }
 }
@@ -384,6 +396,7 @@ int net_open(net_sock_t *sock, net_type_t type, const char *host,
     s->used = true;
     s->connected = true;
     s->rx_len = 0U;
+    s->rx_head = 0U;
     s->rx_dropped = 0U;
     sock->fd = (intptr_t)id;
     sock->type = (uint8_t)type;
@@ -455,12 +468,17 @@ int net_recv(net_sock_t *sock, void *data, uint32_t len, uint32_t timeout_ms)
         ros_port_critical_enter();
         if (s->rx_len > 0U) {
             uint32_t n = (s->rx_len < len) ? s->rx_len : len;
+            uint32_t part = ML307_NET_RX_MAX - s->rx_head;
 
-            memcpy(data, s->rx, n);
-            s->rx_len -= n;
-            if (s->rx_len > 0U) {
-                memmove(s->rx, &s->rx[n], s->rx_len);
+            if (part > n) {
+                part = n;
             }
+            memcpy(data, &s->rx[s->rx_head], part);
+            if (n > part) {
+                memcpy((uint8_t *)data + part, &s->rx[0], n - part);
+            }
+            s->rx_head = (s->rx_head + n) % ML307_NET_RX_MAX;
+            s->rx_len -= n;
             ros_port_critical_exit();
             return (int)n;
         }

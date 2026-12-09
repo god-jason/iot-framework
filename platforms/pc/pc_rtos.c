@@ -335,9 +335,12 @@ bool ros_pc_real_time(void)
 }
 
 /*
- * 把当前 tick 对齐到墙钟：粗睡到目标前 2ms，剩余自旋。
- * 这样既有 Sleep 的低占用，又能获得亚毫秒精度且不累积漂移。
+ * 把当前 tick 对齐到墙钟：按毫秒粗睡，仅保留最后不到 1ms 的自旋。
+ * 旧实现剩余 <=2ms 时全程自旋，而主循环按 1ms 睡眠，等于每个 tick
+ * 都自旋 1ms，PC 演示目标空闲时会占满一个 CPU 核。
  */
+#define PC_WAIT_SPIN_US 300ULL
+
 static void pc_wait_until_tick(uint32_t tick)
 {
     uint64_t target;
@@ -353,12 +356,13 @@ static void pc_wait_until_tick(uint32_t tick)
         if (now >= target) {
             break;
         }
-        if ((target - now) > 2000ULL) {
-            uint32_t ms = (uint32_t)((target - now - 1000ULL) / 1000ULL);
+        if ((target - now) > PC_WAIT_SPIN_US) {
+            uint32_t ms = (uint32_t)((target - now) / 1000ULL);
 
-            if (ms > 0U) {
-                pc_sleep_ms(ms);
+            if (ms == 0U) {
+                ms = 1U;                    /* 0.3~1ms：交给 Sleep(1) */
             }
+            pc_sleep_ms(ms);
         }
     }
 }

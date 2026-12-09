@@ -54,6 +54,10 @@ typedef struct {
     mqtt_client_t mqtt;
     master_callbacks_t cbs;
 
+    /* 下行 JSON 字符串暂存区（单实例，非并发）：放上下文避免每条报文
+     * 在任务栈上重复开辟 384B。 */
+    char down_arena[MASTER_PAYLOAD_MAX];
+
     uint32_t next_seq;
     uint32_t last_attempt;
     uint32_t last_ping;
@@ -215,7 +219,6 @@ static void dispatch(const char *topic, const uint8_t *payload, uint32_t len)
     master_msg_t msg;
     master_topic_cb cb;
     char raw[MASTER_PAYLOAD_MAX];
-    char arena[MASTER_PAYLOAD_MAX];
     var_t doc;
     const var_t *params;
     size_t plen;
@@ -238,7 +241,7 @@ static void dispatch(const char *topic, const uint8_t *payload, uint32_t len)
     memcpy(raw, payload, len);
     raw[len] = '\0';
 
-    if (!var_from_json_ex(raw, &doc, arena, sizeof(arena))) {
+    if (!var_from_json_ex(raw, &doc, s_m.down_arena, sizeof(s_m.down_arena))) {
         return;                         /* 非 JSON / 超长：丢弃 */
     }
     if (doc.type != VAR_OBJECT) {
@@ -439,6 +442,26 @@ const char *master_model_id(void)
     return s_m.model_id;
 }
 
+/* 网络侧是否已有待读数据。
+ * 支持 select 的后端在无数据时跳过阻塞轮询，避免把同任务里的终端/Modbus
+ * 处理拖住最多 MASTER_TICK_TIMEOUT_MS；不支持的后端保持原有阻塞轮询。 */
+static bool master_input_ready(void)
+{
+    net_sock_t *socks[1];
+    bool ready[1] = { false };
+    int rc;
+
+    if (!net_is_open(&s_m.mqtt.sock)) {
+        return true;                    /* 让 mqtt_poll 报错并走重连 */
+    }
+    socks[0] = &s_m.mqtt.sock;
+    rc = net_select(socks, 1U, 0U, ready);
+    if (rc < 0) {
+        return true;                    /* 不支持/失败：退回阻塞轮询 */
+    }
+    return ready[0];
+}
+
 void master_tick(void)
 {
     uint32_t now;
@@ -474,14 +497,16 @@ void master_tick(void)
               s_m.device_id);
     }
 
-    rc = mqtt_poll(&s_m.mqtt, MASTER_TICK_TIMEOUT_MS);
-    if (rc == NET_ERR_CLOSED || rc == NET_ERR_IO) {
-        s_m.online = false;
-        s_m.retry_ms = MASTER_RETRY_MIN_MS;
-        s_m.last_attempt = ros_tick_get();
-        LOG_W("master", "offline (%d), retry in %u ms", rc,
-              (unsigned)MASTER_RETRY_MIN_MS);
-        return;
+    if (master_input_ready()) {
+        rc = mqtt_poll(&s_m.mqtt, MASTER_TICK_TIMEOUT_MS);
+        if (rc == NET_ERR_CLOSED || rc == NET_ERR_IO) {
+            s_m.online = false;
+            s_m.retry_ms = MASTER_RETRY_MIN_MS;
+            s_m.last_attempt = ros_tick_get();
+            LOG_W("master", "offline (%d), retry in %u ms", rc,
+                  (unsigned)MASTER_RETRY_MIN_MS);
+            return;
+        }
     }
 
     keepalive_ms = (uint32_t)s_m.keepalive_s * 1000U / 2U;

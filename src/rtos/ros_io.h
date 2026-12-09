@@ -72,7 +72,7 @@ static inline int ros_puts(const char *s)
     return stream_println(ros_stdio(), s);
 }
 
-/* 格式化输出（变参：实现见 src/stream/stream.c） */
+/* 格式化输出（变参：实现见 ros_io.c，转发 stream_vprintf） */
 int ros_printf(const char *fmt, ...);
 
 /* 读 1 字节，无数据时等待 */
@@ -87,7 +87,7 @@ static inline int ros_gets(char *buf, uint32_t cap)
     return stream_gets(ros_stdio(), buf, cap);
 }
 
-/* 支持 %d %u %x %s %c %%（实现见 src/stream/stream.c） */
+/* 支持 %d %u %x %s %c %%（实现见 ros_io.c，转发 stream_vscanf） */
 int ros_scanf(const char *fmt, ...);
 
 #ifdef __cplusplus

@@ -24,6 +24,9 @@ extern "C" {
 
 
 #define MQTT_TOPIC_MAX      96
+#ifndef MQTT_BUF_MAX
+#define MQTT_BUF_MAX        1024U   /* 单报文接收缓冲（随 client 常驻） */
+#endif
 
 typedef struct {
     const char *client_id;      /* 必填 */
@@ -44,6 +47,7 @@ typedef struct {
     uint16_t      next_pid;
     mqtt_message_cb cb;
     void         *user;
+    uint8_t       rx_buf[MQTT_BUF_MAX];  /* 入站报文缓冲，避免每次 poll 占用任务栈 */
 } mqtt_client_t;
 
 int mqtt_client_init(mqtt_client_t *c, mqtt_message_cb cb, void *user);

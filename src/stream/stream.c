@@ -7,7 +7,6 @@
  */
 
 #include "stream.h"
-#include "ros_io.h"     /* ros_stdio()：ros_printf / ros_scanf 的默认流 */
 #include "strings.h"
 #include "ros_task.h"   /* ros_sleep_ms */
 #include "ros_sched.h"  /* ros_current_task */
@@ -71,7 +70,7 @@ int stream_println(stream_t *s, const char *str)
     return w + 1;
 }
 
-static int stream_vprintf(stream_t *s, const char *fmt, va_list ap)
+int stream_vprintf(stream_t *s, const char *fmt, va_list ap)
 {
     char buf[STREAM_PRINT_MAX];
     int n;
@@ -144,7 +143,7 @@ int stream_gets(stream_t *s, char *buf, uint32_t cap)
  * 行式 scanf：先读一整行到 STREAM_LINE_MAX，再按格式解析。
  * 支持 %d %u %x %s %c %%（%s 可带宽度，如 %16s），返回成功赋值的项数。
  */
-static int stream_vscanf(stream_t *s, const char *fmt, va_list ap)
+int stream_vscanf(stream_t *s, const char *fmt, va_list ap)
 {
     char line[STREAM_LINE_MAX];
     const char *f;
@@ -254,35 +253,6 @@ int stream_scanf(stream_t *s, const char *fmt, ...)
 
     va_start(ap, fmt);
     n = stream_vscanf(s, fmt, ap);
-    va_end(ap);
-    return n;
-}
-
-/* ============================== ros_io 兼容封装 ============================== */
-
-/*
- * ros_printf / ros_scanf 声明在 src/rtos/ros_io.h（属于默认 stdio 的兼容
- * 接口），实现放在这里，以便复用文件内的 static 变参解析（vprintf/vscanf）。
- */
-
-int ros_printf(const char *fmt, ...)
-{
-    va_list ap;
-    int n;
-
-    va_start(ap, fmt);
-    n = stream_vprintf(ros_stdio(), fmt, ap);
-    va_end(ap);
-    return n;
-}
-
-int ros_scanf(const char *fmt, ...)
-{
-    va_list ap;
-    int n;
-
-    va_start(ap, fmt);
-    n = stream_vscanf(ros_stdio(), fmt, ap);
     va_end(ap);
     return n;
 }

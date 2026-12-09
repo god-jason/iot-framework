@@ -47,8 +47,8 @@ static void gw_log_values(const gateway_dev_t *dev)
     map_iter_t it;
     map_item_t item;
 
-    if (dev == NULL) {
-        return;
+    if (dev == NULL || g_log_level > LOG_LEVEL_INFO) {
+        return;                         /* 等级已关闭：跳过遍历与浮点换算 */
     }
     map_iter_begin(&dev->values, &it);
     while (map_iter_next(&it, &item)) {
@@ -398,6 +398,15 @@ int gateway_master_poll(gateway_master_t *m, const char *dev_id)
     dev = gateway_dev_find(m, dev_id);
     if (dev == NULL) {
         return GATEWAY_ERR_NODEV;
+    }
+    poll_device(m, dev);
+    return GATEWAY_OK;
+}
+
+int gateway_master_poll_dev(gateway_master_t *m, struct gateway_device *dev)
+{
+    if (m == NULL || dev == NULL) {
+        return GATEWAY_ERR_PARAM;
     }
     poll_device(m, dev);
     return GATEWAY_OK;

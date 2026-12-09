@@ -110,9 +110,11 @@ static inline int stream_close(stream_t *s)
 int stream_putchar(stream_t *s, int c);                 /* 输出 1 字节 */
 int stream_println(stream_t *s, const char *str);       /* 输出字符串+换行 */
 int stream_printf(stream_t *s, const char *fmt, ...);
+int stream_vprintf(stream_t *s, const char *fmt, va_list ap);  /* 变参版本 */
 int stream_getchar(stream_t *s);                        /* 读 1 字节，无数据时等待 */
 int stream_gets(stream_t *s, char *buf, uint32_t cap);  /* 读一行（去 CR/LF） */
 int stream_scanf(stream_t *s, const char *fmt, ...);
+int stream_vscanf(stream_t *s, const char *fmt, va_list ap);   /* 变参版本 */
 
 #ifdef __cplusplus
 }

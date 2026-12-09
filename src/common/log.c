@@ -1,13 +1,39 @@
 ﻿#include "log.h"
 #include "common.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 
 /* 全局运行期日志等级，默认 INFO */
 int g_log_level = LOG_LEVEL;
 
+/* 单行日志缓冲（含格式展开结果与 CRLF） */
+#define LOG_LINE_MAX 192U
+
 /* 每行最多 16 字节 */
 #define LOG_HEX_PER_LINE 16U
+
+void log_printf(const char *fmt, ...)
+{
+    char line[LOG_LINE_MAX];
+    va_list ap;
+    int n;
+
+    if (fmt == NULL) {
+        return;
+    }
+    va_start(ap, fmt);
+    n = str_vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    if (n < 0) {
+        return;
+    }
+    if ((size_t)n >= sizeof(line)) {
+        n = (int)sizeof(line) - 1;      /* 超长：已按缓冲上限截断 */
+    }
+    line[n] = '\0';
+    (void)ros_puts(line);               /* ros_puts 内部追加换行 */
+}
 
 /* 等级数值 -> 单字符前缀 */
 static char log_level_char(int level)

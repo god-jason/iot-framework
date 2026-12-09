@@ -241,7 +241,7 @@ int gateway_dev_poll(gateway_dev_t *dev)
     if (dev == NULL || dev->master == NULL) {
         return GATEWAY_ERR_PARAM;
     }
-    return gateway_master_poll(dev->master, dev->base.id);
+    return gateway_master_poll_dev(dev->master, dev);
 }
 
 int gateway_dev_read(gateway_dev_t *dev, const char *key, var_t *value)

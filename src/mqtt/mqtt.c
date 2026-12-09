@@ -11,8 +11,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#define MQTT_BUF_MAX        1024U
-
 #define MQTT_CONNECT        0x10U
 #define MQTT_CONNACK        0x20U
 #define MQTT_PUBLISH        0x30U
@@ -423,7 +421,6 @@ int mqtt_subscribe(mqtt_client_t *c, const char *topic, uint8_t qos)
 
 int mqtt_poll(mqtt_client_t *c, uint32_t timeout_ms)
 {
-    uint8_t body[MQTT_BUF_MAX];
     uint8_t type;
     uint32_t len = 0U;
     int rc;
@@ -431,11 +428,11 @@ int mqtt_poll(mqtt_client_t *c, uint32_t timeout_ms)
     if (c == NULL || !c->connected) {
         return NET_ERR_PARAM;
     }
-    rc = mqtt_rx(c, &type, body, sizeof(body), &len, timeout_ms);
+    rc = mqtt_rx(c, &type, c->rx_buf, sizeof(c->rx_buf), &len, timeout_ms);
     if (rc != NET_OK) {
         return rc;
     }
-    return mqtt_dispatch(c, type, body, len);
+    return mqtt_dispatch(c, type, c->rx_buf, len);
 }
 
 int mqtt_ping(mqtt_client_t *c)

@@ -78,11 +78,59 @@ typedef struct {
     uint8_t tx[PC_UART_BUF_SIZE];
     size_t tx_len;
     uint8_t rx[PC_UART_BUF_SIZE];
-    size_t rx_len;
+    size_t rx_len;              /* 环形缓冲中已就绪字节数 */
+    size_t rx_head;             /* 环形缓冲读下标 */
 } pc_uart_ctx_t;
 
 static pc_uart_ctx_t s_uart[PC_UART_MAX];   /* UART2..N */
 static pc_uart_ctx_t s_uart1;               /* UART1（标准控制台） */
+
+/* 环形接收缓冲：可连续写入的跨度（不跨越缓冲区尾部） */
+static uint8_t *pc_uart_rx_write_span(pc_uart_ctx_t *ctx, size_t *span)
+{
+    size_t tail = (ctx->rx_head + ctx->rx_len) % PC_UART_BUF_SIZE;
+    size_t free_n = PC_UART_BUF_SIZE - ctx->rx_len;
+    size_t cont = PC_UART_BUF_SIZE - tail;
+
+    if (cont > free_n) {
+        cont = free_n;
+    }
+    *span = cont;
+    return &ctx->rx[tail];
+}
+
+/* 从可写跨度中确认写入 n 字节（调用方保证 n <= span） */
+static void pc_uart_rx_commit(pc_uart_ctx_t *ctx, size_t n)
+{
+    ctx->rx_len += n;
+}
+
+/* 把外部数据追加进环形缓冲，返回实际写入字节数 */
+static size_t pc_uart_rx_push(pc_uart_ctx_t *ctx, const uint8_t *data,
+                              size_t n)
+{
+    size_t space = PC_UART_BUF_SIZE - ctx->rx_len;
+    size_t tail;
+    size_t part;
+
+    if (n > space) {
+        n = space;
+    }
+    if (n == 0U) {
+        return 0U;
+    }
+    tail = (ctx->rx_head + ctx->rx_len) % PC_UART_BUF_SIZE;
+    part = PC_UART_BUF_SIZE - tail;
+    if (part > n) {
+        part = n;
+    }
+    memcpy(&ctx->rx[tail], data, part);
+    if (n > part) {
+        memcpy(&ctx->rx[0], data + part, n - part);
+    }
+    ctx->rx_len += n;
+    return n;
+}
 
 /*
  * base.instance 编码：
@@ -479,11 +527,12 @@ static void pc_uart_poll_tcp(pc_uart_ctx_t *ctx)
     }
 
     while (ctx->rx_len < PC_UART_BUF_SIZE) {
-        int n = recv(ctx->sock, (char *)&ctx->rx[ctx->rx_len],
-                     (int)(PC_UART_BUF_SIZE - ctx->rx_len), 0);
+        size_t span;
+        uint8_t *dst = pc_uart_rx_write_span(ctx, &span);
+        int n = recv(ctx->sock, (char *)dst, (int)span, 0);
 
         if (n > 0) {
-            ctx->rx_len += (size_t)n;
+            pc_uart_rx_commit(ctx, (size_t)n);
             continue;
         }
         if (n == 0) {
@@ -552,14 +601,22 @@ static void pc_uart_write_stdio(pc_uart_ctx_t *ctx, const uint8_t *data,
 static size_t pc_uart_consume_rx(pc_uart_ctx_t *ctx, uint8_t *data, size_t length)
 {
     size_t n = HAL_MIN(length, ctx->rx_len);
+    size_t part;
 
-    if (n > 0U) {
-        memcpy(data, ctx->rx, n);
-        if (n < ctx->rx_len) {
-            memmove(ctx->rx, &ctx->rx[n], ctx->rx_len - n);
-        }
-        ctx->rx_len -= n;
+    if (n == 0U) {
+        return 0U;
     }
+    /* 环形缓冲：最多两段拷贝，不再对剩余数据做 memmove */
+    part = PC_UART_BUF_SIZE - ctx->rx_head;
+    if (part > n) {
+        part = n;
+    }
+    memcpy(data, &ctx->rx[ctx->rx_head], part);
+    if (n > part) {
+        memcpy(data + part, &ctx->rx[0], n - part);
+    }
+    ctx->rx_head = (ctx->rx_head + n) % PC_UART_BUF_SIZE;
+    ctx->rx_len -= n;
     return n;
 }
 
@@ -572,6 +629,7 @@ static void pc_uart_poll_stdio(pc_uart_ctx_t *ctx)
 #if defined(_WIN32)
     while (_kbhit() && ctx->rx_len < PC_UART_BUF_SIZE) {
         int ch = _getch();
+        uint8_t byte;
 
         if (ch == 0 || ch == 224) {         /* 功能键/方向键：吞掉后续字节 */
             (void)_getch();
@@ -580,18 +638,19 @@ static void pc_uart_poll_stdio(pc_uart_ctx_t *ctx)
         if (ch == '\r') {                   /* Enter -> 换行 */
             fputs("\r\n", stdout);
             fflush(stdout);
-            ctx->rx[ctx->rx_len++] = '\n';
+            byte = (uint8_t)'\n';
         } else if (ch == '\b') {            /* 退格：擦除并交给 Shell 处理 */
             fputs("\b \b", stdout);
             fflush(stdout);
-            ctx->rx[ctx->rx_len++] = '\b';
+            byte = (uint8_t)'\b';
         } else {
             if (ch >= 32 && ch < 127) {
                 fputc(ch, stdout);
                 fflush(stdout);
             }
-            ctx->rx[ctx->rx_len++] = (char)ch;
+            byte = (uint8_t)ch;
         }
+        pc_uart_rx_push(ctx, &byte, 1U);
     }
 #else
     {
@@ -606,10 +665,9 @@ static void pc_uart_poll_stdio(pc_uart_ctx_t *ctx)
             FD_ISSET(STDIN_FILENO, &rfds)) {
             uint8_t tmp[64];
             ssize_t r = read(STDIN_FILENO, tmp, sizeof(tmp));
-            size_t i;
 
-            for (i = 0U; i < (size_t)r && ctx->rx_len < PC_UART_BUF_SIZE; i++) {
-                ctx->rx[ctx->rx_len++] = tmp[i];
+            if (r > 0) {
+                (void)pc_uart_rx_push(ctx, tmp, (size_t)r);
             }
         }
     }
@@ -685,6 +743,7 @@ int hal_uart_deinit(hal_uart_t *handle)
         ctx->owner = NULL;
         ctx->tx_len = 0U;
         ctx->rx_len = 0U;
+        ctx->rx_head = 0U;
     }
     handle->base.instance = NULL;
     handle->base.state = HAL_STATE_RESET;
@@ -889,6 +948,7 @@ int hal_uart_abort_rx(hal_uart_t *handle)
     ctx = pc_uart_lookup(handle);
     if (ctx != NULL) {
         ctx->rx_len = 0U;
+        ctx->rx_head = 0U;
     }
     handle->base.state = HAL_STATE_READY;
     return HAL_OK;
@@ -905,6 +965,7 @@ int hal_uart_abort(hal_uart_t *handle)
     if (ctx != NULL) {
         ctx->tx_len = 0U;
         ctx->rx_len = 0U;
+        ctx->rx_head = 0U;
     }
     handle->base.state = HAL_STATE_READY;
     return HAL_OK;
@@ -961,8 +1022,6 @@ uint32_t ros_pc_uart_get_tx(hal_uart_t *h, uint8_t *buf, uint32_t cap)
 uint32_t ros_pc_uart_inject(hal_uart_t *h, const uint8_t *data, uint32_t len)
 {
     pc_uart_ctx_t *ctx;
-    size_t space;
-    size_t n;
 
     if (h == NULL || (data == NULL && len > 0U)) {
         return 0U;
@@ -974,13 +1033,7 @@ uint32_t ros_pc_uart_inject(hal_uart_t *h, const uint8_t *data, uint32_t len)
     if (ctx == NULL) {
         return 0U;
     }
-    space = PC_UART_BUF_SIZE - ctx->rx_len;
-    n = HAL_MIN((size_t)len, space);
-    if (n > 0U) {
-        memcpy(&ctx->rx[ctx->rx_len], data, n);
-        ctx->rx_len += n;
-    }
-    return (uint32_t)n;
+    return (uint32_t)pc_uart_rx_push(ctx, data, (size_t)len);
 }
 
 /* 由 ros_pc_reset_state() 调用，复位 UART1 与全部虚拟串口 */

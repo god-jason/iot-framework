@@ -305,7 +305,8 @@ static bool poll_due_devices(void)
                 continue;
             }
             if ((int32_t)(now - d->next_due) >= 0) {
-                (void)gateway_master_poll(m, d->base.id);
+                /* 已持有设备指针，直接轮询，避免按 id 再次线性查找 */
+                (void)gateway_master_poll_dev(m, d);
                 any = true;
             }
         }
