@@ -18,11 +18,11 @@ if is_plat("cross") and ROS_FAMILY == "f1" then
     if cmsis_inc ~= "" then table.insert(incs, cmsis_inc) end
 
     -- 精简固件：不编译 roshell / 文件系统 / shell 命令；
-    -- 入口只做编排（app_main.c），终端由 src/common/command/terminal_default 驱动
+    -- 入口只做编排（app_main.c），终端由 src/io/command/terminal_default 驱动
     ros_object("app-f103rc", {
         scope = "none",
         files = { "app_main.c", "app_uart.c", "app_device.c",
-                  path.join(ROS_ROOT, "src/common/app/version.c") },
+                  path.join(ROS_ROOT, "src/services/app/version.c") },
         defines = { "STM32F10X_HD", "HSE_VALUE=8000000",
                     "PROJECT=\"" .. project .. "\"",
                     "VERSION=\"" .. version .. "\"",

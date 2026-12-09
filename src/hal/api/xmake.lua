@@ -1,0 +1,4 @@
+-- src/hal/api/xmake.lua - 硬件抽象接口（仅头文件，无独立目标）
+--
+-- 30 个 hal_*.h 的搜索路径由根脚本按 src/<group>/<module> 自动收集；
+-- 具体实现在 src/platforms/<plat> 下，本目录不定义 target。

@@ -6,7 +6,7 @@
  * 非阻塞 connect + select 实现超时。
  *
  * 本文件仅在主机（或使用 lwIP 的目标）参与编译；
- * ML307 目标改用 src/modules/ml307/ml307_net.c 提供同样的原始接口。
+ * ML307 目标改用 src/network/ml307/ml307_net.c 提供同样的原始接口。
  */
 
 #include "net.h"

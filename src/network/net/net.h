@@ -10,7 +10,7 @@
  * 编译方式：
  *   后端由构建系统选择参与编译的文件，不再使用后端宏：
  *   - 主机（PC）：src/network/net/net_bsd.c（Winsock / POSIX socket）；
- *   - ML307：src/modules/ml307/ml307_net.c（AT 指令）；
+ *   - ML307：src/network/ml307/ml307_net.c（AT 指令）；
  *   - lwIP：按 BSD 路径编译 net_bsd.c（定义 NET_USE_LWIP）。
  *
  * 约定：

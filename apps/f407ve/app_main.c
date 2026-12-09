@@ -45,7 +45,7 @@
 #include "gateway.h"
 #include "log.h"
 #include "master.h"
-#include "mem.h"
+#include "ros_mem.h"
 #include "ml307.h"
 #include "modbus_protocol.h"
 #include "modbus_server_default.h"
@@ -136,7 +136,7 @@ void app_main(void *arg)
 {
     (void)arg;
 
-    (void)mem_init(s_mem_pool, sizeof(s_mem_pool));
+    (void)ros_mem_init(s_mem_pool, sizeof(s_mem_pool));
 
     banner_print();
     version_print();

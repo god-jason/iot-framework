@@ -40,7 +40,7 @@
 #include "gateway.h"
 #include "log.h"
 #include "master.h"
-#include "mem.h"
+#include "ros_mem.h"
 #include "ml307.h"
 #include "modbus_protocol.h"
 #include "modbus_server_default.h"
@@ -121,7 +121,7 @@ void app_main(void *arg)
 {
     (void)arg;
 
-    (void)mem_init(s_mem_pool, sizeof(s_mem_pool));
+    (void)ros_mem_init(s_mem_pool, sizeof(s_mem_pool));
 
     app_uart_init();                    /* UART1 9600 / UART2 115200 */
     app_device_buzzer_init();           /* PB12 蜂鸣器 */

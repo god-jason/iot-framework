@@ -22,10 +22,10 @@
         xmake b app-fw-f407ve
 
     目录结构（src 为两级：一级分组 / 二级模块，每个模块一个独立 target）：
-        src/rtos/core/ -> ros-rtos（实时内核）
-        src/rtos/hal/  -> 硬件抽象接口（仅头文件，无独立目标）
+        src/kernel/ -> ros-rtos（实时内核 + 内存分配器）
+        src/hal/api/     -> 硬件抽象接口（仅头文件，无独立目标）
         src/<group>/<x>/ -> ros-<x>（业务/算法组件，一级分组仅用于组织）
-        src/modules/<x>/ -> mod-<x>（模组后端）
+        src/network/ml307/ -> mod-ml307（模组后端）
         src/platforms/<x>/ -> plat-<x>（平台层）/ plat-board-<x>（板级）/ plat-boot-<x>（Bootloader 板级）
         src/drivers/   -> drv-lib（器件驱动静态库，**.c 递归收编）
         apps/<x>/    -> app-<x>（应用对象）/ app-fw-<x>（固件）/ app-fw-<x>-boot（Bootloader 固件）
@@ -33,7 +33,7 @@
     命名规则：<目录前缀>-<名称>
         ros-*          src/            内核与组件（ros-rtos / ros-fs / ros-roshell ...）
         drv-*          src/drivers/    器件驱动（drv-lib）
-        mod-*          src/modules/    外设模块（mod-ml307）
+        mod-*          src/network/ml307/  外设模块（mod-ml307）
         plat-*         src/platforms/  平台层与板级（plat-pc / plat-board-f407ve / plat-hal-stm32f4）
         app-*          apps/           应用（app-demo / app-fw-f407ve / app-fw-f407ve-boot）
         ros-lib-*      根脚本          聚合静态库（ros-lib-pc / ros-lib-stm32，供外部工程）
@@ -206,7 +206,7 @@ end
 -- 统一转成绝对路径：各子目录 xmake.lua 中的相对 include 会以该目录为基准解析
 do
     local function ap(p) return path.join(ROS_ROOT, p) end
-    local incs = { ap("src/drivers"),
+    local incs = { ap("src/drivers"), ap("src/kernel"),
                    ap("src/platforms"), ap("src/platforms/pc"),
                    ap("src/platforms/stm32"),
                    ap("src/platforms/stm32/bootloader") }
@@ -215,7 +215,7 @@ do
     if is_plat("cross") then
         incs[#incs + 1] = ap("src/platforms/stm32" .. family)
     end
-    -- src/<group>/<module>：所有叶子目录（含内核 rtos/core 与 hal）都进搜索路径；
+    -- src/<group>/<module>：所有叶子目录（含 hal/api）都进搜索路径；src/kernel 上移一级单独加入
     -- 平台层子目录单独管理（系列目录互斥），器件子目录由驱动按 "器件/头文件" 引用，均跳过
     for _, d in ipairs(os.dirs("src/*/*")) do
         if not d:find("^src/platforms/") and not d:find("^src/drivers/") then
@@ -254,7 +254,7 @@ end
 -- 交叉编译目标的公共宏（arch / 系列 / 内存后端 / F1 裁剪）
 local function ros_cross_defines(extra)
     add_defines("ROS_PLATFORM_STM32", "ROS_STM32_" .. family:upper())
-    -- cross 目标不使用 src/network/mqtt（由 ML307 原生实现），client 接收缓冲只留占位
+    -- cross 目标不使用 src/protocols/mqtt（由 ML307 原生实现），client 接收缓冲只留占位
     add_defines("MQTT_BUF_MAX=1")
     if family == "f1" then
         add_defines("ROS_USE_TRACE=0")
@@ -620,9 +620,9 @@ end
 
 -- 每个一级分组都有自己的 xmake.lua，负责向下引入其二级模块；
 -- 内核分组先引入，保证 ros-rtos 在 ROS_OBJ_HOST 中排在前面。
-includes("src/rtos")
+includes("src/kernel")
 for _, dir in ipairs(os.dirs("src/*")) do
-    if path.basename(dir) ~= "rtos" then
+    if path.basename(dir) ~= "kernel" then
         includes(dir)
     end
 end

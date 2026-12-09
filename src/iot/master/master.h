@@ -5,7 +5,7 @@
  * master.h - IoT-DMP 平台接入（MQTT 3.1.1）
  * ============================================================================
  *
- * 协议见同目录 MQTT.md，本组件在 src/network/mqtt 之上完成：
+ * 协议见同目录 MQTT.md，本组件在 src/protocols/mqtt 之上完成：
  *   - 鉴权密码：HMAC-MD5(model_id + "/" + device_id + "/" + model_secret,
  *     model_secret)，hex 小写；
  *   - 自动订阅 7 个下行主题（property/set、property/get、service/call、
@@ -33,7 +33,7 @@
  *
  * 约束：
  *   - 网络后端由构建目标选择：f407ve 使用 ML307 模组内置 MQTT 栈，
- *     主机程序使用 src/network/mqtt/mqtt.c；
+ *     主机程序使用 src/protocols/mqtt/mqtt.c；
  *   - 单实例、非线程安全，所有接口必须在同一任务上下文调用；
  *   - 回调中的指针只在回调执行期间有效。
  */

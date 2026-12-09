@@ -11,7 +11,7 @@
 #include "app.h"
 #include "banner.h"
 #include "version.h"
-#include "mem.h"
+#include "ros_mem.h"
 
 /* 单元测试内存池：所有 ros_mem_* 分配都来自这里 */
 #define APP_MEM_POOL_SIZE   (16U * 1024U * 1024U)
@@ -150,7 +150,7 @@ void app_main(void *arg)
 {
     (void)arg;
 
-    (void)mem_init(s_mem_pool, sizeof(s_mem_pool));
+    (void)ros_mem_init(s_mem_pool, sizeof(s_mem_pool));
 
     setvbuf(stdout, NULL, _IONBF, 0);
     banner_print();
