@@ -10,7 +10,7 @@
  *     model_secret)，hex 小写；
  *   - 自动订阅 7 个下行主题（property/set、property/get、service/call、
  *     setting/set、setting/get、database/sync、database/load）；
- *   - 下行消息解析后通过回调上抛，并提供 master_reply() 生成统一响应；
+ *   - 下行 JSON 解析后以 var_t 上抛回调，并提供 master_reply() 生成统一响应；
  *   - 属性 / 事件 / 状态 / OTA 进度上报接口。
  *
  * JSON 处理：
@@ -91,24 +91,18 @@ typedef enum {
 
 /* 连接参数已由 master_config.h 的 master_cfg_t 管理，此处不再重复定义 */
 
-/* 下行消息（解析结果；指针仅在回调期间有效） */
-typedef struct {
-    master_cmd_t cmd;           /* 操作类型 */
-    const char  *topic;         /* 完整下行主题 */
-    const char  *id;            /* 请求 id（无则为空串） */
-    const char  *service;       /* service/call 的服务名，其他为 NULL */
-    const var_t *params;        /* params/config/keys 解析结果，可能为 NULL */
-    const char  *raw_json;      /* 原始 Payload（'\0' 结尾） */
-    uint32_t     raw_len;
-} master_msg_t;
-
 /*
  * 下行回调（按主题类型分发）。
- * 回调内可调用 master_reply() 回复；未注册对应回调时，已知命令自动回复
- * {"id":..,"ret":1,"message":"success"}，未知主题（如 xxx/response）直接忽略。
- * msg 中的指针仅在回调期间有效。
+ *   cmd   : 操作类型；
+ *   topic : 完整下行主题；
+ *   msg   : 解析后的下行 JSON 对象，直接用 var_object_get_*() 读取
+ *           id / service / params 等字段。
+ * 回调内可调用 master_reply(topic, msg, ...) 回复；未注册对应回调时，
+ * 已知命令自动回复 {"id":..,"ret":1,"message":"success"}，未知主题
+ * （如 xxx/response）直接忽略。msg 及其中的指针仅在回调期间有效。
  */
-typedef void (*master_topic_cb)(const master_msg_t *msg, void *user);
+typedef void (*master_topic_cb)(master_cmd_t cmd, const char *topic,
+                                const var_t *msg, void *user);
 
 typedef struct {
     master_topic_cb property_set;    /* property/set   */
@@ -149,9 +143,12 @@ uint16_t    master_port(void);
 const char *master_device_id(void);
 const char *master_model_id(void);
 
-/* 回复下行请求：topic 自动追加 "/response"，data 可为 NULL */
-int  master_reply(const master_msg_t *req, int ret, const char *message,
-                  const var_t *data);
+/*
+ * 回复下行请求：topic 自动追加 "/response"，req 为请求 JSON（取其 id），
+ * data 可为 NULL。
+ */
+int  master_reply(const char *topic, const var_t *req, int ret,
+                  const char *message, const var_t *data);
 
 /* 向 $thing/{device_id}/<suffix> 发布原始 JSON（QoS1） */
 int  master_publish_suffix(const char *suffix, const char *payload,

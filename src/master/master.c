@@ -216,11 +216,10 @@ static master_topic_cb pick_callback(const master_callbacks_t *cbs,
 
 static void dispatch(const char *topic, const uint8_t *payload, uint32_t len)
 {
-    master_msg_t msg;
+    master_cmd_t cmd;
     master_topic_cb cb;
     char raw[MASTER_PAYLOAD_MAX];
     var_t doc;
-    const var_t *params;
     size_t plen;
 
     if (topic == NULL || payload == NULL) {
@@ -249,33 +248,15 @@ static void dispatch(const char *topic, const uint8_t *payload, uint32_t len)
         return;
     }
 
-    params = var_object_get(&doc, "params");
-    if (params == NULL) {
-        params = var_object_get(&doc, "config");
-    }
-    if (params == NULL) {
-        params = var_object_get(&doc, "keys");
-    }
+    cmd = suffix_to_cmd(topic + plen + 1U);
 
-    memset(&msg, 0, sizeof(msg));
-    msg.cmd = suffix_to_cmd(topic + plen + 1U);
-    msg.topic = topic;
-    msg.id = var_object_get_str(&doc, "id");
-    if (msg.id == NULL) {
-        msg.id = "";
-    }
-    msg.service = var_object_get_str(&doc, "service");
-    msg.params = params;
-    msg.raw_json = raw;
-    msg.raw_len = len;
-
-    cb = pick_callback(&s_m.cbs, msg.cmd);
+    cb = pick_callback(&s_m.cbs, cmd);
     if (cb != NULL) {
-        cb(&msg, s_m.cbs.user);
+        cb(cmd, topic, &doc, s_m.cbs.user);
     } else if (s_fallback != NULL) {
-        s_fallback(&msg, s_fallback_user);
-    } else if (msg.cmd != MASTER_CMD_UNKNOWN) {
-        (void)master_reply(&msg, 1, "success", NULL);
+        s_fallback(cmd, topic, &doc, s_fallback_user);
+    } else if (cmd != MASTER_CMD_UNKNOWN) {
+        (void)master_reply(topic, &doc, 1, "success", NULL);
     }
 
     var_free(&doc);
@@ -521,25 +502,27 @@ void master_tick(void)
  * 上行
  * ==========================================================================*/
 
-int master_reply(const master_msg_t *req, int ret, const char *message,
-                 const var_t *data)
+int master_reply(const char *topic, const var_t *req, int ret,
+                 const char *message, const var_t *data)
 {
     var_t root;
-    char topic[96];
+    char resp_topic[96];
+    const char *id;
     int rc;
 
-    if (req == NULL || req->topic == NULL) {
+    if (topic == NULL) {
         return -1;
     }
-    if ((size_t)str_printf(topic, sizeof(topic), "%s/response",
-                           req->topic) >= sizeof(topic)) {
+    if ((size_t)str_printf(resp_topic, sizeof(resp_topic), "%s/response",
+                           topic) >= sizeof(resp_topic)) {
         return -1;
     }
+    id = (req != NULL) ? var_object_get_str(req, "id") : NULL;
 
     if (var_object_new(&root) == NULL) {
         return -1;
     }
-    (void)var_object_put_str(&root, "id", (req->id != NULL) ? req->id : "");
+    (void)var_object_put_str(&root, "id", (id != NULL) ? id : "");
     (void)var_object_put_int32(&root, "ret", (ret != 0) ? 1 : 0);
     (void)var_object_put_str(&root, "message",
                              (message != NULL) ? message : "");
@@ -547,7 +530,7 @@ int master_reply(const master_msg_t *req, int ret, const char *message,
         (void)var_object_put_var(&root, "data", data);
     }
 
-    rc = publish_full_topic_var(topic, &root);
+    rc = publish_full_topic_var(resp_topic, &root);
     var_free(&root);
     return rc;
 }

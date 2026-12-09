@@ -11,6 +11,7 @@
 #include "master.h"
 #include "var.h"
 #include "var_json.h"
+#include "string_stream.h"
 
 #include <string.h>
 
@@ -24,48 +25,35 @@ static void make_msg_id(char *buf, uint32_t cap)
                      (unsigned)(seq++ & 0xFFFFU));
 }
 
-static int build_frame(const char *const *keys, value_t *const *vals,
-                       uint16_t count, char *buf, uint32_t cap)
+/* 组包：id + params + time（只构造 var_t，JSON 文本由调用方用 var_json 生成） */
+static int build_payload(const char *const *keys, value_t *const *vals,
+                         uint16_t count, var_t *root)
 {
-    var_t root;
     var_t params;
     char id[40];
-    char *text;
-    int len;
     uint16_t i;
 
-    if (var_object_new(&root) == NULL) {
+    if (root == NULL) {
+        return GATEWAY_ERR_PARAM;
+    }
+    if (var_object_new(root) == NULL) {
         return GATEWAY_ERR_IO;
     }
     make_msg_id(id, sizeof(id));
-    (void)var_object_put_str(&root, "id", id);
+    (void)var_object_put_str(root, "id", id);
 
     if (var_object_new(&params) == NULL) {
-        var_free(&root);
+        var_free(root);
         return GATEWAY_ERR_IO;
     }
     for (i = 0U; i < count; i++) {
         (void)var_object_put_var(&params, keys[i], &vals[i]->value);
     }
-    (void)var_object_put_var(&root, "params", &params);
+    (void)var_object_put_var(root, "params", &params);
     var_free(&params);
-    (void)var_object_put_int64(&root, "time",
+    (void)var_object_put_int64(root, "time",
                                (int64_t)(ros_tick_get() + 1700000000000ULL));
-
-    text = var_to_json(&root);
-    var_free(&root);
-    if (text == NULL) {
-        return GATEWAY_ERR_IO;
-    }
-    len = (int)strlen(text);
-    if ((uint32_t)len + 1U > cap) {
-        var_free_json(text);
-        return GATEWAY_ERR_LIMIT;
-    }
-    memcpy(buf, text, (uint32_t)len);
-    buf[len] = '\0';
-    var_free_json(text);
-    return len;
+    return GATEWAY_OK;
 }
 
 static uint16_t collect_values(gateway_dev_t *dev, bool force,
@@ -98,7 +86,10 @@ static int gateway_uplink_build_json_impl(const gateway_dev_t *dev, bool force, 
 {
     const char *keys[GATEWAY_MAX_POINTS];
     value_t *vals[GATEWAY_MAX_POINTS];
+    string_stream_t ss;
+    var_t root;
     uint16_t n;
+    int len;
 
     if (dev == NULL || buf == NULL || cap == 0U) {
         return GATEWAY_ERR_PARAM;
@@ -108,7 +99,17 @@ static int gateway_uplink_build_json_impl(const gateway_dev_t *dev, bool force, 
     if (n == 0U) {
         return 0;
     }
-    return build_frame(keys, vals, n, buf, cap);
+    if (build_payload(keys, vals, n, &root) != GATEWAY_OK) {
+        return GATEWAY_ERR_IO;
+    }
+    if (string_stream_open_write(&ss, buf, cap) != 0) {
+        var_free(&root);
+        return GATEWAY_ERR_PARAM;
+    }
+    len = var_to_json_stream(&root, (stream_t *)&ss);
+    string_stream_close(&ss);
+    var_free(&root);
+    return (len < 0) ? GATEWAY_ERR_IO : len;
 }
 
 int gateway_uplink_build_json(const gateway_dev_t *dev, bool force, char *buf,
@@ -155,13 +156,25 @@ static int gateway_uplink_report_impl(bool force)
                                    (uint16_t)GATEWAY_MAX_POINTS);
             while (off < total) {
                 uint16_t n = (uint16_t)(total - off);
+                string_stream_t ss;
+                var_t root;
                 int len;
 
                 if (n > gateway_report_max_points()) {
                     n = gateway_report_max_points();
                 }
-                len = build_frame(&keys[off], &vals[off], n, payload,
-                                  sizeof(payload));
+                if (build_payload(&keys[off], &vals[off], n, &root) !=
+                    GATEWAY_OK) {
+                    break;
+                }
+                if (string_stream_open_write(&ss, payload, sizeof(payload)) !=
+                    0) {
+                    var_free(&root);
+                    break;
+                }
+                len = var_to_json_stream(&root, (stream_t *)&ss);
+                string_stream_close(&ss);
+                var_free(&root);
                 if (len <= 0) {
                     break;
                 }
@@ -191,7 +204,7 @@ int gateway_uplink_report(bool force)
 
 /* ============================== 下行 ============================== */
 
-static void reply_status(const master_msg_t *msg)
+static void reply_status(const char *topic, const var_t *req)
 {
     var_t data;
     var_t devs;
@@ -226,42 +239,46 @@ static void reply_status(const master_msg_t *msg)
         var_free(&devs);
     }
 
-    (void)master_reply(msg, 1, "success", &data);
+    (void)master_reply(topic, req, 1, "success", &data);
     var_free(&data);
 }
 
-static void on_service(const master_msg_t *msg)
+static void on_service(const char *topic, const var_t *req)
 {
-    const char *svc = (msg->service != NULL) ? msg->service : "";
+    const char *svc = var_object_get_str(req, "service");
 
+    if (svc == NULL) {
+        svc = "";
+    }
     if (str_icmp(svc, "poll") || str_icmp(svc, "gw.poll")) {
         int n = gateway_poll_once(NULL);
 
-        (void)master_reply(msg, (n >= 0) ? 1 : 0,
+        (void)master_reply(topic, req, (n >= 0) ? 1 : 0,
                            (n >= 0) ? "success" : "poll failed", NULL);
         return;
     }
     if (str_icmp(svc, "report") || str_icmp(svc, "gw.report")) {
         (void)gateway_uplink_report(true);
-        (void)master_reply(msg, 1, "success", NULL);
+        (void)master_reply(topic, req, 1, "success", NULL);
         return;
     }
-    (void)master_reply(msg, 0, "unknown service", NULL);
+    (void)master_reply(topic, req, 0, "unknown service", NULL);
 }
 
-static void on_master_msg(const master_msg_t *msg, void *user)
+static void on_master_msg(master_cmd_t cmd, const char *topic,
+                          const var_t *msg, void *user)
 {
     (void)user;
 
     if (msg == NULL) {
         return;
     }
-    switch (msg->cmd) {
+    switch (cmd) {
     case MASTER_CMD_PROPERTY_GET:
-        reply_status(msg);
+        reply_status(topic, msg);
         break;
     case MASTER_CMD_SERVICE_CALL:
-        on_service(msg);
+        on_service(topic, msg);
         break;
     default:
         break;
