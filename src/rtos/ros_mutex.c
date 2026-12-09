@@ -100,6 +100,10 @@ int ros_mutex_init(ros_mutex_t *mutex)
 
     mutex->owner = NULL;
     ros_wait_queue_init(&mutex->wait);
+#if ROS_USE_RECURSIVE_MUTEX
+    mutex->recursive = false;
+    mutex->depth = 0U;
+#endif
 #if ROS_USE_PRIORITY_INHERIT
     list_node_init(&mutex->held_node);
 #endif
@@ -108,6 +112,18 @@ int ros_mutex_init(ros_mutex_t *mutex)
     LOG_DEBUG(ROS_TAG, "mutex init");
     return ROS_OK;
 }
+
+#if ROS_USE_RECURSIVE_MUTEX
+int ros_mutex_init_recursive(ros_mutex_t *mutex)
+{
+    int rc = ros_mutex_init(mutex);
+
+    if (rc == ROS_OK) {
+        mutex->recursive = true;
+    }
+    return rc;
+}
+#endif
 
 /*
  * 加锁：空闲时立即取得所有权；被占用时按 timeout 阻塞，
@@ -139,12 +155,23 @@ int ros_mutex_lock(ros_mutex_t *mutex, uint32_t timeout)
 #else
         mutex->owner = cur;
 #endif
+#if ROS_USE_RECURSIVE_MUTEX
+        mutex->depth = 1U;
+#endif
         ros_port_critical_exit();
         ROS_TRACE_OBJ(ROS_EVT_MUTEX_LOCK, (uint32_t)(uintptr_t)mutex, 0U);
         return ROS_OK;
     }
 
     if (owner == cur) {
+#if ROS_USE_RECURSIVE_MUTEX
+        /* 递归互斥量：同任务重复加锁只增加深度 */
+        if (mutex->recursive && mutex->depth < 0xFFU) {
+            mutex->depth++;
+            ros_port_critical_exit();
+            return ROS_OK;
+        }
+#endif
         /* 非递归：同任务重复加锁立即返回 ROS_BUSY（并未等待，不能报超时） */
         ros_port_critical_exit();
         LOG_WARN(ROS_TAG, "mutex_lock: non-recursive, already owned");
@@ -211,6 +238,16 @@ int ros_mutex_unlock(ros_mutex_t *mutex)
         return ROS_NOT_OWNER;
     }
 
+#if ROS_USE_RECURSIVE_MUTEX
+    /* 递归持有：未完全解锁前只减少深度 */
+    if (mutex->recursive && mutex->depth > 1U) {
+        mutex->depth--;
+        ros_port_critical_exit();
+        return ROS_OK;
+    }
+    mutex->depth = 0U;
+#endif
+
 #if ROS_USE_PRIORITY_INHERIT
     /* 先从持有链上摘除，再按剩余持有量重算优先级：
      * 本互斥量已不再需要提升，但其它仍持有且有等待者的互斥量继续有效。 */
@@ -233,6 +270,9 @@ int ros_mutex_unlock(ros_mutex_t *mutex)
 #else
         mutex->owner = task;
 #endif
+#if ROS_USE_RECURSIVE_MUTEX
+        mutex->depth = 1U;
+#endif
         ros_task_wake(task, ROS_OK);
         ros_port_critical_exit();
         LOG_DEBUG(ROS_TAG, "mutex unlock: handoff to %s",
@@ -245,6 +285,23 @@ int ros_mutex_unlock(ros_mutex_t *mutex)
     }
     return ROS_OK;
 }
+
+#if ROS_USE_RECURSIVE_MUTEX
+ros_mutex_t *ros_mutex_create_recursive(void)
+{
+    ros_mutex_t *mutex = (ros_mutex_t *)ros_mem_calloc(1U, sizeof(*mutex));
+
+    if (mutex == NULL) {
+        LOG_ERROR(ROS_TAG, "mutex_create_recursive: no memory");
+        return NULL;
+    }
+    if (ros_mutex_init_recursive(mutex) != ROS_OK) {
+        ros_mem_free(mutex);
+        return NULL;
+    }
+    return mutex;
+}
+#endif
 
 /* 动态创建互斥量：对象由 ros_mem_calloc 分配，失败返回 NULL。 */
 ros_mutex_t *ros_mutex_create(void)

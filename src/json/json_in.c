@@ -7,7 +7,6 @@
 
 #include "json_in.h"
 #include "strconv.h"
-#include "strings.h"
 
 #include <string.h>
 /* ============================== 输入 ============================== */
@@ -66,7 +65,8 @@ static inline int in_hex(uint8_t c)
 static inline bool in_str_put(json_in_t *s, uint8_t c)
 {
     if (s->strlen + 1U >= s->strcap) {
-        return false;                       /* 预留结尾 '\0' */
+        /* 字符串值可按选项截断；键截断会造成错误匹配，始终报错 */
+        return (s->truncate && s->str_role == STR_VALUE);
     }
     s->strbuf[s->strlen++] = (char)c;
     return true;
@@ -75,6 +75,9 @@ static inline bool in_str_put(json_in_t *s, uint8_t c)
 #if !JSON_IN_NO_UNICODE
 static bool in_str_utf8(json_in_t *s, uint32_t cp)
 {
+    if (cp == 0U) {
+        return false;               /* "\u0000" 会破坏 C 字符串语义，直接拒绝 */
+    }
     if (cp < 0x80U) {
         return in_str_put(s, (uint8_t)cp);
     }
@@ -128,16 +131,65 @@ static inline bool in_push(json_in_t *s, uint8_t type)
 
 static bool in_string_feed(json_in_t *s, uint8_t c);
 
+/* JSON 数字文法：-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)? */
+static bool in_num_valid(const char *p, uint32_t n)
+{
+    uint32_t i = 0U;
+
+    if (n == 0U) {
+        return false;
+    }
+    if (p[i] == '-') {
+        i++;
+    }
+    if (i >= n) {
+        return false;
+    }
+    if (p[i] == '0') {
+        i++;                                /* 前导零之后不允许再跟数字 */
+    } else if (p[i] >= '1' && p[i] <= '9') {
+        while (i < n && p[i] >= '0' && p[i] <= '9') {
+            i++;
+        }
+    } else {
+        return false;
+    }
+    if (i < n && p[i] == '.') {
+        i++;
+        if (i >= n || p[i] < '0' || p[i] > '9') {
+            return false;
+        }
+        while (i < n && p[i] >= '0' && p[i] <= '9') {
+            i++;
+        }
+    }
+    if (i < n && (p[i] == 'e' || p[i] == 'E')) {
+        i++;
+        if (i < n && (p[i] == '+' || p[i] == '-')) {
+            i++;
+        }
+        if (i >= n || p[i] < '0' || p[i] > '9') {
+            return false;
+        }
+        while (i < n && p[i] >= '0' && p[i] <= '9') {
+            i++;
+        }
+    }
+    return i == n;
+}
+
 static bool in_num_finish(json_in_t *s)
 {
     double v;
 
     s->num[s->numlen] = '\0';
-    if (!strconv_to_double(s->num, &v)) {
+    if (!in_num_valid(s->num, s->numlen) ||
+        !strconv_to_double(s->num, &v)) {
         return false;
     }
-    if (s->cb != NULL && s->cb->on_number != NULL) {
-        s->cb->on_number(s->ctx, s->num, v);
+    if (s->cb != NULL && s->cb->on_number != NULL &&
+        !s->cb->on_number(s->ctx, s->num, v)) {
+        return false;
     }
     s->numlen = 0U;
     in_value_done(s);
@@ -177,11 +229,12 @@ static bool in_lit_feed(json_in_t *s, uint8_t c)
         s->lit_kind = 0U;
         if (s->cb != NULL) {
             if (kind == 3U) {
-                if (s->cb->on_null != NULL) {
-                    s->cb->on_null(s->ctx);
+                if (s->cb->on_null != NULL && !s->cb->on_null(s->ctx)) {
+                    return false;
                 }
-            } else if (s->cb->on_boolean != NULL) {
-                s->cb->on_boolean(s->ctx, kind == 1U);
+            } else if (s->cb->on_boolean != NULL &&
+                       !s->cb->on_boolean(s->ctx, kind == 1U)) {
+                return false;
             }
         }
         in_value_done(s);
@@ -199,13 +252,15 @@ static bool in_string_feed(json_in_t *s, uint8_t c)
             s->strbuf[s->strlen] = '\0';
             s->str_role = STR_NONE;
             if (role == STR_KEY) {
-                if (s->cb != NULL && s->cb->on_member != NULL) {
-                    s->cb->on_member(s->ctx, s->strbuf);
+                if (s->cb != NULL && s->cb->on_member != NULL &&
+                    !s->cb->on_member(s->ctx, s->strbuf)) {
+                    return false;
                 }
                 s->state = IN_S_COLON;
             } else {
-                if (s->cb != NULL && s->cb->on_string != NULL) {
-                    s->cb->on_string(s->ctx, s->strbuf);
+                if (s->cb != NULL && s->cb->on_string != NULL &&
+                    !s->cb->on_string(s->ctx, s->strbuf)) {
+                    return false;
                 }
                 in_value_done(s);
             }
@@ -311,11 +366,11 @@ static bool in_close(json_in_t *s, uint8_t type)
         return false;
     }
     if (s->cb != NULL) {
-        void (*end)(void *) = (type == 0U) ? s->cb->on_object_end
+        bool (*end)(void *) = (type == 0U) ? s->cb->on_object_end
                                            : s->cb->on_array_end;
 
-        if (end != NULL) {
-            end(s->ctx);
+        if (end != NULL && !end(s->ctx)) {
+            return false;
         }
     }
     s->depth--;
@@ -332,8 +387,9 @@ static bool in_value_char(json_in_t *s, uint8_t c)
         if (s->state == IN_S_ARR_FIRST && c == ']') {
             return in_close(s, 1U);
         }
-        if (s->cb != NULL && s->cb->on_item != NULL) {
-            s->cb->on_item(s->ctx, s->stack_index[s->depth - 1U]++);
+        if (s->cb != NULL && s->cb->on_item != NULL &&
+            !s->cb->on_item(s->ctx, s->stack_index[s->depth - 1U]++)) {
+            return false;
         }
     }
 
@@ -342,8 +398,9 @@ static bool in_value_char(json_in_t *s, uint8_t c)
         if (!in_push(s, 0U)) {
             return false;
         }
-        if (s->cb != NULL && s->cb->on_object != NULL) {
-            s->cb->on_object(s->ctx);
+        if (s->cb != NULL && s->cb->on_object != NULL &&
+            !s->cb->on_object(s->ctx)) {
+            return false;
         }
         s->state = IN_S_OBJ_KEY;
         return true;
@@ -351,8 +408,9 @@ static bool in_value_char(json_in_t *s, uint8_t c)
         if (!in_push(s, 1U)) {
             return false;
         }
-        if (s->cb != NULL && s->cb->on_array != NULL) {
-            s->cb->on_array(s->ctx);
+        if (s->cb != NULL && s->cb->on_array != NULL &&
+            !s->cb->on_array(s->ctx)) {
+            return false;
         }
         s->state = IN_S_ARR_FIRST;
         return true;
@@ -455,9 +513,8 @@ reprocess:
     }
 }
 
-int json_in_init(json_in_t *s, stream_t *io,
-                        const json_in_cb_t *cb, void *ctx,
-                        char *strbuf, uint32_t strcap)
+int json_in_init_ex(json_in_t *s, stream_t *io, const json_in_cb_t *cb,
+                    void *ctx, char *strbuf, uint32_t strcap, uint32_t flags)
 {
     if (s == NULL || io == NULL || strbuf == NULL || strcap == 0U) {
         return JSON_IN_ERR_PARAM;
@@ -468,8 +525,15 @@ int json_in_init(json_in_t *s, stream_t *io,
     s->ctx = ctx;
     s->strbuf = strbuf;
     s->strcap = strcap;
+    s->truncate = ((flags & JSON_IN_TRUNCATE_STR) != 0U);
     s->state = IN_S_ROOT;
     return JSON_IN_OK;
+}
+
+int json_in_init(json_in_t *s, stream_t *io, const json_in_cb_t *cb, void *ctx,
+                 char *strbuf, uint32_t strcap)
+{
+    return json_in_init_ex(s, io, cb, ctx, strbuf, strcap, 0U);
 }
 
 void json_in_reset(json_in_t *s)
@@ -477,7 +541,21 @@ void json_in_reset(json_in_t *s)
     if (s == NULL) {
         return;
     }
-    (void)json_in_init(s, s->io, s->cb, s->ctx, s->strbuf, s->strcap);
+    /* 保留 io/cb/ctx/strbuf/strcap/truncate；流中剩余字节保持不动 */
+    s->strlen = 0U;
+    s->str_role = STR_NONE;
+    s->str_phase = STR_PH_NORMAL;
+    s->uni_left = 0U;
+    s->uni_cp = 0U;
+    s->uni_high = 0U;
+    s->uni_combine = false;
+    s->numlen = 0U;
+    s->lit_next = NULL;
+    s->lit_kind = 0U;
+    s->depth = 0U;
+    s->done = false;
+    s->err = false;
+    s->state = IN_S_ROOT;
 }
 
 int json_in_read(json_in_t *s, uint32_t timeout_ms)
@@ -499,7 +577,10 @@ int json_in_read(json_in_t *s, uint32_t timeout_ms)
         int n = stream_read(s->io, &c, 1U, timeout_ms);
 
         if (n < 0) {
-            /* 流关闭：顶层数字可收尾，其余不完整输入视为错误 */
+            /*
+             * stream_t 约定负返回即关闭/错误（不区分）。
+             * 顶层数字在输入结束时收尾；其余不完整输入视为错误。
+             */
             if (s->numlen > 0U && s->depth == 0U) {
                 if (!in_num_finish(s)) {
                     s->err = true;
@@ -531,4 +612,48 @@ int json_in_read(json_in_t *s, uint32_t timeout_ms)
         return JSON_IN_DONE;
     }
     return (got > 0U) ? JSON_IN_MORE : JSON_IN_NONE;
+}
+
+int json_in_feed(json_in_t *s, const void *data, uint32_t len,
+                 uint32_t *consumed)
+{
+    const uint8_t *p = (const uint8_t *)data;
+    uint32_t i;
+
+    if (consumed != NULL) {
+        *consumed = 0U;
+    }
+    if (s == NULL || (data == NULL && len > 0U)) {
+        return JSON_IN_ERROR;
+    }
+    if (s->err) {
+        return JSON_IN_ERROR;
+    }
+    if (s->done) {
+        return JSON_IN_DONE;
+    }
+
+    for (i = 0U; i < len; i++) {
+        if (!in_feed(s, p[i])) {
+            s->err = true;
+            if (consumed != NULL) {
+                *consumed = i + 1U;
+            }
+            return JSON_IN_ERROR;
+        }
+        if (s->done) {
+            i++;
+            break;
+        }
+    }
+    if (consumed != NULL) {
+        *consumed = i;
+    }
+    if (s->err) {
+        return JSON_IN_ERROR;
+    }
+    if (s->done) {
+        return JSON_IN_DONE;
+    }
+    return (i > 0U) ? JSON_IN_MORE : JSON_IN_NONE;
 }

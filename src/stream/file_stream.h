@@ -57,6 +57,9 @@ bool file_stream_eof(const file_stream_t *fs);
 /* 关闭（可重复调用）；仅当由本对象打开时才真正 fs_close */
 void file_stream_close(file_stream_t *fs);
 
+/* 关闭并返回 fs_close 的结果（0 成功 / 负值失败），用于需要感知落盘错误 */
+int  file_stream_close_ex(file_stream_t *fs);
+
 #ifdef __cplusplus
 }
 #endif

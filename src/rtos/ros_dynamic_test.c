@@ -28,6 +28,17 @@ static void dyn_task_entry(void *arg)
     (void)arg;
 }
 
+static volatile bool s_term_started;
+
+static void term_task_entry(void *arg)
+{
+    (void)arg;
+    s_term_started = true;
+    for (;;) {
+        ros_sleep_ms(100U);
+    }
+}
+
 void ut_dynamic(void)
 {
     uint32_t flags = 0U;
@@ -131,6 +142,22 @@ void ut_dynamic(void)
                                          dyn_task_entry, NULL, 1024U) == NULL);
         TF_CHECK_INT(ros_task_destroy(NULL), ROS_INVALID_PARAM);
         TF_CHECK_INT(ros_task_destroy(ros_idle_task), ROS_INVALID_PARAM);
+    }
+
+    /* -------- 强制终止 + 僵尸回收 -------- */
+    {
+        ros_task_t *task = ros_task_create_dynamic("term", 3U, term_task_entry,
+                                                   NULL, 1024U);
+
+        s_term_started = false;
+        TF_CHECK(task != NULL);
+        if (task != NULL) {
+            ros_sleep_ms(2U);
+            TF_CHECK(s_term_started);
+            TF_CHECK_INT(ros_task_terminate(task), ROS_OK);
+            TF_CHECK(ros_task_find("term") == NULL);
+            ros_sleep_ms(5U);           /* 让 idle 回收僵尸任务 */
+        }
     }
 
     tf_end();

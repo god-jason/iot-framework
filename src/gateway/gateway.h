@@ -45,12 +45,19 @@ extern "C" {
 #define GATEWAY_ERR_BUS      (-6)
 #define GATEWAY_ERR_NODEV    (-7)
 
+/*
+ * 网关总线/设备表串行锁：跨任务保护 Modbus 链路、设备值表与结构性修改。
+ * 同一任务内可重入；网关内部函数已按需加锁，应用一般无需直接调用。
+ */
+void gateway_lock(void);
+void gateway_unlock(void);
+
 /* ============================== 生命周期 ============================== */
 
 int  gateway_init(void);
 int  gateway_load(void);        /* link + model + devices */
 int  gateway_start(void);       /* 确保已加载，创建主站/设备并启动任务 */
-void gateway_stop(void);        /* 停止采集任务（保留已加载配置） */
+int  gateway_stop(void);        /* 停止采集任务（等待真正退出，失败返回错误） */
 void gateway_unload(void);      /* 停止并释放主站、设备、流与模型 */
 
 /* ============================== 分项加载 ============================== */

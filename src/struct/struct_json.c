@@ -17,10 +17,6 @@
 
 #include <string.h>
 
-#ifndef ST_MAX_DEPTH
-#define ST_MAX_DEPTH 16U
-#endif
-
 /* json_in 字符串/键解码缓冲 */
 #ifndef ST_STR_SCRATCH
 #define ST_STR_SCRATCH 256U
@@ -175,7 +171,7 @@ static int st_write_object(json_out_t *o, const st_desc_t *desc,
                            const void *obj);
 
 static int st_write_scalar(json_out_t *o, const st_enum_t *tab, var_e type,
-                           const char *base, uint16_t cap)
+                           const char *base, uint32_t cap)
 {
     /* 枚举：优先输出名字；未命中回退数字 */
 #if ST_ENABLE_ENUM
@@ -230,7 +226,7 @@ typedef struct {
     const st_desc_t *child;
     uint32_t         n;
     uint32_t         stride;
-    uint16_t         cap;
+    uint32_t         cap;
 } st_array_layout_t;
 
 static int st_array_layout(const st_field_t *f, const char *base,
@@ -259,7 +255,7 @@ static int st_array_layout(const st_field_t *f, const char *base,
                 return ST_ERR_PARAM;
             }
             if (f->elem_type == VAR_STRING) {
-                l->cap = (uint16_t)v->elem_size;
+                l->cap = v->elem_size;
             }
         }
         l->elem = (const char *)vec_data(v);
@@ -338,9 +334,11 @@ static int st_write_object(json_out_t *o, const st_desc_t *desc,
 {
     uint16_t i;
 
-    if (desc == NULL || obj == NULL ||
-        json_out_object_begin(o) != JSON_OUT_OK) {
+    if (desc == NULL || obj == NULL) {
         return ST_ERR_PARAM;
+    }
+    if (json_out_object_begin(o) != JSON_OUT_OK) {
+        return ST_ERR_IO;
     }
     for (i = 0U; i < desc->count; i++) {
         const st_field_t *f = &desc->fields[i];
@@ -428,6 +426,9 @@ char *struct_json_to_text(const st_desc_t *desc, const void *obj)
     }
 
     /* 第二遍：按精确容量写入 */
+    if (need == UINT32_MAX) {
+        return NULL;                    /* need + 1 会回绕 */
+    }
     text = (char *)ros_mem_malloc(need + 1U);
     if (text == NULL) {
         return NULL;
@@ -460,6 +461,7 @@ typedef struct {
     const st_desc_t *root;
     void            *obj;
     bool             truncate;
+    bool             enum_max;
     int              err;
 
     sp_frame_t stack[ST_MAX_DEPTH];
@@ -512,27 +514,27 @@ static const st_field_t *sp_find(const st_desc_t *desc, const char *key)
     return NULL;
 }
 
-static void sp_on_object(void *p)
+static bool sp_on_object(void *p)
 {
     sp_ctx_t *c = (sp_ctx_t *)p;
     sp_frame_t *top;
 
     if (c->err != 0) {
-        return;
+        return false;
     }
     if (c->depth == 0U) {
         if (c->root_started) {
             sp_set_err(c, ST_ERR_TYPE);
-            return;
+            return false;
         }
         c->root_started = true;
         sp_push(c, SP_OBJ, c->root, NULL, (char *)c->obj);
-        return;
+        return c->err == 0;
     }
     top = &c->stack[c->depth - 1U];
     if (top->kind == SP_IGNORE) {
         sp_push(c, SP_IGNORE, NULL, NULL, NULL);
-        return;
+        return c->err == 0;
     }
     if (top->kind == SP_OBJ) {
         const st_field_t *f = c->field;
@@ -542,52 +544,53 @@ static void sp_on_object(void *p)
         c->pending = false;
         if (f == NULL) {
             sp_push(c, SP_IGNORE, NULL, NULL, NULL);
-            return;
+            return c->err == 0;
         }
         if (f->type != VAR_OBJECT) {
             sp_set_err(c, ST_ERR_TYPE);
             sp_push(c, SP_IGNORE, NULL, NULL, NULL);
-            return;
+            return false;
         }
         child = st_field_child(f);
         if (child == NULL) {
             sp_set_err(c, ST_ERR_PARAM);
             sp_push(c, SP_IGNORE, NULL, NULL, NULL);
-            return;
+            return false;
         }
         sp_push(c, SP_OBJ, child, NULL, top->base + f->offset);
-        return;
+        return c->err == 0;
     }
     /* 数组元素 */
     if (!c->elem_valid) {
         sp_push(c, SP_IGNORE, NULL, NULL, NULL);
-        return;
+        return c->err == 0;
     }
     c->elem_valid = false;
     if (c->elem_desc == NULL) {
         sp_set_err(c, ST_ERR_TYPE);
         sp_push(c, SP_IGNORE, NULL, NULL, NULL);
-        return;
+        return false;
     }
     sp_push(c, SP_OBJ, c->elem_desc, NULL, c->elem);
+    return c->err == 0;
 }
 
-static void sp_on_array(void *p)
+static bool sp_on_array(void *p)
 {
     sp_ctx_t *c = (sp_ctx_t *)p;
     sp_frame_t *top;
 
     if (c->err != 0) {
-        return;
+        return false;
     }
     if (c->depth == 0U) {
         sp_set_err(c, ST_ERR_TYPE);         /* 顶层必须是 object */
-        return;
+        return false;
     }
     top = &c->stack[c->depth - 1U];
     if (top->kind == SP_IGNORE) {
         sp_push(c, SP_IGNORE, NULL, NULL, NULL);
-        return;
+        return c->err == 0;
     }
     if (top->kind == SP_OBJ) {
         const st_field_t *f = c->field;
@@ -596,12 +599,12 @@ static void sp_on_array(void *p)
         c->pending = false;
         if (f == NULL) {
             sp_push(c, SP_IGNORE, NULL, NULL, NULL);
-            return;
+            return c->err == 0;
         }
         if (f->type != VAR_ARRAY) {
             sp_set_err(c, ST_ERR_TYPE);
             sp_push(c, SP_IGNORE, NULL, NULL, NULL);
-            return;
+            return false;
         }
         if ((f->flags & ST_FIELD_VEC) != 0U) {
             vec_t *v = (vec_t *)(top->base + f->offset);
@@ -617,52 +620,60 @@ static void sp_on_array(void *p)
             if (esz == 0U) {
                 sp_set_err(c, ST_ERR_PARAM);
                 sp_push(c, SP_IGNORE, NULL, NULL, NULL);
-                return;
+                return false;
             }
             vec_deinit(v);
             if (vec_init(v, esz, 0U) != 0) {
                 sp_set_err(c, ST_ERR_PARAM);
                 sp_push(c, SP_IGNORE, NULL, NULL, NULL);
-                return;
+                return false;
             }
             sp_push(c, SP_ARR, NULL, f, (char *)v);
-            return;
+            return c->err == 0;
         }
         sp_push(c, SP_ARR, NULL, f, top->base + f->offset);
-        return;
+        return c->err == 0;
     }
     sp_set_err(c, ST_ERR_TYPE);             /* 不支持数组元素再是数组 */
+    return false;
 }
 
-static void sp_on_member(void *p, const char *key)
+static bool sp_on_member(void *p, const char *key)
 {
     sp_ctx_t *c = (sp_ctx_t *)p;
     sp_frame_t *top;
 
-    if (c->err != 0 || c->depth == 0U) {
-        return;
+    if (c->err != 0) {
+        return false;
+    }
+    if (c->depth == 0U) {
+        return true;
     }
     top = &c->stack[c->depth - 1U];
     if (top->kind != SP_OBJ) {
-        return;                             /* 忽略容器内的键 */
+        return true;                        /* 忽略容器内的键 */
     }
     c->field = sp_find(top->desc, key);
     c->pending = true;
+    return true;
 }
 
-static void sp_on_item(void *p, uint32_t index)
+static bool sp_on_item(void *p, uint32_t index)
 {
     sp_ctx_t *c = (sp_ctx_t *)p;
     sp_frame_t *top;
     const st_field_t *f;
     uint32_t stride;
 
-    if (c->err != 0 || c->depth == 0U) {
-        return;
+    if (c->err != 0) {
+        return false;
+    }
+    if (c->depth == 0U) {
+        return true;
     }
     top = &c->stack[c->depth - 1U];
     if (top->kind != SP_ARR) {
-        return;
+        return true;
     }
     f = top->field;
     top->index++;
@@ -675,7 +686,7 @@ static void sp_on_item(void *p, uint32_t index)
 
         if (vec_resize(v, index + 1U) != 0) {
             sp_set_err(c, ST_ERR_PARAM);
-            return;
+            return false;
         }
         c->elem = (char *)vec_at(v, index);
         c->elem_valid = (c->elem != NULL);
@@ -684,20 +695,24 @@ static void sp_on_item(void *p, uint32_t index)
             if (c->elem_desc == NULL) {
                 sp_set_err(c, ST_ERR_PARAM);
                 c->elem_valid = false;
+                return false;
+            } else if (c->elem_valid && c->elem_desc->defaults_fn != NULL) {
+                /* 新元素已由 vec_resize 清零，再套用子类型默认值 */
+                c->elem_desc->defaults_fn(c->elem);
             }
         }
-        return;
+        return true;
     }
 
     if (index >= f->count) {
         sp_set_err(c, ST_ERR_RANGE);
-        return;
+        return false;
     }
     if (f->elem_type == VAR_OBJECT) {
         c->elem_desc = st_field_child(f);
         if (c->elem_desc == NULL || c->elem_desc->size == 0U) {
             sp_set_err(c, ST_ERR_PARAM);
-            return;
+            return false;
         }
         stride = c->elem_desc->size;
     } else {
@@ -706,45 +721,47 @@ static void sp_on_item(void *p, uint32_t index)
                      : (uint32_t)st_type_size(f->elem_type);
         if (stride == 0U) {
             sp_set_err(c, ST_ERR_PARAM);
-            return;
+            return false;
         }
     }
     c->elem = top->base + (uint32_t)index * stride;
     c->elem_valid = true;
+    return true;
 }
 
-static void sp_on_end(sp_ctx_t *c, bool object)
+static bool sp_on_end(sp_ctx_t *c, bool object)
 {
     sp_frame_t *top;
 
     if (c->err != 0) {
-        return;
+        return false;
     }
     if (c->depth == 0U) {
         sp_set_err(c, ST_ERR_PARSE);
-        return;
+        return false;
     }
     top = &c->stack[c->depth - 1U];
     if (top->kind == SP_IGNORE) {
         c->depth--;
-        return;
+        return true;
     }
     if ((object && top->kind != SP_OBJ) ||
         (!object && top->kind != SP_ARR)) {
         sp_set_err(c, ST_ERR_PARSE);
-        return;
+        return false;
     }
     c->elem_valid = false;
     c->depth--;
+    return true;
 }
 
-static void sp_on_object_end(void *p) { sp_on_end((sp_ctx_t *)p, true); }
-static void sp_on_array_end(void *p)  { sp_on_end((sp_ctx_t *)p, false); }
+static bool sp_on_object_end(void *p) { return sp_on_end((sp_ctx_t *)p, true); }
+static bool sp_on_array_end(void *p)  { return sp_on_end((sp_ctx_t *)p, false); }
 
 typedef struct {
     var_e   type;
     char   *ptr;
-    uint16_t cap;
+    uint32_t cap;
     const st_enum_t *tab;   /* 非 NULL：按枚举名字解析 */
 } sp_target_t;
 
@@ -798,14 +815,17 @@ static int st_store_text_int(var_e type, char *dst, const char *str)
     return st_store_int(type, dst, neg, mag);
 }
 
-static void sp_on_string(void *p, const char *str)
+static bool sp_on_string(void *p, const char *str)
 {
     sp_ctx_t *c = (sp_ctx_t *)p;
     sp_target_t t;
     uint32_t n;
 
-    if (c->err != 0 || !sp_target(c, &t)) {
-        return;
+    if (c->err != 0) {
+        return false;
+    }
+    if (!sp_target(c, &t)) {
+        return c->err == 0;                 /* 未知字段/多余元素：继续 */
     }
 #if ST_ENABLE_ENUM
     /* 枚举：字符串按名字查表，写入底层整数 */
@@ -814,65 +834,101 @@ static void sp_on_string(void *p, const char *str)
         int rc;
 
         if (!st_enum_value_find(t.tab, str, &v)) {
-            /* 未知名字：先按整数文本解析（如 "2"），否则取该宽度最大值 */
+            /* 未知名字：先按整数文本解析（如 "2"） */
             if (st_store_text_int(t.type, t.ptr, str) == ST_OK) {
-                return;
+                return true;
             }
-            sp_set_err(c, sp_store_enum_max(t.type, t.ptr));
-            return;
+            if (c->enum_max) {
+                int erc = sp_store_enum_max(t.type, t.ptr);
+
+                if (erc != ST_OK) {
+                    sp_set_err(c, erc);
+                    return false;
+                }
+                return true;                /* 写入该宽度最大值后继续解析 */
+            }
+            sp_set_err(c, ST_ERR_RANGE);    /* 默认拒绝未知枚举名 */
+            return false;
         }
         rc = sp_store_int(t.type, t.ptr, v);
         if (rc != ST_OK) {
             sp_set_err(c, rc);
+            return false;
         }
-        return;
+        return true;
     }
 #endif
     if (t.type != VAR_STRING) {
+        /* 数值字段允许字符串形式：先整数，再浮点 */
         int rc = st_store_text_int(t.type, t.ptr, str);
 
         if (rc == ST_OK) {
-            return;                     /* 整数目标：支持十进制/十六进制字符串 */
+            return true;
         }
-        sp_set_err(c, rc);
-        return;
+        if (rc != ST_ERR_TYPE) {
+            sp_set_err(c, rc);          /* 溢出等错误原样上报 */
+            return false;
+        }
+        if (t.type == VAR_FLOAT32) {
+            float f;
+
+            if (strconv_to_float(str, &f)) {
+                *(float *)t.ptr = f;
+                return true;
+            }
+        } else if (t.type == VAR_FLOAT64) {
+            double d;
+
+            if (strconv_to_double(str, &d)) {
+                *(double *)t.ptr = d;
+                return true;
+            }
+        }
+        sp_set_err(c, ST_ERR_TYPE);
+        return false;
     }
     n = (uint32_t)strlen(str);
     if (n >= t.cap) {
         if (!c->truncate) {
             sp_set_err(c, ST_ERR_RANGE);
-            return;
+            return false;
         }
         n = t.cap - 1U;
     }
     memcpy(t.ptr, str, n);
     t.ptr[n] = '\0';
+    return true;
 }
 
-static void sp_on_boolean(void *p, bool value)
-{
-    sp_ctx_t *c = (sp_ctx_t *)p;
-    sp_target_t t;
-
-    if (c->err != 0 || !sp_target(c, &t)) {
-        return;
-    }
-    if (t.type != VAR_BOOL) {
-        sp_set_err(c, ST_ERR_TYPE);
-        return;
-    }
-    *(bool *)t.ptr = value;
-}
-
-static void sp_on_null(void *p)
+static bool sp_on_boolean(void *p, bool value)
 {
     sp_ctx_t *c = (sp_ctx_t *)p;
     sp_target_t t;
 
     if (c->err != 0) {
-        return;
+        return false;
+    }
+    if (!sp_target(c, &t)) {
+        return c->err == 0;
+    }
+    if (t.type != VAR_BOOL) {
+        sp_set_err(c, ST_ERR_TYPE);
+        return false;
+    }
+    *(bool *)t.ptr = value;
+    return true;
+}
+
+static bool sp_on_null(void *p)
+{
+    sp_ctx_t *c = (sp_ctx_t *)p;
+    sp_target_t t;
+
+    if (c->err != 0) {
+        return false;
     }
     (void)sp_target(c, &t);                 /* null：消费位置但不修改 */
+    return c->err == 0;
 }
 
 static int sp_store_number(var_e type, char *dst, const char *raw)
@@ -900,25 +956,30 @@ static int sp_store_number(var_e type, char *dst, const char *raw)
     }
 }
 
-static void sp_on_number(void *p, const char *raw, double value)
+static bool sp_on_number(void *p, const char *raw, double value)
 {
     sp_ctx_t *c = (sp_ctx_t *)p;
     sp_target_t t;
     int rc;
 
     (void)value;
-    if (c->err != 0 || !sp_target(c, &t)) {
-        return;
+    if (c->err != 0) {
+        return false;
+    }
+    if (!sp_target(c, &t)) {
+        return c->err == 0;
     }
     if (t.type == VAR_BOOL || t.type == VAR_STRING ||
         t.type == VAR_OBJECT || t.type == VAR_ARRAY) {
         sp_set_err(c, ST_ERR_TYPE);
-        return;
+        return false;
     }
     rc = sp_store_number(t.type, t.ptr, raw);
     if (rc != ST_OK) {
         sp_set_err(c, rc);
+        return false;
     }
+    return true;
 }
 
 static const json_in_cb_t s_sp_cb = {
@@ -939,6 +1000,7 @@ static int st_parse_stream(const st_desc_t *desc, void *obj, stream_t *in,
     c.root = desc;
     c.obj = obj;
     c.truncate = ((flags & ST_F_TRUNCATE_STR) != 0U);
+    c.enum_max = ((flags & ST_F_ENUM_MAX) != 0U);
 
     if (json_in_init(&ji, in, &s_sp_cb, &c, sbuf, sizeof(sbuf)) !=
         JSON_IN_OK) {
@@ -964,17 +1026,41 @@ static int st_parse_stream(const st_desc_t *desc, void *obj, stream_t *in,
 int struct_json_from_stream(const st_desc_t *desc, void *obj, stream_t *in,
                             uint32_t flags)
 {
+    void *tmp;
+    int rc;
+
     if (desc == NULL || obj == NULL || in == NULL) {
         return ST_ERR_PARAM;
     }
-    return st_parse_stream(desc, obj, in, flags);
+    if ((flags & ST_F_ROLLBACK) == 0U || desc->size == 0U ||
+        desc->defaults_fn == NULL || desc->free_fn == NULL) {
+        return st_parse_stream(desc, obj, in, flags);
+    }
+    /* 事务解析：先写临时对象，成功后再整体提交 */
+    tmp = ros_mem_calloc(1U, desc->size);
+    if (tmp == NULL) {
+        return ST_ERR_PARAM;
+    }
+    desc->defaults_fn(tmp);
+    rc = st_parse_stream(desc, tmp, in, flags);
+    if (rc == ST_OK) {
+        memcpy(obj, tmp, desc->size);   /* 动态字段所有权转移到目标 */
+    } else {
+        desc->free_fn(tmp);
+    }
+    ros_mem_free(tmp);
+    return rc;
 }
 
 int struct_json_from_text_ex(const st_desc_t *desc, void *obj,
                              const char *text, uint32_t len, uint32_t flags)
 {
     string_stream_t ss;
+    void *tmp = NULL;
+    void *target = obj;
+    bool rollback;
     int rc;
+    uint32_t i;
 
     if (desc == NULL || obj == NULL || text == NULL) {
         return ST_ERR_PARAM;
@@ -983,17 +1069,36 @@ int struct_json_from_text_ex(const st_desc_t *desc, void *obj,
                                 (len == 0U) ? (uint32_t)strlen(text) : len) != 0) {
         return ST_ERR_PARAM;
     }
-    rc = st_parse_stream(desc, obj, (stream_t *)&ss, flags);
-    if (rc == ST_OK) {
-        uint32_t i;
 
+    rollback = ((flags & ST_F_ROLLBACK) != 0U) && desc->size != 0U &&
+               desc->defaults_fn != NULL && desc->free_fn != NULL;
+    if (rollback) {
+        tmp = ros_mem_calloc(1U, desc->size);
+        if (tmp == NULL) {
+            return ST_ERR_PARAM;
+        }
+        desc->defaults_fn(tmp);
+        target = tmp;
+    }
+
+    rc = st_parse_stream(desc, target, (stream_t *)&ss, flags);
+    if (rc == ST_OK) {
         for (i = ss.pos; i < ss.len; i++) {
             char ch = ss.buf[i];
 
             if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n') {
-                return ST_ERR_PARSE;
+                rc = ST_ERR_PARSE;
+                break;
             }
         }
+    }
+    if (rollback) {
+        if (rc == ST_OK) {
+            memcpy(obj, tmp, desc->size);   /* 提交 */
+        } else {
+            desc->free_fn(tmp);
+        }
+        ros_mem_free(tmp);
     }
     return rc;
 }

@@ -125,8 +125,7 @@ int ros_msgq_send(ros_msgq_t *mq, const void *msg, uint32_t len,
         /* 条件检查与入链同临界区，避免接收方唤醒落在两者之间 */
         rc = ros_wait_retry_locked(&mq->send_wait, deadline, timeout);
         if (rc != ROS_OK) {
-            ros_port_critical_exit();   /* 阻塞成功时临界区已由等待原语退出 */
-            return rc;
+            return rc;                  /* 等待原语返回时已退出临界区 */
         }
     }
 }
@@ -183,8 +182,7 @@ int ros_msgq_recv(ros_msgq_t *mq, void *msg, uint32_t max_len,
         /* 条件检查与入链同临界区，避免发送方唤醒落在两者之间 */
         rc = ros_wait_retry_locked(&mq->recv_wait, deadline, timeout);
         if (rc != ROS_OK) {
-            ros_port_critical_exit();   /* 阻塞成功时临界区已由等待原语退出 */
-            return rc;
+            return rc;                  /* 等待原语返回时已退出临界区 */
         }
     }
 }

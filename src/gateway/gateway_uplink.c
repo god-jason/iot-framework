@@ -40,19 +40,33 @@ static int build_payload(const char *const *keys, value_t *const *vals,
         return GATEWAY_ERR_IO;
     }
     make_msg_id(id, sizeof(id));
-    (void)var_object_put_str(root, "id", id);
+    if (!var_object_put_str(root, "id", id)) {
+        var_free(root);
+        return GATEWAY_ERR_IO;
+    }
 
     if (var_object_new(&params) == NULL) {
         var_free(root);
         return GATEWAY_ERR_IO;
     }
     for (i = 0U; i < count; i++) {
-        (void)var_object_put_var(&params, keys[i], &vals[i]->value);
+        if (!var_object_put_var(&params, keys[i], &vals[i]->value)) {
+            var_free(&params);
+            var_free(root);
+            return GATEWAY_ERR_IO;
+        }
     }
-    (void)var_object_put_var(root, "params", &params);
+    if (!var_object_put_var(root, "params", &params)) {
+        var_free(&params);
+        var_free(root);
+        return GATEWAY_ERR_IO;
+    }
     var_free(&params);
-    (void)var_object_put_int64(root, "time",
-                               (int64_t)(ros_tick_get() + 1700000000000ULL));
+    if (!var_object_put_int64(root, "time",
+                              (int64_t)(ros_tick_get() + 1700000000000ULL))) {
+        var_free(root);
+        return GATEWAY_ERR_IO;
+    }
     return GATEWAY_OK;
 }
 
@@ -94,14 +108,18 @@ static int gateway_uplink_build_json_impl(const gateway_dev_t *dev, bool force, 
     if (dev == NULL || buf == NULL || cap == 0U) {
         return GATEWAY_ERR_PARAM;
     }
+    gateway_lock();
     n = collect_values((gateway_dev_t *)dev, force, keys, vals,
                        (uint16_t)gateway_report_max_points());
     if (n == 0U) {
+        gateway_unlock();
         return 0;
     }
     if (build_payload(keys, vals, n, &root) != GATEWAY_OK) {
+        gateway_unlock();
         return GATEWAY_ERR_IO;
     }
+    gateway_unlock();
     if (string_stream_open_write(&ss, buf, cap) != 0) {
         var_free(&root);
         return GATEWAY_ERR_PARAM;
@@ -124,17 +142,19 @@ static int gateway_uplink_report_impl(bool force)
     char payload[512];
     const char *keys[GATEWAY_MAX_POINTS];
     value_t *vals[GATEWAY_MAX_POINTS];
+    uint32_t mcount;
     uint32_t i;
     int sent = 0;
 
-    if (gateway_master_count() == 0U) {
+    mcount = gateway_master_count();
+    if (mcount == 0U) {
         return GATEWAY_ERR_PARAM;
     }
     if (!master_is_online()) {
         return 0;                          /* 离线：保留 dirty */
     }
 
-    for (i = 0U; i < gateway_master_count(); i++) {
+    for (i = 0U; i < mcount; i++) {
         gateway_master_t *m = gateway_master_at(i);
         uint32_t k;
 
@@ -152,19 +172,24 @@ static int gateway_uplink_report_impl(bool force)
                 dev->model == NULL) {
                 continue;
             }
+            gateway_lock();
             total = collect_values(dev, force, keys, vals,
                                    (uint16_t)GATEWAY_MAX_POINTS);
+            gateway_unlock();
             while (off < total) {
                 uint16_t n = (uint16_t)(total - off);
                 string_stream_t ss;
                 var_t root;
+                int rc;
                 int len;
 
                 if (n > gateway_report_max_points()) {
                     n = gateway_report_max_points();
                 }
-                if (build_payload(&keys[off], &vals[off], n, &root) !=
-                    GATEWAY_OK) {
+                gateway_lock();
+                rc = build_payload(&keys[off], &vals[off], n, &root);
+                gateway_unlock();
+                if (rc != GATEWAY_OK) {
                     break;
                 }
                 if (string_stream_open_write(&ss, payload, sizeof(payload)) !=
@@ -204,40 +229,48 @@ int gateway_uplink_report(bool force)
 
 /* ============================== 下行 ============================== */
 
+/* property/get 应答：返回全部有效属性（键为 "设备.属性"） */
 static void reply_status(const char *topic, const var_t *req)
 {
     var_t data;
-    var_t devs;
+    char key[GATEWAY_ID_MAX + GATEWAY_KEY_MAX + 2U];
     uint32_t i;
 
+    gateway_lock();
     if (var_object_new(&data) == NULL) {
+        gateway_unlock();
         return;
     }
-    (void)var_object_put_int32(&data, "masters", (int32_t)gateway_master_count());
-    (void)var_object_put_int32(&data, "models", (int32_t)thing_model_count());
-    (void)var_object_put_int32(&data, "online",
-                               (int32_t)gateway_dev_online_count());
-    if (var_object_new(&devs) != NULL) {
-        for (i = 0U; i < gateway_master_count(); i++) {
-            gateway_master_t *m = gateway_master_at(i);
-            uint32_t k;
+    for (i = 0U; i < gateway_master_count(); i++) {
+        gateway_master_t *m = gateway_master_at(i);
+        uint32_t k;
 
-            if (m == NULL) {
+        if (m == NULL) {
+            continue;
+        }
+        for (k = 0U; k < vec_size(&m->devs); k++) {
+            gateway_dev_t **pp = (gateway_dev_t **)vec_at(&m->devs, k);
+            gateway_dev_t *d = (pp != NULL) ? *pp : NULL;
+            map_iter_t it;
+            map_item_t item;
+
+            if (d == NULL) {
                 continue;
             }
-            for (k = 0U; k < vec_size(&m->devs); k++) {
-                gateway_dev_t **pp = (gateway_dev_t **)vec_at(&m->devs, k);
-                const gateway_dev_t *d = (pp != NULL) ? *pp : NULL;
+            map_iter_begin(&d->values, &it);
+            while (map_iter_next(&it, &item)) {
+                value_t *val = (value_t *)item.value;
 
-                if (d != NULL) {
-                    (void)var_object_put_int32(&devs, d->base.id,
-                                               d->online ? 1 : 0);
+                if (val == NULL || val->qual != VALUE_Q_GOOD) {
+                    continue;
                 }
+                (void)str_printf(key, sizeof(key), "%s.%s", d->base.id,
+                                 item.key);
+                (void)var_object_put_var(&data, key, &val->value);
             }
         }
-        (void)var_object_put_var(&data, "dev", &devs);
-        var_free(&devs);
     }
+    gateway_unlock();
 
     (void)master_reply(topic, req, 1, "success", &data);
     var_free(&data);
@@ -291,7 +324,9 @@ static bool find_property(const char *name, gateway_dev_t **dev_out,
         }
     }
     if (found == NULL) {
-        for (i = 0U; i < gateway_master_count() && found == NULL; i++) {
+        bool ambiguous = false;
+
+        for (i = 0U; i < gateway_master_count() && !ambiguous; i++) {
             gateway_master_t *m = gateway_master_at(i);
             uint32_t k;
 
@@ -302,11 +337,19 @@ static bool find_property(const char *name, gateway_dev_t **dev_out,
                 gateway_dev_t **pp = (gateway_dev_t **)vec_at(&m->devs, k);
                 gateway_dev_t *d = (pp != NULL) ? *pp : NULL;
 
-                if (d != NULL && gateway_dev_value(d, key) != NULL) {
+                if (d == NULL || gateway_dev_value(d, key) == NULL) {
+                    continue;
+                }
+                if (found == NULL) {
                     found = d;
+                } else if (found != d) {
+                    ambiguous = true;   /* 同名属性跨设备：必须用 dev.key */
                     break;
                 }
             }
+        }
+        if (ambiguous) {
+            return false;
         }
     }
     if (found == NULL) {
@@ -354,7 +397,9 @@ static void on_property_set(master_cmd_e cmd, const char *topic,
         (void)master_reply(topic, msg, 0, "invalid params", NULL);
         return;
     }
+    gateway_lock();
     (void)var_object_foreach(params, set_property_one, &ok);
+    gateway_unlock();
     (void)master_reply(topic, msg, ok, (ok != 0) ? "success" : "write failed",
                        NULL);
 }
@@ -396,7 +441,12 @@ static void on_setting_set(master_cmd_e cmd, const char *topic,
     report = (cfg != NULL) ? var_object_get(cfg, "report") : NULL;
     if (report != NULL) {
         v = var_object_get(report, "interval");
-        if (v != NULL && var_to_int32(v, &iv) && iv > 0) {
+        if (v != NULL && var_to_int32(v, &iv)) {
+            /* 秒 → 毫秒：限制上限避免 32 位乘法溢出 */
+            if (iv <= 0 || iv > (int32_t)(0x7FFFFFFFU / 1000U)) {
+                (void)master_reply(topic, msg, 0, "invalid interval", NULL);
+                return;
+            }
             gateway_set_report_period((uint32_t)iv * 1000U);
         }
         v = var_object_get(report, "max_points");
@@ -454,9 +504,9 @@ static void on_unknown(master_cmd_e cmd, const char *topic,
                        const var_t *msg, void *user)
 {
     (void)cmd;
+    (void)topic;
     (void)msg;
     (void)user;
-    LOG_INFO("gw", "unknown topic: %s", topic);
 }
 
 void gateway_uplink_attach(void)

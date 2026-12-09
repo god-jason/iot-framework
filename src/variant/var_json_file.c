@@ -16,6 +16,7 @@ int var_to_json_file(const var_t *v, const char *path)
 {
     file_stream_t fs;
     int n;
+    int rc;
 
     if (v == NULL || path == NULL) {
         return -1;
@@ -24,8 +25,33 @@ int var_to_json_file(const var_t *v, const char *path)
         return -1;
     }
     n = var_to_json_stream(v, (stream_t *)&fs);
-    file_stream_close(&fs);             /* 关闭即提交（VFS 层负责落盘） */
-    return n;
+    rc = file_stream_close_ex(&fs);     /* 关闭即提交，返回落盘结果 */
+    if (n < 0) {
+        return n;
+    }
+    return (rc < 0) ? rc : n;
+}
+
+/* 解析后检查文件剩余内容是否只有 JSON 空白 */
+static bool vj_file_rest_blank(file_stream_t *fs)
+{
+    uint8_t buf[32];
+
+    for (;;) {
+        int n = stream_read((stream_t *)fs, buf, sizeof(buf), 0U);
+        int i;
+
+        if (n <= 0) {
+            return true;                /* EOF / 无更多数据 */
+        }
+        for (i = 0; i < n; i++) {
+            char c = (char)buf[i];
+
+            if (c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+                return false;
+            }
+        }
+    }
 }
 
 bool var_from_json_file(const char *path, var_t *out, char *strbuf,
@@ -41,6 +67,11 @@ bool var_from_json_file(const char *path, var_t *out, char *strbuf,
         return false;
     }
     ok = var_from_json_stream((stream_t *)&fs, out, strbuf, strcap);
+    if (ok && !vj_file_rest_blank(&fs)) {
+        var_free(out);                  /* 尾部还有内容：不是单个 JSON 文件 */
+        var_init(out);
+        ok = false;
+    }
     file_stream_close(&fs);
     return ok;
 }

@@ -9,6 +9,17 @@
 #include "var.h"
 #include "ros_mem.h"
 
+/* 数组遍历：首个元素即停止 */
+static bool cb_stop_first(uint32_t index, const var_t *elem, void *ctx)
+{
+    int *count = (int *)ctx;
+
+    (void)index;
+    (void)elem;
+    (*count)++;
+    return false;
+}
+
 void ut_var(void)
 {
     var_t v;
@@ -186,6 +197,104 @@ void ut_var(void)
             var_free(&v);
             TF_CHECK(var_is_none(&v));
         }
+    }
+    tf_end();
+
+    tf_begin("var/安全访问与就地更新");
+    var_init(&v);
+    TF_CHECK(var_object_new(&v) != NULL);
+    TF_CHECK(var_object_put_int32(&v, "n", 1));
+    TF_CHECK_INT(var_object_get_int32_or(&v, "n", -1), 1);
+    TF_CHECK_INT(var_object_get_int32_or(&v, "missing", -1), -1);
+    {
+        const var_t *slot = var_object_get(&v, "n");
+        var_t nv;
+
+        var_set_int32(&nv, 42);
+        TF_CHECK(var_object_update(&v, "n", &nv));
+        TF_CHECK(var_object_get(&v, "n") == slot);   /* 原地更新，不重新分配 */
+        TF_CHECK_INT(var_object_get_int32(&v, "n"), 42);
+    }
+    var_free(&v);
+    tf_end();
+
+    tf_begin("var/值转移 take");
+    var_init(&v);
+    TF_CHECK(var_object_new(&v) != NULL);
+    {
+        var_t val;
+
+        var_set_int32(&val, 7);
+        TF_CHECK(var_object_take(&v, "k", &val));
+        TF_CHECK(val.type == VAR_NONE);             /* 所有权已转移 */
+        TF_CHECK_INT(var_object_get_int32(&v, "k"), 7);
+    }
+    var_free(&v);
+
+    var_init(&v);
+    TF_CHECK(var_array_new(&v) != NULL);
+    {
+        var_t val;
+
+        var_set_float32(&val, 1.5f);
+        TF_CHECK(var_array_take(&v, &val));
+        TF_CHECK(val.type == VAR_NONE);
+        TF_CHECK_INT((int)var_array_size(&v), 1);
+    }
+    var_free(&v);
+    tf_end();
+
+    tf_begin("var/字符串私有克隆");
+    {
+        char arena[32];
+        uint32_t used = 0U;
+        var_t src;
+        var_t dst;
+
+        var_init(&src);
+        var_init(&dst);
+        var_set_string(&src, "hello");
+        TF_CHECK(var_clone_text(&src, &dst, arena, sizeof(arena), &used));
+        TF_CHECK(dst.type == VAR_STRING);
+        TF_CHECK_STR(dst.value.s, "hello");
+        TF_CHECK(dst.value.s != src.value.s);       /* 指向 arena 的副本 */
+        var_free(&dst);
+    }
+    tf_end();
+
+    tf_begin("var/foreach_ex 停止标志");
+    {
+        bool stopped = false;
+        int count = 0;
+
+        var_init(&v);
+        TF_CHECK(var_array_new(&v) != NULL);
+        (void)var_array_push_int32(&v, 1);
+        (void)var_array_push_int32(&v, 2);
+        TF_CHECK(!var_array_foreach_ex(&v, cb_stop_first, &count, &stopped));
+        TF_CHECK(stopped);
+        TF_CHECK_INT(count, 1);
+        var_free(&v);
+    }
+    tf_end();
+
+    tf_begin("var/字符串转 double 精度");
+    var_set_string(&v, "0.123456789012345");
+    {
+        double d = 0.0;
+
+        TF_CHECK(var_to_float64(&v, &d));
+        TF_CHECK(d > 0.1234567890123 && d < 0.1234567890124);
+    }
+    tf_end();
+
+    tf_begin("var/浮点转文本");
+    {
+        char fb[32];
+
+        var_set_float32(&v, 3.25f);
+        TF_CHECK(var_to_string(&v, fb, sizeof(fb)));
+        TF_CHECK(fb[0] != '\0');
     }
     tf_end();
 }

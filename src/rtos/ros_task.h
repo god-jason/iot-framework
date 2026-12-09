@@ -116,6 +116,8 @@ struct ros_task {
 
     bool created;                   /* 是否已创建（调试用） */
     bool stack_owned;               /* 栈是否由 ros_task_create_dynamic 分配 */
+    bool zombie;                    /* 已退出、等待 idle 回收（动态任务） */
+    list_node_t zombie_node;        /* 僵尸任务回收链节点 */
     uint16_t tid;                   /* 任务 ID：注册时分配，0 表示未注册 */
 };
 
@@ -265,7 +267,34 @@ int ros_task_wait_notify(ros_task_t *task, uint32_t timeout, uint32_t *value);
 /* 清除未消费的通知 */
 void ros_task_notify_clear(ros_task_t *task);
 
+#if ROS_USE_NOTIFY_MODES
+/* 通知发送模式（与 FreeRTOS xTaskNotify 语义对齐） */
+typedef enum {
+    ROS_NOTIFY_OVERWRITE = 0,   /* 覆盖旧值（默认，等同 ros_task_notify） */
+    ROS_NOTIFY_NO_OVERWRITE,    /* 已有未消费通知时不覆盖，返回 ROS_BUSY */
+    ROS_NOTIFY_SET_BITS,        /* 与旧值按位或 */
+    ROS_NOTIFY_INCREMENT        /* 旧值自增（忽略 value） */
+} ros_notify_mode_e;
+
+int ros_task_notify_ex(ros_task_t *task, uint32_t value, ros_notify_mode_e mode);
+#endif
+
 #endif /* ROS_USE_NOTIFY */
+
+/* ============================== 生命周期扩展 ============================== */
+
+/* 由 idle 任务调用：回收已退出动态任务的栈与 TCB（内核内部使用） */
+void ros_task_reap(void);
+
+/*
+ * 强制终止任务（可作用于 READY/BLOCKED/DELAYED/SUSPENDED）：
+ *   - 从等待队列/延时链表/就绪表摘除，标记 TERMINATED 并移出注册表；
+ *   - 动态任务的栈与 TCB 交由 idle 回收；
+ *   - 当前任务调用等价于 ros_task_exit()（不返回）；
+ *   - 不释放该任务持有的互斥量（调用方需自行保证）。
+ * 返回 ROS_OK / ROS_INVALID_PARAM。
+ */
+int ros_task_terminate(ros_task_t *task);
 
 #ifdef __cplusplus
 }

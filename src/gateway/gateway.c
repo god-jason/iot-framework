@@ -13,6 +13,7 @@
  */
 
 #include "gateway.h"
+#include "master.h"
 
 #include "ros.h"
 #include "strings.h"
@@ -169,6 +170,7 @@ static int gw_masters_create(void)
 
 static void gw_runtime_reset(void)
 {
+    gateway_lock();
     /* 主站销毁时会把设备从 s_devices 反注册 */
     gateway_master_reset();
     if (s_maps_ready) {
@@ -178,15 +180,18 @@ static void gw_runtime_reset(void)
     gw_streams_close();
     gateway_load_reset();
     s_loaded = false;
+    gateway_unlock();
 }
 
 int gateway_init(void)
 {
+    gateway_lock();
     gw_runtime_reset();
     s_report_period_ms = GATEWAY_DEFAULT_REPORT;
     s_report_max_points = GATEWAY_REPORT_MAX_POINTS;
     maps_ensure();
     s_inited = true;
+    gateway_unlock();
 
     gateway_uplink_attach();
     return GATEWAY_OK;
@@ -197,68 +202,104 @@ static int gw_load_all(void)
 {
     int rc;
 
+    gateway_lock();
     gw_runtime_reset();
     gateway_load_models_free();
 
     rc = gateway_load_link();
     if (rc != GATEWAY_OK) {
         LOG_ERROR("gw", "load links failed (%d)", rc);
-        return rc;
+        goto out;
     }
     rc = gw_masters_create();
     if (rc != GATEWAY_OK) {
         LOG_ERROR("gw", "create masters failed (%d)", rc);
-        return rc;
+        goto out;
     }
     rc = gateway_load_devices();
     if (rc != GATEWAY_OK) {
         LOG_ERROR("gw", "load devices failed (%d)", rc);
-        return rc;
+        goto out;
     }
     s_loaded = true;
     LOG_INFO("gw", "loaded: masters=%u devices=%u models=%u",
           (unsigned)gateway_master_count(), (unsigned)gateway_device_count(),
           (unsigned)thing_model_count());
-    return GATEWAY_OK;
+out:
+    gateway_unlock();
+    return rc;
 }
 
 int gateway_load(void)
 {
+    int rc;
+
     if (!s_inited) {
         (void)gateway_init();
     }
-    gateway_stop();
-    return gw_load_all();
+    rc = gateway_stop();
+    if (rc != GATEWAY_OK) {
+        LOG_ERROR("gw", "stop timeout, skip reload");
+        return rc;
+    }
+    /* 采集任务已退出；再冻结 master 任务，确保没有下行回调访问旧设备 */
+    master_lock();
+    rc = gw_load_all();
+    master_unlock();
+    return rc;
 }
 
 void gateway_unload(void)
 {
-    gateway_stop();
+    if (gateway_stop() != GATEWAY_OK) {
+        LOG_ERROR("gw", "stop timeout, keep resources");
+        return;                         /* 任务仍存活：禁止释放 */
+    }
+    master_lock();
     gw_runtime_reset();
     gateway_load_models_free();
+    master_unlock();
 }
 
 /* ============================== 索引查询 ============================== */
 
 gateway_master_t *gateway_master_find(const char *link_id)
 {
+    gateway_master_t *m;
+
     if (!s_maps_ready || link_id == NULL || link_id[0] == '\0') {
         return NULL;
     }
-    return (gateway_master_t *)map_get_ptr(&s_masters, link_id);
+    gateway_lock();
+    m = (gateway_master_t *)map_get_ptr(&s_masters, link_id);
+    gateway_unlock();
+    return m;
 }
 
 gateway_dev_t *gateway_device_find(const char *id)
 {
+    gateway_dev_t *dev;
+
     if (!s_maps_ready || id == NULL || id[0] == '\0') {
         return NULL;
     }
-    return (gateway_dev_t *)map_get_ptr(&s_devices, id);
+    gateway_lock();
+    dev = (gateway_dev_t *)map_get_ptr(&s_devices, id);
+    gateway_unlock();
+    return dev;
 }
 
 uint32_t gateway_device_count(void)
 {
-    return s_maps_ready ? map_size(&s_devices) : 0U;
+    uint32_t n;
+
+    if (!s_maps_ready) {
+        return 0U;
+    }
+    gateway_lock();
+    n = map_size(&s_devices);
+    gateway_unlock();
+    return n;
 }
 
 int gateway_device_register(gateway_dev_t *dev)
@@ -287,10 +328,11 @@ void gateway_device_unregister(const char *id)
 static bool poll_due_devices(void)
 {
     uint32_t now = ros_tick_get();
+    uint32_t mcount = gateway_master_count();
     uint32_t i;
     bool any = false;
 
-    for (i = 0U; i < gateway_master_count(); i++) {
+    for (i = 0U; i < mcount && !s_stop; i++) {
         gateway_master_t *m = gateway_master_at(i);
         uint32_t k;
 
@@ -301,6 +343,9 @@ static bool poll_due_devices(void)
             gateway_dev_t **pp = (gateway_dev_t **)vec_at(&m->devs, k);
             gateway_dev_t *d = (pp != NULL) ? *pp : NULL;
 
+            if (s_stop) {
+                break;                  /* 尽快响应 stop，缩短退出等待 */
+            }
             if (d == NULL || d->base.disabled) {
                 continue;
             }
@@ -343,7 +388,7 @@ static void gateway_task_entry(void *arg)
         if (!poll_due_devices()) {
             ros_sleep_ms(10U);
         }
-        if ((int32_t)(ros_tick_get() - s_report_at) >= 0) {
+        if (!s_stop && (int32_t)(ros_tick_get() - s_report_at) >= 0) {
             s_report_at = ros_tick_get() + gateway_report_period_ms();
             (void)gateway_uplink_report(false);
         }
@@ -378,23 +423,29 @@ int gateway_start(void)
     return s_start_result;
 }
 
-void gateway_stop(void)
+int gateway_stop(void)
 {
-    int i;
+    uint32_t waited = 0U;
 
     if (s_task == NULL) {
-        return;
+        return GATEWAY_OK;
     }
     LOG_INFO("gw", "collect task stopping");
     s_stop = true;
-    for (i = 0; i < 50 && s_task != NULL; i++) {
+    while (s_task != NULL && waited < GATEWAY_STOP_TIMEOUT_MS) {
         ros_sleep_ms(10U);
+        waited += 10U;
     }
+    if (s_task != NULL) {
+        LOG_ERROR("gw", "collect task stop timeout (%ums)", (unsigned)waited);
+        return GATEWAY_ERR_IO;
+    }
+    return GATEWAY_OK;
 }
 
 /* ============================== 便捷封装 ============================== */
 
-int gateway_poll_once(const char *dev_id)
+static int gateway_poll_once_impl(const char *dev_id)
 {
     uint32_t i;
     int ok = 0;
@@ -437,6 +488,16 @@ int gateway_poll_once(const char *dev_id)
     return ok;
 }
 
+int gateway_poll_once(const char *dev_id)
+{
+    int rc;
+
+    gateway_lock();
+    rc = gateway_poll_once_impl(dev_id);
+    gateway_unlock();
+    return rc;
+}
+
 int gateway_report(bool force)
 {
     return gateway_uplink_report(force);
@@ -450,6 +511,7 @@ void gateway_mark_dirty(const char *dev_id, bool force)
     if (!s_maps_ready) {
         return;
     }
+    gateway_lock();
     map_iter_begin(&s_devices, &it);
     while (map_iter_next(&it, &item)) {
         gateway_dev_t *dev = (gateway_dev_t *)item.value;
@@ -474,6 +536,7 @@ void gateway_mark_dirty(const char *dev_id, bool force)
             }
         }
     }
+    gateway_unlock();
 }
 
 const gateway_dev_t *gateway_find_dev(const char *id)
@@ -490,6 +553,7 @@ uint8_t gateway_online_count(void)
     if (!s_maps_ready) {
         return 0U;
     }
+    gateway_lock();
     map_iter_begin(&s_devices, &it);
     while (map_iter_next(&it, &item)) {
         const gateway_dev_t *d = (const gateway_dev_t *)item.value;
@@ -498,10 +562,11 @@ uint8_t gateway_online_count(void)
             n++;
         }
     }
+    gateway_unlock();
     return n;
 }
 
-int gateway_status(char *buf, uint32_t cap)
+static int gateway_status_impl(char *buf, uint32_t cap)
 {
     int n;
     uint32_t i;
@@ -558,6 +623,16 @@ int gateway_status(char *buf, uint32_t cap)
             n += y;
         }
     }
+    return n;
+}
+
+int gateway_status(char *buf, uint32_t cap)
+{
+    int n;
+
+    gateway_lock();
+    n = gateway_status_impl(buf, cap);
+    gateway_unlock();
     return n;
 }
 

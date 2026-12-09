@@ -54,6 +54,13 @@ int ros_stdio_set(stream_t *io);
 /* 丢弃输入输出（/dev/null）：write 返回 len，read 返回 0，close 返回 0 */
 stream_t *ros_io_null(void);
 
+/*
+ * 全局 IO 串行锁：跨任务串行化共享总线/外设访问（如网关 Modbus 链路），
+ * 同一任务内可重入（按持有深度计数），无任务上下文时为空操作。
+ */
+void ros_io_lock(void);
+void ros_io_unlock(void);
+
 /* ============================== stdio 风格封装 ============================== */
 /*
  * 与标准 stdio 对应，固定使用 ros_stdio()（当前任务 stdio，未绑定则默认）。

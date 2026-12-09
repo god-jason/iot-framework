@@ -21,10 +21,26 @@
 #include "mqtt.h"
 #include "ros.h"
 #include "ros_mem.h"
+#include "ros_task.h"
+#include "ros_sched.h"
+#include "ros_mutex.h"
+#include "ros_port.h"
+#include "ros_wait.h"
 #include "common.h"
 #include "strings.h"
 
 #include <string.h>
+
+/* master 独立任务：连接/收发/心跳都不再占用应用主循环 */
+#ifndef MASTER_TASK_STACK
+#define MASTER_TASK_STACK   4096U
+#endif
+#ifndef MASTER_TASK_PRIO
+#define MASTER_TASK_PRIO    6U
+#endif
+#ifndef MASTER_TASK_PERIOD_MS
+#define MASTER_TASK_PERIOD_MS 10U
+#endif
 
 /* 下行主题后缀（不含前缀） */
 static const char *const k_down_suffix[] = {
@@ -65,6 +81,70 @@ typedef struct {
 } master_ctx_t;
 
 static master_ctx_t s_m;
+
+/* MQTT 客户端互斥：master 任务与网关任务（上报/下行回复）共享同一连接。
+ * 同一任务内可重入（master 任务在回调里再次发布时不会自锁）。 */
+static ros_mutex_t s_mqtt_mutex;
+static ros_task_t *s_mqtt_owner;
+static uint32_t    s_mqtt_depth;
+static bool        s_mqtt_lock_ready;
+
+static ros_task_t s_task;
+static uint8_t    s_task_stack[MASTER_TASK_STACK];
+static volatile bool s_running;
+static bool s_task_started;
+
+static void master_task_entry(void *arg);
+
+static void mqtt_lock(void)
+{
+    ros_task_t *cur = ros_current_task;
+
+    if (cur == NULL) {
+        return;
+    }
+    if (s_mqtt_owner == cur) {
+        s_mqtt_depth++;
+        return;
+    }
+    if (!s_mqtt_lock_ready) {
+        ros_port_critical_enter();
+        if (!s_mqtt_lock_ready && ros_mutex_init(&s_mqtt_mutex) == ROS_OK) {
+            s_mqtt_lock_ready = true;
+        }
+        ros_port_critical_exit();
+    }
+    if (!s_mqtt_lock_ready) {
+        return;
+    }
+    (void)ros_mutex_lock(&s_mqtt_mutex, ROS_TIMEOUT_FOREVER);
+    s_mqtt_owner = cur;
+    s_mqtt_depth = 1U;
+}
+
+static void mqtt_unlock(void)
+{
+    if (s_mqtt_owner == NULL || s_mqtt_owner != ros_current_task) {
+        return;
+    }
+    if (s_mqtt_depth > 1U) {
+        s_mqtt_depth--;
+        return;
+    }
+    s_mqtt_depth = 0U;
+    s_mqtt_owner = NULL;
+    (void)ros_mutex_unlock(&s_mqtt_mutex);
+}
+
+void master_lock(void)
+{
+    mqtt_lock();
+}
+
+void master_unlock(void)
+{
+    mqtt_unlock();
+}
 
 /* ============================================================================
  * 工具
@@ -111,10 +191,15 @@ static int64_t now_ms(void)
 static int publish_full_topic(const char *topic, const char *payload,
                               uint32_t len)
 {
+    int rc;
+
     if (!s_m.online || topic == NULL || payload == NULL || len == 0U) {
         return -1;
     }
-    return mqtt_publish(&s_m.mqtt, topic, payload, len, 1U, false);
+    mqtt_lock();
+    rc = mqtt_publish(&s_m.mqtt, topic, payload, len, 1U, false);
+    mqtt_unlock();
+    return rc;
 }
 
 /* 向任意主题发布原始 JSON（供网关按子设备主题上报） */
@@ -195,6 +280,7 @@ void master_set_callbacks(const master_callbacks_t *cbs)
     if (cbs == NULL) {
         return;
     }
+    mqtt_lock();                        /* 防止与 master 任务分发并发修改 */
     if (cbs->property_set != NULL)  s_m.cbs.property_set = cbs->property_set;
     if (cbs->property_get != NULL)  s_m.cbs.property_get = cbs->property_get;
     if (cbs->service_call != NULL)  s_m.cbs.service_call = cbs->service_call;
@@ -204,6 +290,7 @@ void master_set_callbacks(const master_callbacks_t *cbs)
     if (cbs->database_load != NULL) s_m.cbs.database_load = cbs->database_load;
     if (cbs->unknown != NULL)       s_m.cbs.unknown = cbs->unknown;
     if (cbs->user != NULL)          s_m.cbs.user = cbs->user;
+    mqtt_unlock();
 }
 
 static master_topic_cb pick_callback(const master_callbacks_t *cbs,
@@ -296,6 +383,18 @@ int master_init(const master_callbacks_t *cbs)
 
     (void)mqtt_client_init(&s_m.mqtt, on_message, NULL);
     s_m.inited = true;
+
+    /* 独立任务处理连接/收发/心跳，避免阻塞应用主循环 */
+    s_running = true;
+    if (!s_task_started) {
+        if (ros_task_create(&s_task, "master", MASTER_TASK_PRIO,
+                            master_task_entry, NULL,
+                            s_task_stack, sizeof(s_task_stack)) == ROS_OK) {
+            s_task_started = true;
+        } else {
+            LOG_ERROR("master", "task create failed");
+        }
+    }
     return 0;
 }
 
@@ -392,10 +491,13 @@ int master_start(void)
 
 void master_stop(void)
 {
+    s_running = false;
+    mqtt_lock();
     if (s_m.inited && s_m.online) {
         (void)mqtt_disconnect(&s_m.mqtt);
     }
     s_m.online = false;
+    mqtt_unlock();
 }
 
 bool master_is_online(void)
@@ -448,7 +550,7 @@ static bool master_input_ready(void)
     return ready[0];
 }
 
-void master_tick(void)
+static void master_tick_impl(void)
 {
     uint32_t now;
     uint32_t keepalive_ms;
@@ -500,6 +602,32 @@ void master_tick(void)
     if (s_m.last_ping != 0U && (uint32_t)(now - s_m.last_ping) >= keepalive_ms) {
         s_m.last_ping = now;
         (void)mqtt_ping(&s_m.mqtt);
+    }
+}
+
+static void master_task_entry(void *arg)
+{
+    (void)arg;
+
+    while (s_running) {
+        mqtt_lock();
+        master_tick_impl();
+        mqtt_unlock();
+        if (!s_running) {
+            break;
+        }
+        ros_sleep_ms(MASTER_TASK_PERIOD_MS);
+    }
+    ros_task_exit();
+}
+
+void master_tick(void)
+{
+    /* 独立任务已接管收发；任务未创建时退回调用者上下文推进 */
+    if (!s_task_started) {
+        mqtt_lock();
+        master_tick_impl();
+        mqtt_unlock();
     }
 }
 

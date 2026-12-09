@@ -7,6 +7,11 @@
 #include "gateway.h"
 
 #include "ros.h"
+#include "ros_task.h"
+#include "ros_sched.h"
+#include "ros_mutex.h"
+#include "ros_port.h"
+#include "ros_wait.h"
 #include "modbus_decode.h"
 #include "log.h"
 
@@ -16,6 +21,52 @@
 
 static vec_t s_masters;                   /* gateway_master_t* */
 static bool  s_ready;
+
+/* 网关总线/设备表串行锁（同任务可重入） */
+static ros_mutex_t s_gw_mutex;
+static ros_task_t *s_gw_owner;
+static uint32_t    s_gw_depth;
+static bool        s_gw_lock_ready;
+
+void gateway_lock(void)
+{
+    ros_task_t *cur = ros_current_task;
+
+    if (cur == NULL) {
+        return;
+    }
+    if (s_gw_owner == cur) {
+        s_gw_depth++;
+        return;
+    }
+    if (!s_gw_lock_ready) {
+        ros_port_critical_enter();
+        if (!s_gw_lock_ready && ros_mutex_init(&s_gw_mutex) == ROS_OK) {
+            s_gw_lock_ready = true;
+        }
+        ros_port_critical_exit();
+    }
+    if (!s_gw_lock_ready) {
+        return;
+    }
+    (void)ros_mutex_lock(&s_gw_mutex, ROS_TIMEOUT_FOREVER);
+    s_gw_owner = cur;
+    s_gw_depth = 1U;
+}
+
+void gateway_unlock(void)
+{
+    if (s_gw_owner == NULL || s_gw_owner != ros_current_task) {
+        return;
+    }
+    if (s_gw_depth > 1U) {
+        s_gw_depth--;
+        return;
+    }
+    s_gw_depth = 0U;
+    s_gw_owner = NULL;
+    (void)ros_mutex_unlock(&s_gw_mutex);
+}
 
 /* ============================== 采集日志 ============================== */
 
@@ -87,16 +138,23 @@ static uint32_t now_sec(void)
 
 uint32_t gateway_master_count(void)
 {
+    uint32_t n;
+
+    gateway_lock();
     masters_ensure();
-    return vec_size(&s_masters);
+    n = vec_size(&s_masters);
+    gateway_unlock();
+    return n;
 }
 
 gateway_master_t *gateway_master_at(uint32_t index)
 {
     gateway_master_t **pp;
 
+    gateway_lock();
     masters_ensure();
     pp = (gateway_master_t **)vec_at(&s_masters, index);
+    gateway_unlock();
     return (pp != NULL) ? *pp : NULL;
 }
 
@@ -288,6 +346,8 @@ static void poll_device(gateway_master_t *m, gateway_dev_t *dev)
     uint32_t i;
     bool any_ok = false;
     uint32_t period = 0U;
+    uint16_t regs[GATEWAY_MAX_REGS];
+    uint8_t bits[(GATEWAY_MAX_REGS + 7U) / 8U];
 
     if (m == NULL || dev == NULL || dev->base.disabled || dev->model == NULL) {
         return;
@@ -299,8 +359,6 @@ static void poll_device(gateway_master_t *m, gateway_dev_t *dev)
     for (i = 0U; i < vec_size(pollers); i++) {
         const thing_poller_t *p =
             (const thing_poller_t *)vec_at(pollers, i);
-        uint16_t regs[GATEWAY_MAX_REGS];
-        uint8_t bits[(GATEWAY_MAX_REGS + 7U) / 8U];
         uint16_t out_len = 0U;
         uint32_t k;
         int rc;
@@ -395,11 +453,14 @@ int gateway_master_poll(gateway_master_t *m, const char *dev_id)
     if (dev_id == NULL) {
         return gateway_master_poll_all(m);
     }
+    gateway_lock();
     dev = gateway_dev_find(m, dev_id);
     if (dev == NULL) {
+        gateway_unlock();
         return GATEWAY_ERR_NODEV;
     }
     poll_device(m, dev);
+    gateway_unlock();
     return GATEWAY_OK;
 }
 
@@ -408,7 +469,9 @@ int gateway_master_poll_dev(gateway_master_t *m, struct gateway_device *dev)
     if (m == NULL || dev == NULL) {
         return GATEWAY_ERR_PARAM;
     }
+    gateway_lock();
     poll_device(m, dev);
+    gateway_unlock();
     return GATEWAY_OK;
 }
 
@@ -419,6 +482,7 @@ int gateway_master_poll_all(gateway_master_t *m)
     if (m == NULL) {
         return GATEWAY_ERR_PARAM;
     }
+    gateway_lock();
     m->polls++;
     for (i = 0U; i < vec_size(&m->devs); i++) {
         gateway_dev_t **pp = (gateway_dev_t **)vec_at(&m->devs, i);
@@ -427,13 +491,14 @@ int gateway_master_poll_all(gateway_master_t *m)
             poll_device(m, *pp);
         }
     }
+    gateway_unlock();
     return GATEWAY_OK;
 }
 
 /* ============================== 单属性读写 ============================== */
 
-int gateway_master_read(gateway_master_t *m, const char *dev_id,
-                        const char *key, var_t *value)
+static int gateway_master_read_locked(gateway_master_t *m, const char *dev_id,
+                                      const char *key, var_t *value)
 {
     gateway_dev_t *dev;
     const thing_property_t *p;
@@ -493,8 +558,8 @@ int gateway_master_read(gateway_master_t *m, const char *dev_id,
     return GATEWAY_OK;
 }
 
-int gateway_master_write(gateway_master_t *m, const char *dev_id,
-                         const char *key, const var_t *value)
+static int gateway_master_write_locked(gateway_master_t *m, const char *dev_id,
+                                       const char *key, const var_t *value)
 {
     gateway_dev_t *dev;
     const thing_property_t *p;
@@ -561,4 +626,26 @@ int gateway_master_write(gateway_master_t *m, const char *dev_id,
               mv / 1000L, (mv < 0 ? -mv : mv) % 1000L);
     }
     return GATEWAY_OK;
+}
+
+int gateway_master_read(gateway_master_t *m, const char *dev_id,
+                        const char *key, var_t *value)
+{
+    int rc;
+
+    gateway_lock();
+    rc = gateway_master_read_locked(m, dev_id, key, value);
+    gateway_unlock();
+    return rc;
+}
+
+int gateway_master_write(gateway_master_t *m, const char *dev_id,
+                         const char *key, const var_t *value)
+{
+    int rc;
+
+    gateway_lock();
+    rc = gateway_master_write_locked(m, dev_id, key, value);
+    gateway_unlock();
+    return rc;
 }

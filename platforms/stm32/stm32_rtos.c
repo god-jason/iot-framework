@@ -421,12 +421,18 @@ void ros_port_idle_timeout(uint32_t ms)
     uint32_t need;
     uint32_t progressed;
     uint32_t elapsed;
+    uint32_t latest;
 
     if (ticks_per_ms == 0U) {
         ticks_per_ms = 1U;
     }
 
     sleep_ms = ((ms == 0U) || (ms == UINT32_MAX)) ? 1U : ms;
+    /* 复核内核最近截止点：补偿“计算后、入睡前”新加入的更短超时 */
+    latest = ros_idle_next_timeout();
+    if (latest != UINT32_MAX && latest < sleep_ms) {
+        sleep_ms = latest;
+    }
     max_ms = 0x00FFFFFFUL / ticks_per_ms;   /* SysTick LOAD 为 24 位 */
     if (sleep_ms > max_ms) {
         sleep_ms = max_ms;

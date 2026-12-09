@@ -251,6 +251,11 @@ void ros_timer_tick(uint32_t now)
     bool wake = false;
 #endif
 
+    /* 空载快速返回：绝大多数 tick 没有任何定时器到期 */
+    if (s_timers.head.next == &s_timers.head) {
+        return;
+    }
+
     for (;;) {
         ros_timer_t *timer;
         list_node_t *node;

@@ -125,6 +125,13 @@ int  master_init(const master_callbacks_t *cbs);
 /* 合并注册下行回调（不重置连接）：仅覆盖 cbs 中非 NULL 的项 */
 void master_set_callbacks(const master_callbacks_t *cbs);
 
+/*
+ * 与 master 任务互斥（同任务可重入）。网关重载/卸载时先冻结下行回调，
+ * 避免释放资源时仍有回调在访问设备。
+ */
+void master_lock(void);
+void master_unlock(void);
+
 /* 读取配置（无记录时用默认值），建立连接并订阅全部下行主题 */
 int  master_start(void);
 

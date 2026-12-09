@@ -53,7 +53,12 @@ static int mqtt_read_full(mqtt_client_t *c, uint8_t *buf, uint32_t len,
             c->connected = false;
             return NET_ERR_CLOSED;
         }
-        return NET_ERR_TIMEOUT;
+        if (got == 0U) {
+            return NET_ERR_TIMEOUT;     /* 尚未开始收包：正常无数据 */
+        }
+        /* 半包超时：已消费的报头/部分负载无法回滚，断开重连避免流失步 */
+        c->connected = false;
+        return NET_ERR_CLOSED;
     }
     return NET_OK;
 }

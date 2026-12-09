@@ -15,6 +15,9 @@
  *     或 var_from_json_ex 创建，此时容器与元素由 ros_mem 分配，归 var 所有，
  *     使用结束后调用 var_free() 释放；
  *   - 也可以 set_array/set_object 借用外部容器，此时不要对 var 调用 var_free。
+ *
+ * 线程安全：var_t 及其容器均不加锁，跨任务共享同一棵 var 树时必须由调用方
+ * 使用互斥量保护（容器遍历/修改不能并发）。
  */
 
 #ifndef VAR_H
@@ -25,6 +28,15 @@
 
 #include "vec.h"
 #include "map.h"
+
+/*
+ * 释放/克隆允许的最大嵌套深度。
+ * 超出后不再递归：释放会回收当前容器本身（更深节点可能残留），克隆直接失败。
+ * JSON 解析另有 VAR_JSON_MAX_DEPTH（通常更小）。
+ */
+#ifndef VAR_MAX_DEPTH
+#define VAR_MAX_DEPTH 16U
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -240,6 +252,9 @@ bool var_to_string(const var_t *v, char *buf, uint32_t size);
  * 生命周期
  * ==========================================================================*/
 
+/* 释放并置空（等价 var_free，语义更明确的别名） */
+void var_reset(var_t *v);
+
 /*
  * 递归释放复杂类型并置为空值：
  *   - ARRAY：逐元素 var_free，再 vec_deinit + 释放 vec_t 本身；
@@ -258,6 +273,16 @@ void var_free(var_t *v);
  * （dst 置为 VAR_NONE，已分配的临时内存全部释放）。
  */
 bool var_clone(const var_t *src, var_t *dst);
+
+/*
+ * 带字符串私有副本的深拷贝：
+ *   容器同 var_clone；STRING 会复制到调用方提供的 strbuf（顺序追加），
+ *   dst 中的字符串因此不依赖 src 的生命周期。
+ *   used 为已用字节数（输入/输出，可为 NULL 表示从 0 开始）；
+ *   空间不足返回 false 且 dst 置空、已分配资源全部释放。
+ */
+bool var_clone_text(const var_t *src, var_t *dst, char *strbuf,
+                    uint32_t strcap, uint32_t *used);
 
 /* ============================================================================
  * 对象（VAR_OBJECT）
@@ -287,6 +312,19 @@ bool var_object_put_str(var_t *v, const char *key, const char *value);
 
 /* 深拷贝 value 后写入（value 可为标量或容器） */
 bool var_object_put_var(var_t *v, const char *key, const var_t *value);
+
+/*
+ * 转移 value 的所有权写入对象（不递归克隆，仅复制一个 var_t 节点）：
+ * 成功后 value 被置为 VAR_NONE；失败时 value 仍归调用方。
+ * 解析器等"已经拥有值"的场景使用，避免对整棵子树重复深拷贝。
+ */
+bool var_object_take(var_t *v, const char *key, var_t *value);
+
+/*
+ * 就地更新：键存在且类型一致时直接改写（不分配）；否则按 value 深拷贝写入。
+ * 用于周期复用同一棵 var 树（如网关上报）。
+ */
+bool var_object_update(var_t *v, const char *key, const var_t *value);
 
 /* 读取成员；v 不是对象或键不存在返回 NULL */
 const var_t *var_object_get(const var_t *v, const char *key);
@@ -340,6 +378,47 @@ static inline double var_object_get_float64(const var_t *v, const char *key)
 /* 读取字符串成员；类型不符返回 NULL */
 const char *var_object_get_str(const var_t *v, const char *key);
 
+/* 安全读取：键不存在/类型不符/转换失败时返回默认值 */
+static inline int32_t var_object_get_int32_or(const var_t *v, const char *key,
+                                              int32_t def)
+{
+    const var_t *e = var_object_get(v, key);
+    int32_t x;
+
+    return (e != NULL && var_to_int32(e, &x)) ? x : def;
+}
+static inline uint32_t var_object_get_uint32_or(const var_t *v, const char *key,
+                                                uint32_t def)
+{
+    const var_t *e = var_object_get(v, key);
+    uint32_t x;
+
+    return (e != NULL && var_to_uint32(e, &x)) ? x : def;
+}
+static inline float var_object_get_float32_or(const var_t *v, const char *key,
+                                              float def)
+{
+    const var_t *e = var_object_get(v, key);
+    float x;
+
+    return (e != NULL && var_to_float32(e, &x)) ? x : def;
+}
+static inline bool var_object_get_bool_or(const var_t *v, const char *key,
+                                          bool def)
+{
+    const var_t *e = var_object_get(v, key);
+    bool x;
+
+    return (e != NULL && var_to_bool(e, &x)) ? x : def;
+}
+static inline const char *var_object_get_str_or(const var_t *v, const char *key,
+                                                const char *def)
+{
+    const char *s = var_object_get_str(v, key);
+
+    return (s != NULL) ? s : def;
+}
+
 /* 成员个数 / 是否包含键 */
 uint32_t var_object_size(const var_t *v);
 bool var_object_has(const var_t *v, const char *key);
@@ -378,6 +457,9 @@ bool var_array_push_str(var_t *v, const char *value);
 
 /* 深拷贝 value 后追加（value 可为标量或容器） */
 bool var_array_push_var(var_t *v, const var_t *value);
+
+/* 转移 value 的所有权追加（成功后 value 置空，失败归调用方） */
+bool var_array_take(var_t *v, var_t *value);
 
 /* 元素个数；v 不是数组返回 0 */
 uint32_t var_array_size(const var_t *v);
@@ -434,6 +516,32 @@ static inline double var_array_get_float64(const var_t *v, uint32_t index)
 /* 按下标读取字符串元素；类型不符返回 NULL */
 const char *var_array_get_str(const var_t *v, uint32_t index);
 
+/* 安全读取：越界/类型不符/转换失败时返回默认值 */
+static inline int32_t var_array_get_int32_or(const var_t *v, uint32_t index,
+                                             int32_t def)
+{
+    const var_t *e = var_array_get(v, index);
+    int32_t x;
+
+    return (e != NULL && var_to_int32(e, &x)) ? x : def;
+}
+static inline uint32_t var_array_get_uint32_or(const var_t *v, uint32_t index,
+                                               uint32_t def)
+{
+    const var_t *e = var_array_get(v, index);
+    uint32_t x;
+
+    return (e != NULL && var_to_uint32(e, &x)) ? x : def;
+}
+static inline float var_array_get_float32_or(const var_t *v, uint32_t index,
+                                             float def)
+{
+    const var_t *e = var_array_get(v, index);
+    float x;
+
+    return (e != NULL && var_to_float32(e, &x)) ? x : def;
+}
+
 /* 删除指定下标元素并释放；越界返回 false */
 bool var_array_remove(var_t *v, uint32_t index);
 
@@ -455,10 +563,18 @@ typedef bool (*var_array_foreach_fn)(uint32_t index, const var_t *elem,
                                      void *ctx);
 bool var_array_foreach(const var_t *v, var_array_foreach_fn cb, void *ctx);
 
+/* 带 stopped 出参的版本：区分“回调提前停止”和“参数非法” */
+bool var_array_foreach_ex(const var_t *v, var_array_foreach_fn cb, void *ctx,
+                          bool *stopped);
+
 /* 对象遍历：按键升序，value 可能为 NULL */
 typedef bool (*var_object_foreach_fn)(const char *key, const var_t *value,
                                       void *ctx);
 bool var_object_foreach(const var_t *v, var_object_foreach_fn cb, void *ctx);
+
+/* 带 stopped 出参的版本 */
+bool var_object_foreach_ex(const var_t *v, var_object_foreach_fn cb,
+                           void *ctx, bool *stopped);
 
 #ifdef __cplusplus
 }

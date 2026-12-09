@@ -257,6 +257,8 @@ end
 -- 交叉编译目标的公共宏（arch / 系列 / 内存后端 / F1 裁剪）
 local function ros_cross_defines(extra)
     add_defines("ROS_PLATFORM_STM32", "ROS_STM32_" .. family:upper())
+    -- cross 目标不使用 src/mqtt（由 ML307 原生实现），client 接收缓冲只留占位
+    add_defines("MQTT_BUF_MAX=1")
     if family == "f1" then
         add_defines("ROS_USE_TRACE=0")
         -- F1 的 tickless 仍为 WFI 占位（未做 LPTIM 补偿），先关闭避免 tick 失真

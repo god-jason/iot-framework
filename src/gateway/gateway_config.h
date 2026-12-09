@@ -53,6 +53,9 @@
 #define GATEWAY_DEFAULT_PERIOD 1000U   /* 默认采集周期 ms */
 #define GATEWAY_DEFAULT_REPORT 60000U  /* 默认上报周期 ms */
 #define GATEWAY_DEFAULT_TIMEOUT 500U   /* 单事务超时 ms */
+#ifndef GATEWAY_STOP_TIMEOUT_MS
+#define GATEWAY_STOP_TIMEOUT_MS 15000U /* 等待采集任务真正退出的上限 */
+#endif
 #define GATEWAY_REPORT_MAX_POINTS 20U  /* 单帧最多点数 */
 
 #endif /* GATEWAY_CONFIG_H */

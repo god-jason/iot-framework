@@ -22,6 +22,8 @@
 
 /* 任务注册表：供 ros_stats_reset() 遍历所有任务清零运行统计 */
 static list_t s_all_tasks;
+/* 已退出、等待 idle 任务回收栈与 TCB 的动态任务（僵尸链） */
+static list_t s_zombies;
 /* 任务 ID 分配器：单调递增，永不复用（ps/kill 按 #tid 定位） */
 static uint16_t s_next_tid;
 
@@ -34,6 +36,7 @@ static ros_wait_queue_t s_notify_wait;
 void ros_task_module_init(void)
 {
     list_init(&s_all_tasks);
+    list_init(&s_zombies);
     s_next_tid = 0U;
 #if ROS_USE_NOTIFY
     ros_notify_init();
@@ -66,27 +69,34 @@ void ros_task_register(ros_task_t *task)
 /* 返回注册表首个任务；空表或未初始化返回 NULL。 */
 ros_task_t *ros_task_first(void)
 {
-    list_node_t *node = s_all_tasks.head.next;
+    list_node_t *node;
+    ros_task_t *task;
 
-    if (node == NULL || node == &s_all_tasks.head) {
-        return NULL;
-    }
-    return ROS_CONTAINER_OF(node, ros_task_t, all_node);
+    ros_port_critical_enter();
+    node = s_all_tasks.head.next;
+    task = (node == NULL || node == &s_all_tasks.head)
+               ? NULL
+               : ROS_CONTAINER_OF(node, ros_task_t, all_node);
+    ros_port_critical_exit();
+    return task;
 }
 
 /* 返回 task 之后的注册表节点；task 为 NULL 时从表头开始。 */
 ros_task_t *ros_task_next(const ros_task_t *task)
 {
     list_node_t *node;
+    ros_task_t *next;
 
     if (task == NULL) {
         return ros_task_first();
     }
+    ros_port_critical_enter();
     node = task->all_node.next;
-    if (node == &s_all_tasks.head) {
-        return NULL;
-    }
-    return ROS_CONTAINER_OF(node, ros_task_t, all_node);
+    next = (node == &s_all_tasks.head)
+               ? NULL
+               : ROS_CONTAINER_OF(node, ros_task_t, all_node);
+    ros_port_critical_exit();
+    return next;
 }
 
 /* 按 tid 查找任务；tid 为 0 或未注册返回 NULL。 */
@@ -139,6 +149,7 @@ void ros_task_reset_stats_all(void)
 #if ROS_USE_STATS
     list_node_t *node;
 
+    ros_port_critical_enter();
     for (node = s_all_tasks.head.next; node != &s_all_tasks.head;
          node = node->next) {
         ros_task_t *task = ROS_CONTAINER_OF(node, ros_task_t, all_node);
@@ -146,6 +157,7 @@ void ros_task_reset_stats_all(void)
         task->run_ticks = 0U;
         task->switches = 0U;
     }
+    ros_port_critical_exit();
 #endif
 }
 
@@ -173,6 +185,7 @@ static int ros_task_create_impl(ros_task_t *task, const char *name,
                                 uint32_t stack_size, bool stack_owned,
                                 stream_t *stdio)
 {
+    bool preempt = false;
     int rc;
 
     if (task == NULL || entry == NULL || stack_mem == NULL || stack_size == 0U) {
@@ -216,6 +229,8 @@ static int ros_task_create_impl(ros_task_t *task, const char *name,
     list_node_init(&task->ready_node);
     list_node_init(&task->delayed_node);
     list_node_init(&task->wait_node);
+    list_node_init(&task->zombie_node);
+    task->zombie = false;
     task->wait_queue = NULL;
 
     /* 由移植层构造任务上下文/栈帧；失败时不得进入就绪表 */
@@ -233,7 +248,16 @@ static int ros_task_create_impl(ros_task_t *task, const char *name,
 
     ros_task_register_locked(task);
     ros_make_ready(task);
+    /* 新任务优先级高于当前任务：退出临界区后立即抢占 */
+    if (ros_current_task != NULL &&
+        task->priority < ros_current_task->priority) {
+        preempt = true;
+    }
     ros_port_critical_exit();
+
+    if (preempt) {
+        ros_sched();
+    }
 
     LOG_INFO(ROS_TAG, "task create: name=%s prio=%u stack=%u tcb=%08x mem=%08x",
               name != NULL ? name : "?", (unsigned)priority,
@@ -274,6 +298,9 @@ static ros_task_t *ros_task_create_dynamic_impl(const char *name,
         LOG_ERROR(ROS_TAG, "task_create_dynamic: invalid param");
         return NULL;
     }
+
+    /* 先回收僵尸任务，避免“退出后立即重建”时堆被旧栈暂时占满 */
+    ros_task_reap();
 
     task = (ros_task_t *)ros_mem_calloc(1U, sizeof(*task));
     if (task == NULL) {
@@ -345,7 +372,8 @@ int ros_task_set_stdio(ros_task_t *task, stream_t *stdio)
  */
 int ros_task_destroy(ros_task_t *task)
 {
-    bool was_ready;
+    bool was_ready = false;
+    bool zombie_claimed = false;
 
     if (task == NULL || task == ros_idle_task || !task->stack_owned) {
         return ROS_INVALID_PARAM;   /* 仅支持动态创建的任务 */
@@ -354,15 +382,27 @@ int ros_task_destroy(ros_task_t *task)
         return ROS_BUSY;            /* 不能在自身上下文释放自己的栈 */
     }
 
-    if (ros_sched_remove(task, &was_ready) != ROS_OK) {
-        return ROS_BUSY;            /* 运行/阻塞/延时中的任务不能销毁 */
+    /* 已退出任务可能已在僵尸链上：先原子摘除，避免与 idle 回收重复释放 */
+    ros_port_critical_enter();
+    if (task->zombie) {
+        list_remove(&task->zombie_node);
+        task->zombie = false;
+        zombie_claimed = true;
     }
+    ros_port_critical_exit();
 
-    if (was_ready) {
-        /* 就绪任务仍在注册表上；已退出任务在 ros_task_exit 中已摘除 */
-        ros_port_critical_enter();
-        list_remove(&task->all_node);
-        ros_port_critical_exit();
+    if (!zombie_claimed) {
+        if (task->state == ROS_TASK_TERMINATED) {
+            return ROS_BUSY;        /* 已被 idle 回收或不是本内核管理的退出任务 */
+        }
+        if (ros_sched_remove(task, &was_ready) != ROS_OK) {
+            return ROS_BUSY;        /* 运行/阻塞/延时中的任务不能销毁 */
+        }
+        if (was_ready) {
+            ros_port_critical_enter();
+            list_remove(&task->all_node);
+            ros_port_critical_exit();
+        }
     }
 
     LOG_INFO(ROS_TAG, "task destroy: name=%s",
@@ -373,6 +413,80 @@ int ros_task_destroy(ros_task_t *task)
     ros_port_stack_deinit(task);
     ros_mem_free(task->stack_mem);
     ros_mem_free(task);
+    return ROS_OK;
+}
+
+/*
+ * 回收僵尸任务（由 idle 任务调用）：
+ * 已退出动态任务的栈与 TCB 在切换到 idle 之后才能安全释放。
+ */
+void ros_task_reap(void)
+{
+    for (;;) {
+        list_node_t *node;
+        ros_task_t *task;
+
+        ros_port_critical_enter();
+        node = list_pop_first(&s_zombies);
+        if (node != NULL) {
+            task = ROS_CONTAINER_OF(node, ros_task_t, zombie_node);
+            task->zombie = false;
+        }
+        ros_port_critical_exit();
+
+        if (node == NULL) {
+            break;
+        }
+        ros_port_stack_deinit(task);
+        ros_mem_free(task->stack_mem);
+        ros_mem_free(task);
+    }
+}
+
+/*
+ * 强制终止任务：从等待/延时/就绪链摘除并移出注册表。
+ * 动态任务的资源进入僵尸链由 idle 回收；当前任务等价于 ros_task_exit()。
+ * 注意：不会释放该任务占有的互斥量。
+ */
+int ros_task_terminate(ros_task_t *task)
+{
+    if (task == NULL || task == ros_idle_task) {
+        return ROS_INVALID_PARAM;
+    }
+    if (task == ros_current_task) {
+        ros_task_exit();            /* 不返回 */
+        return ROS_OK;
+    }
+
+    ros_port_critical_enter();
+    if (task->state == ROS_TASK_TERMINATED) {
+        ros_port_critical_exit();
+        return ROS_OK;              /* 已退出：幂等 */
+    }
+
+    /* 从等待队列与延时链摘除（可能同时位于两者） */
+    if (task->wait_queue != NULL) {
+        ros_wait_queue_remove(task->wait_queue, task);
+    }
+    list_remove(&task->delayed_node);
+
+    if (task->state == ROS_TASK_READY) {
+        bool was_ready = false;
+
+        (void)ros_sched_remove(task, &was_ready);   /* 置 TERMINATED 并摘就绪链 */
+    } else {
+        task->state = ROS_TASK_TERMINATED;
+    }
+
+    list_remove(&task->all_node);
+    if (task->stack_owned) {
+        task->zombie = true;
+        list_add_tail(&s_zombies, &task->zombie_node);
+    }
+    ros_port_critical_exit();
+
+    LOG_WARN(ROS_TAG, "task terminate: %s",
+                  task->name != NULL ? task->name : "?");
     return ROS_OK;
 }
 
@@ -427,6 +541,11 @@ void ros_task_exit(void)
     if (cur != NULL) {
         cur->state = ROS_TASK_TERMINATED;
         list_remove(&cur->all_node);
+        if (cur->stack_owned) {
+            /* 动态任务的栈/TCB 不能由自身释放：挂入僵尸链，由 idle 回收 */
+            cur->zombie = true;
+            list_add_tail(&s_zombies, &cur->zombie_node);
+        }
     }
     next = ros_sched_pick();
     ros_port_critical_exit();
@@ -491,6 +610,7 @@ void ros_sleep_until(uint32_t wake_tick)
  */
 int ros_task_set_priority(ros_task_t *task, uint8_t priority)
 {
+    bool preempt = false;
     uint8_t old_base;
 
     if (task == NULL || priority >= ROS_PRIORITY_IDLE) {
@@ -504,9 +624,16 @@ int ros_task_set_priority(ros_task_t *task, uint8_t priority)
     /* 仅在未处于继承提升状态时立即生效，否则等继承解除后自然回落 */
     if (task->priority == old_base) {
         ros_sched_change_priority_locked(task, priority);
+        if (ros_current_task != NULL && task->state == ROS_TASK_READY &&
+            task->priority < ros_current_task->priority) {
+            preempt = true;             /* 提升了就绪任务：立即抢占 */
+        }
     }
     ros_port_critical_exit();
 
+    if (preempt) {
+        ros_sched();
+    }
     return ROS_OK;
 }
 
@@ -613,18 +740,40 @@ void ros_notify_init(void)
     ros_wait_queue_init(&s_notify_wait);
 }
 
+#if ROS_USE_NOTIFY_MODES
 /*
- * 向指定任务发送通知：保存通知值并置 pending；
- * 若该任务正阻塞在通知队列上则立即唤醒。
+ * 按模式发送通知：
+ *   OVERWRITE    覆盖旧值（默认）
+ *   NO_OVERWRITE 已有未消费通知时返回 ROS_BUSY，不覆盖
+ *   SET_BITS     与旧值按位或
+ *   INCREMENT    旧值自增（忽略 value）
  */
-int ros_task_notify(ros_task_t *task, uint32_t value)
+int ros_task_notify_ex(ros_task_t *task, uint32_t value, ros_notify_mode_e mode)
 {
     if (task == NULL) {
         return ROS_INVALID_PARAM;
     }
 
     ros_port_critical_enter();
-    task->notify_value = value;
+    switch (mode) {
+    case ROS_NOTIFY_NO_OVERWRITE:
+        if (task->notify_pending) {
+            ros_port_critical_exit();
+            return ROS_BUSY;
+        }
+        task->notify_value = value;
+        break;
+    case ROS_NOTIFY_SET_BITS:
+        task->notify_value |= value;
+        break;
+    case ROS_NOTIFY_INCREMENT:
+        task->notify_value++;
+        break;
+    case ROS_NOTIFY_OVERWRITE:
+    default:
+        task->notify_value = value;
+        break;
+    }
     task->notify_pending = true;
 
     /* O(1) 判断该任务是否正阻塞在通知队列上 */
@@ -635,6 +784,34 @@ int ros_task_notify(ros_task_t *task, uint32_t value)
 
     ROS_TRACE_OBJ(ROS_EVT_NOTIFY, (uint32_t)(uintptr_t)task, value);
     return ROS_OK;
+}
+#endif
+
+/*
+ * 向指定任务发送通知：保存通知值并置 pending；
+ * 若该任务正阻塞在通知队列上则立即唤醒。
+ */
+int ros_task_notify(ros_task_t *task, uint32_t value)
+{
+#if ROS_USE_NOTIFY_MODES
+    return ros_task_notify_ex(task, value, ROS_NOTIFY_OVERWRITE);
+#else
+    if (task == NULL) {
+        return ROS_INVALID_PARAM;
+    }
+
+    ros_port_critical_enter();
+    task->notify_value = value;
+    task->notify_pending = true;
+
+    if (ros_wait_queue_contains(&s_notify_wait, task)) {
+        ros_task_wake(task, ROS_OK);
+    }
+    ros_port_critical_exit();
+
+    ROS_TRACE_OBJ(ROS_EVT_NOTIFY, (uint32_t)(uintptr_t)task, value);
+    return ROS_OK;
+#endif
 }
 
 /*
@@ -669,8 +846,7 @@ int ros_task_wait_notify(ros_task_t *task, uint32_t timeout, uint32_t *value)
         /* 判空与入链同临界区：否则窗口内 notify 会找不到等待者而丢失 */
         rc = ros_wait_retry_locked(&s_notify_wait, deadline, timeout);
         if (rc != ROS_OK) {
-            ros_port_critical_exit();   /* 阻塞成功时临界区已由等待原语退出 */
-            return rc;
+            return rc;                  /* 等待原语返回时已退出临界区 */
         }
     }
 }

@@ -80,9 +80,7 @@ void ros_make_ready(ros_task_t *task)
     s_ready_bitmap |= (1U << prio);
 
     ROS_TRACE_DBG(ROS_EVT_TASK_READY, (uint32_t)(uintptr_t)task, prio);
-
-    LOG_DEBUG(ROS_TAG, "ready: task=%s prio=%u",
-              task->name != NULL ? task->name : "?", (unsigned)prio);
+    /* 注意：本函数可能在临界区内被调用，禁止在此打印日志 */
 }
 
 /*
@@ -212,12 +210,21 @@ int ros_sched_resume_locked(ros_task_t *task)
 
 int ros_sched_resume(ros_task_t *task)
 {
+    bool preempt = false;
     int rc;
 
     ros_port_critical_enter();
     rc = ros_sched_resume_locked(task);
+    if (rc == ROS_OK && task != NULL && task->state == ROS_TASK_READY &&
+        ros_current_task != NULL &&
+        task->priority < ros_current_task->priority) {
+        preempt = true;                 /* 恢复的高优先级任务应立即运行 */
+    }
     ros_port_critical_exit();
 
+    if (preempt) {
+        ros_sched();
+    }
     return rc;
 }
 
@@ -245,8 +252,18 @@ void ros_sched_change_priority_locked(ros_task_t *task, uint8_t new_prio)
         task->priority = new_prio;
         list_add_tail(&s_ready[new_prio], &task->ready_node);
         s_ready_bitmap |= (1U << new_prio);
+    } else if (task->state == ROS_TASK_BLOCKED && task->wait_queue != NULL) {
+        /*
+         * 阻塞中改优先级（运行时设置或互斥量继承）：必须把等待节点迁移到
+         * 新优先级链，否则对象按旧 bitmap 选择等待者，会先唤醒低优先级任务。
+         */
+        ros_wait_queue_t *q = task->wait_queue;
+
+        ros_wait_queue_remove(q, task);
+        task->priority = new_prio;
+        ros_wait_queue_add(q, task);
     } else {
-        /* 运行/阻塞/延时：只改字段，回到就绪表时按新优先级挂链 */
+        /* 运行/延时/挂起：只改字段，回到就绪表时按新优先级挂链 */
         task->priority = new_prio;
     }
 
@@ -257,9 +274,20 @@ void ros_sched_change_priority_locked(ros_task_t *task, uint8_t new_prio)
 /* 带临界区保护的优先级调整（外部接口）。 */
 void ros_sched_change_priority(ros_task_t *task, uint8_t new_prio)
 {
+    bool preempt = false;
+
     ros_port_critical_enter();
     ros_sched_change_priority_locked(task, new_prio);
+    if (ros_current_task != NULL && task != NULL &&
+        task->state == ROS_TASK_READY &&
+        task->priority < ros_current_task->priority) {
+        preempt = true;                 /* 提升了就绪任务：立即抢占 */
+    }
     ros_port_critical_exit();
+
+    if (preempt) {
+        ros_sched();
+    }
 }
 
 /* ------------------------------ 调度 ------------------------------ */
@@ -306,6 +334,10 @@ static void ros_stack_guard(const ros_task_t *task)
                   task->stack_size);
         LOG_ERROR(ROS_TAG, "stack overflow detected: task=%s size=%u",
                   task->name != NULL ? task->name : "?", (unsigned)task->stack_size);
+#if ROS_STACK_OVERFLOW_HALT
+        /* 栈已越界，继续运行会破坏相邻内存：停机保留现场 */
+        ros_port_fatal_halt();
+#endif
     }
 }
 #endif

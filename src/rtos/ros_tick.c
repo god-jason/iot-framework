@@ -191,12 +191,19 @@ uint32_t ros_tick_get(void)
  */
 uint32_t ros_idle_next_timeout(void)
 {
-    uint32_t now = ros_tick_count;
-    uint32_t delayed = ros_delayed_next_deadline();
-    uint32_t timer = ros_timer_next_deadline();
+    uint32_t now;
+    uint32_t delayed;
+    uint32_t timer;
     uint32_t delayed_delta;
     uint32_t timer_delta;
     uint32_t next_delta;
+
+    /* 与延时/定时链表的插入保持原子，避免读到不一致的最近截止点 */
+    ros_port_critical_enter();
+    now = ros_tick_count;
+    delayed = ros_delayed_next_deadline();
+    timer = ros_timer_next_deadline();
+    ros_port_critical_exit();
 
     if (delayed == UINT32_MAX && timer == UINT32_MAX) {
         return UINT32_MAX;          /* 没有任何截止点 */

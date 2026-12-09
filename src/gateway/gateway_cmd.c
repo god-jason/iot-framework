@@ -180,9 +180,10 @@ static int gateway_cmd_handler(cmd_ctx_t *ctx, const char *args)
     }
 
     if (str_icmp(sub, "stop")) {
-        gateway_stop();
-        cmd_printf(ctx, "gw: stopped\n");
-        return 0;
+        rc = gateway_stop();
+        cmd_printf(ctx, "gw: %s (%d)\n",
+                   (rc == GATEWAY_OK) ? "stopped" : "stop failed", rc);
+        return (rc == GATEWAY_OK) ? 0 : -1;
     }
 
     cmd_printf(ctx, "usage: gw status|load [dir]|poll [dev]|dump [dev]|"

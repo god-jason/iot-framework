@@ -275,6 +275,18 @@ static void test_notify(void)
     TF_CHECK_INT(ros_task_notify(self, 0x11U), ROS_OK);
     ros_task_notify_clear(self);
     TF_CHECK_INT(ros_task_wait_notify(self, ROS_TIMEOUT_NONE, &value), ROS_TIMEOUT);
+
+#if ROS_USE_NOTIFY_MODES
+    /* 通知模式：不覆盖 / 按位或 / 自增 */
+    TF_CHECK_INT(ros_task_notify_ex(self, 0xA0U, ROS_NOTIFY_OVERWRITE), ROS_OK);
+    TF_CHECK_INT(ros_task_notify_ex(self, 0x0FU, ROS_NOTIFY_NO_OVERWRITE), ROS_BUSY);
+    TF_CHECK_INT(ros_task_notify_ex(self, 0x05U, ROS_NOTIFY_SET_BITS), ROS_OK);
+    TF_CHECK_INT(ros_task_wait_notify(self, ROS_TIMEOUT_NONE, &value), ROS_OK);
+    TF_CHECK_INT(value, 0xA5U);
+    TF_CHECK_INT(ros_task_notify_ex(self, 0U, ROS_NOTIFY_INCREMENT), ROS_OK);
+    TF_CHECK_INT(ros_task_wait_notify(self, ROS_TIMEOUT_NONE, &value), ROS_OK);
+    TF_CHECK_INT(value, 0xA6U);
+#endif
 #endif
 
     tf_end();

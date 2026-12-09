@@ -531,15 +531,21 @@ static void test_enum(void)
                                        "{\"mode\":2}", 0U), ST_OK);
     TF_CHECK_INT(c.mode, MODE_MANUAL);
 
-    /* 未知名字取该宽度最大值；数字字符串直接赋值 */
+    /* 默认拒绝未知枚举名；显式 ST_F_ENUM_MAX 时取该宽度最大值 */
     TF_CHECK_INT(struct_json_from_text(st_enum_cfg_t_desc(), &c,
-                                       "{\"mode\":\"unknown\"}", 0U), ST_OK);
+                                       "{\"mode\":\"unknown\"}", 0U),
+                 ST_ERR_RANGE);
+    TF_CHECK_INT(struct_json_from_text_ex(st_enum_cfg_t_desc(), &c,
+                                          "{\"mode\":\"unknown\"}", 0U,
+                                          ST_F_ENUM_MAX), ST_OK);
     TF_CHECK_INT(c.mode, INT32_MAX);
-    TF_CHECK_INT(struct_json_from_text(st_enum_cfg_t_desc(), &c,
-                                       "{\"level\":\"nope\"}", 0U), ST_OK);
+    TF_CHECK_INT(struct_json_from_text_ex(st_enum_cfg_t_desc(), &c,
+                                          "{\"level\":\"nope\"}", 0U,
+                                          ST_F_ENUM_MAX), ST_OK);
     TF_CHECK_INT(c.level, INT8_MAX);
-    TF_CHECK_INT(struct_json_from_text(st_enum_cfg_t_desc(), &c,
-                                       "{\"code\":\"nope\"}", 0U), ST_OK);
+    TF_CHECK_INT(struct_json_from_text_ex(st_enum_cfg_t_desc(), &c,
+                                          "{\"code\":\"nope\"}", 0U,
+                                          ST_F_ENUM_MAX), ST_OK);
     TF_CHECK_INT(c.code, INT16_MAX);
     TF_CHECK_INT(struct_json_from_text(st_enum_cfg_t_desc(), &c,
                                        "{\"level\":\"bad\"}", 0U),
@@ -562,6 +568,25 @@ static void test_enum(void)
     TF_CHECK(strstr(out, "\"code\":\"manual\"") != NULL);
     TF_CHECK(strstr(out, "\"real_mode\":\"manual\"") != NULL);
     TF_CHECK(strstr(out, "\"modes\":[\"off\",\"manual\",7]") != NULL);
+
+    /* var 路径同样输出枚举名字 */
+    {
+        var_t vv;
+
+        TF_CHECK(st_enum_cfg_t_to_var(&c, &vv));
+        TF_CHECK_STR(var_object_get_str(&vv, "mode"), "auto");
+        TF_CHECK_STR(var_object_get_str(&vv, "real_mode"), "manual");
+        TF_CHECK_STR(var_array_get_str(var_object_get(&vv, "modes"), 0U),
+                    "off");
+        var_free(&vv);
+    }
+
+    /* ST_F_ROLLBACK：解析失败不改动目标对象 */
+    c.mode = MODE_MANUAL;
+    TF_CHECK_INT(struct_json_from_text_ex(st_enum_cfg_t_desc(), &c,
+                                          "{\"mode\":", 0U,
+                                          ST_F_ROLLBACK), ST_ERR_PARSE);
+    TF_CHECK_INT(c.mode, MODE_MANUAL);
 
     st_enum_cfg_t_free(&c);
     tf_end();
@@ -598,7 +623,7 @@ static void test_int_string(void)
                                        "{\"u32\":\"-1\"}", 0U),
                  ST_ERR_RANGE);
 
-    /* 非法文本 / 浮点字段仍拒绝字符串 */
+    /* 非法文本拒绝；浮点字段允许字符串数值 */
     TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c,
                                        "{\"i32\":\"12abc\"}", 0U),
                  ST_ERR_TYPE);
@@ -607,7 +632,8 @@ static void test_int_string(void)
                  ST_ERR_TYPE);
     TF_CHECK_INT(struct_json_from_text(&s_cfg_desc, &c,
                                        "{\"f32\":\"1.5\"}", 0U),
-                 ST_ERR_TYPE);
+                 ST_OK);                /* 浮点字段接受字符串数值 */
+    TF_CHECK(c.f32 == 1.5f);
 
     cfg_free(&c);
     tf_end();

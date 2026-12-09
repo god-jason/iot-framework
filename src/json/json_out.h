@@ -8,7 +8,8 @@
  *   - put_* / push_* 写入标量值（push_* 是数组元素语义的等价接口）；
  *   - 直接逐段写入 stream_t，不构造整串文本。
  *
- * 浮点：定点输出，最多 6 位小数；NaN/Inf/超大值输出 null。
+ * 浮点：定点输出，最多 6 位小数；NaN/Inf 以及 |v| >= 1e19 的有限值输出 null。
+ * 需要原样保留大整数时请使用 put_int/put_uint，不要走 put_number。
  */
 
 #ifndef JSON_OUT_H
@@ -60,7 +61,7 @@ typedef struct {
  */
 int json_out_init(json_out_t *s, stream_t *io);
 
-/* 结束输出；返回 JSON_OUT_OK 或负错误码 */
+/* 结束输出；文档不完整（容器未闭合/根值未完成）返回 JSON_OUT_ERR_PARAM */
 int json_out_deinit(json_out_t *s);
 
 /* 容器 */
@@ -69,7 +70,10 @@ int json_out_object_end(json_out_t *s);
 int json_out_array_begin(json_out_t *s);
 int json_out_array_end(json_out_t *s);
 
-/* 原始字节 / 单字符（不自动加引号或分隔符） */
+/*
+ * 原始字节 / 单字符（不自动加引号或分隔符）。
+ * 注意：put_raw/putc 绕过容器状态机，不会更新逗号/键状态，不能与 put_* 混用。
+ */
 int json_out_put_raw(json_out_t *s, const char *p, uint32_t n);
 int json_out_putc(json_out_t *s, char c);
 
@@ -91,6 +95,8 @@ int json_out_put_key(json_out_t *s, const char *key);
 int json_out_put_string(json_out_t *s, const char *str);
 /* 定长字符串：最多读取 cap-1 字节或遇 '\0'（用于 char 数组字段） */
 int json_out_put_string_n(json_out_t *s, const char *str, uint32_t cap);
+/* 显式长度字符串：恰好读取 len 字节（用于 char* + 长度的场景） */
+int json_out_put_string_len(json_out_t *s, const char *str, uint32_t len);
 int json_out_put_number(json_out_t *s, double v);
 int json_out_put_int(json_out_t *s, int64_t v);
 int json_out_put_uint(json_out_t *s, uint64_t v);

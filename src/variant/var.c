@@ -15,15 +15,11 @@
 #include "ros_mem.h"
 #include "strconv.h"
 #include "strings.h"
-#include "var_json.h"
 
 #include <float.h>
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
-
-/* 释放 / 深拷贝的递归深度上限（防止循环引用） */
-#define VAR_MAX_DEPTH       8U
 
 #define VAR_I64_MAX_AS_DOUBLE   (9223372036854775808.0)
 #define VAR_U64_MAX_AS_DOUBLE   (18446744073709551616.0)
@@ -248,15 +244,11 @@ static bool var_read_f64(const var_t *v, double *out)
     case VAR_FLOAT64:
         d = v->value.f64;
         break;
-    case VAR_STRING: {
-        float f;
-
-        if (!strconv_to_float(v->value.s, &f)) {
+    case VAR_STRING:
+        if (!strconv_to_double(v->value.s, &d)) {
             return false;
         }
-        d = (double)f;
         break;
-    }
     default:
         return false;
     }
@@ -501,20 +493,13 @@ bool var_to_string(const var_t *v, char *buf, uint32_t size)
         return put_u64_text(buf, size, v->value.u64);
     case VAR_FLOAT32:
     case VAR_FLOAT64: {
-        char *text;
-        bool ok;
+        double d = (v->type == VAR_FLOAT32) ? (double)v->value.f32
+                                            : v->value.f64;
 
-        if (!isfinite((v->type == VAR_FLOAT32) ? (double)v->value.f32
-                                               : v->value.f64)) {
+        if (!isfinite(d)) {
             return false;
         }
-        text = var_to_json(v);
-        if (text == NULL) {
-            return false;
-        }
-        ok = put_text(buf, size, text);
-        var_free_json(text);
-        return ok;
+        return strconv_from_double(buf, size, d) >= 0;
     }
     case VAR_STRING:
         return put_text(buf, size, v->value.s);
@@ -533,7 +518,18 @@ static void var_free_depth(var_t *v, uint32_t depth)
         return;
     }
     if (depth > VAR_MAX_DEPTH) {
-        var_init(v);                    /* 嵌套过深：放弃释放，防循环引用 */
+        /*
+         * 嵌套过深：不再递归（防循环引用），但仍释放当前容器本身，
+         * 避免整棵子树完全泄漏；更深层节点可能残留。
+         */
+        if (v->type == VAR_ARRAY && v->value.arr != NULL) {
+            vec_deinit(v->value.arr);
+            ros_mem_free(v->value.arr);
+        } else if (v->type == VAR_OBJECT && v->value.obj != NULL) {
+            map_deinit(v->value.obj);
+            ros_mem_free(v->value.obj);
+        }
+        var_init(v);
         return;
     }
 
@@ -573,6 +569,11 @@ static void var_free_depth(var_t *v, uint32_t depth)
 void var_free(var_t *v)
 {
     var_free_depth(v, 0U);
+}
+
+void var_reset(var_t *v)
+{
+    var_free(v);
 }
 
 /* ============================================================================
@@ -676,6 +677,128 @@ static bool var_clone_depth(const var_t *src, var_t *dst, uint32_t depth)
 bool var_clone(const var_t *src, var_t *dst)
 {
     return var_clone_depth(src, dst, 0U);
+}
+
+/* 带字符串私有副本的深拷贝（内部递归实现） */
+static bool var_clone_text_depth(const var_t *src, var_t *dst, char *strbuf,
+                                 uint32_t strcap, uint32_t *used,
+                                 uint32_t depth)
+{
+    if (dst == NULL) {
+        return false;
+    }
+    var_init(dst);
+    if (src == NULL || depth > VAR_MAX_DEPTH) {
+        return false;
+    }
+
+    if (src->type == VAR_STRING) {
+        const char *s = src->value.s;
+        size_t n;
+
+        if (s == NULL) {
+            var_set_string(dst, NULL);
+            return true;
+        }
+        n = strlen(s);
+        if (strbuf == NULL || *used + (uint32_t)n + 1U > strcap) {
+            return false;
+        }
+        memcpy(&strbuf[*used], s, n + 1U);
+        var_set_string(dst, &strbuf[*used]);
+        *used += (uint32_t)n + 1U;
+        return true;
+    }
+
+    if (src->type == VAR_ARRAY) {
+        const vec_t *arr = src->value.arr;
+        vec_t *copy;
+        uint32_t i;
+
+        if (arr == NULL) {
+            return true;
+        }
+        copy = (vec_t *)ros_mem_calloc(1U, sizeof(*copy));
+        if (copy == NULL) {
+            return false;
+        }
+        if (vec_init(copy, (uint32_t)sizeof(var_t), arr->len) != 0) {
+            ros_mem_free(copy);
+            return false;
+        }
+        var_set_array(dst, copy);
+        for (i = 0U; i < arr->len; i++) {
+            var_t elem;
+
+            if (!var_clone_text_depth((const var_t *)vec_at(arr, i), &elem,
+                                      strbuf, strcap, used, depth + 1U)) {
+                var_free(dst);
+                return false;
+            }
+            if (!var_array_take(dst, &elem)) {
+                var_free(&elem);
+                var_free(dst);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    if (src->type == VAR_OBJECT) {
+        const map_t *obj = src->value.obj;
+        map_t *copy;
+        map_iter_t it;
+        map_item_t item;
+
+        if (obj == NULL) {
+            return true;
+        }
+        copy = (map_t *)ros_mem_calloc(1U, sizeof(*copy));
+        if (copy == NULL) {
+            return false;
+        }
+        if (map_init(copy) != 0) {
+            ros_mem_free(copy);
+            return false;
+        }
+        var_set_object(dst, copy);
+        map_iter_begin(obj, &it);
+        while (map_iter_next(&it, &item)) {
+            var_t *val = (var_t *)ros_mem_calloc(1U, sizeof(*val));
+
+            if (val == NULL ||
+                !var_clone_text_depth((const var_t *)item.value, val, strbuf,
+                                      strcap, used, depth + 1U)) {
+                if (val != NULL) {
+                    ros_mem_free(val);
+                }
+                var_free(dst);
+                return false;
+            }
+            if (!map_put(copy, item.key, val)) {
+                var_free(val);
+                ros_mem_free(val);
+                var_free(dst);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    if (src->type <= VAR_STRING) {
+        *dst = *src;
+        return true;
+    }
+    return false;
+}
+
+bool var_clone_text(const var_t *src, var_t *dst, char *strbuf,
+                    uint32_t strcap, uint32_t *used)
+{
+    uint32_t local = 0U;
+    uint32_t *u = (used != NULL) ? used : &local;
+
+    return var_clone_text_depth(src, dst, strbuf, strcap, u, 0U);
 }
 
 /* ============================================================================
@@ -914,6 +1037,52 @@ bool var_object_put_var(var_t *v, const char *key, const var_t *value)
     return var_object_put_node(v, key, elem);
 }
 
+bool var_object_take(var_t *v, const char *key, var_t *value)
+{
+    map_t *m = var_object_map(v);
+    var_t *node;
+    void *old_p = NULL;
+
+    if (m == NULL || key == NULL || value == NULL) {
+        return false;
+    }
+    /*
+     * value 可能是栈上的临时 var（解析器），map 需要稳定的节点指针：
+     * 复制一个 var_t 节点（浅拷贝，容器所有权随之转移），不递归克隆。
+     */
+    node = var_node_new();
+    if (node == NULL) {
+        return false;
+    }
+    *node = *value;
+    (void)map_get(m, key, &old_p);
+    if (!map_put(m, key, node)) {
+        ros_mem_free(node);
+        return false;                   /* 失败：value 仍归调用方 */
+    }
+    if (old_p != NULL) {
+        var_t *old = (var_t *)old_p;
+
+        var_free(old);
+        ros_mem_free(old);
+    }
+    var_init(value);                    /* 所有权已转移 */
+    return true;
+}
+
+bool var_object_update(var_t *v, const char *key, const var_t *value)
+{
+    const var_t *old = var_object_get(v, key);
+
+    /* 标量且类型一致：原地改写，避免重新分配节点 */
+    if (old != NULL && value != NULL && old->type == value->type &&
+        value->type <= VAR_STRING) {
+        *((var_t *)old) = *value;
+        return true;
+    }
+    return var_object_put_var(v, key, value);
+}
+
 const var_t *var_object_get(const var_t *v, const char *key)
 {
     map_t *m = var_object_map(v);
@@ -1125,6 +1294,20 @@ bool var_array_push_var(var_t *v, const var_t *value)
     return true;
 }
 
+bool var_array_take(var_t *v, var_t *value)
+{
+    vec_t *arr = var_array_vec(v);
+
+    if (arr == NULL || value == NULL) {
+        return false;
+    }
+    if (vec_push(arr, value) != 0) {
+        return false;                   /* 失败：value 仍归调用方 */
+    }
+    var_init(value);                    /* vec 已复制结构体，所有权转移 */
+    return true;
+}
+
 uint32_t var_array_size(const var_t *v)
 {
     vec_t *arr = var_array_vec(v);
@@ -1197,43 +1380,60 @@ void var_array_clear(var_t *v)
  * 遍历
  * ==========================================================================*/
 
-bool var_array_foreach(const var_t *v, var_array_foreach_fn cb, void *ctx)
+bool var_array_foreach_ex(const var_t *v, var_array_foreach_fn cb, void *ctx,
+                          bool *stopped)
 {
     vec_t *arr = var_array_vec(v);
     uint32_t i;
 
+    if (stopped != NULL) {
+        *stopped = false;
+    }
     if (arr == NULL || cb == NULL) {
         return false;
     }
     for (i = 0U; i < arr->len; i++) {
         if (!cb(i, (const var_t *)vec_at(arr, i), ctx)) {
+            if (stopped != NULL) {
+                *stopped = true;
+            }
             return false;
         }
     }
     return true;
 }
 
-typedef struct {
-    var_object_foreach_fn cb;
-    void                 *ctx;
-} var_object_iter_t;
-
-static bool var_object_foreach_item(const map_item_t *item, void *ctx)
+bool var_array_foreach(const var_t *v, var_array_foreach_fn cb, void *ctx)
 {
-    var_object_iter_t *it = (var_object_iter_t *)ctx;
+    return var_array_foreach_ex(v, cb, ctx, NULL);
+}
 
-    return it->cb(item->key, (const var_t *)item->value, it->ctx);
+bool var_object_foreach_ex(const var_t *v, var_object_foreach_fn cb,
+                           void *ctx, bool *stopped)
+{
+    map_t *obj = var_object_map(v);
+    map_iter_t it;
+    map_item_t item;
+
+    if (stopped != NULL) {
+        *stopped = false;
+    }
+    if (obj == NULL || cb == NULL) {
+        return false;
+    }
+    map_iter_begin(obj, &it);
+    while (map_iter_next(&it, &item)) {
+        if (!cb(item.key, (const var_t *)item.value, ctx)) {
+            if (stopped != NULL) {
+                *stopped = true;
+            }
+            return false;
+        }
+    }
+    return true;
 }
 
 bool var_object_foreach(const var_t *v, var_object_foreach_fn cb, void *ctx)
 {
-    map_t *obj = var_object_map(v);
-    var_object_iter_t it;
-
-    if (obj == NULL || cb == NULL) {
-        return false;
-    }
-    it.cb = cb;
-    it.ctx = ctx;
-    return map_foreach(obj, var_object_foreach_item, &it);
+    return var_object_foreach_ex(v, cb, ctx, NULL);
 }

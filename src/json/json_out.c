@@ -85,30 +85,42 @@ static inline bool out_double(json_out_t *s, double v)
     return out_raw(s, tmp, (uint32_t)n);
 }
 
-/* 带转义的字符串核心：cap 为缓冲上限（含结尾）；UINT32_MAX 表示 NUL 结尾 */
-static JSON_NOINLINE bool out_string_escaped(json_out_t *s, const char *str,
-                                             uint32_t cap)
+/*
+ * 带转义的字符串核心：写入恰好 len 字节。
+ * 连续的非转义字节合并为一次 stream_write，减少小包写入。
+ */
+static JSON_NOINLINE bool out_string_core(json_out_t *s, const char *str,
+                                          uint32_t len)
 {
     static const char hex[] = "0123456789abcdef";
     uint32_t i;
+    uint32_t run = 0U;                      /* 连续非转义字节数 */
 
     if (!out_putc(s, '"')) {
         return false;
     }
-    for (i = 0U; i + 1U < cap && str[i] != '\0'; i++) {
+    for (i = 0U; i < len; i++) {
         unsigned char c = (unsigned char)str[i];
-        char esc[6];
 
-        switch (c) {
-        case '"':  if (!out_raw(s, "\\\"", 2U)) return false; break;
-        case '\\': if (!out_raw(s, "\\\\", 2U)) return false; break;
-        case '\b': if (!out_raw(s, "\\b", 2U)) return false; break;
-        case '\f': if (!out_raw(s, "\\f", 2U)) return false; break;
-        case '\n': if (!out_raw(s, "\\n", 2U)) return false; break;
-        case '\r': if (!out_raw(s, "\\r", 2U)) return false; break;
-        case '\t': if (!out_raw(s, "\\t", 2U)) return false; break;
-        default:
-            if (c < 0x20U) {
+        if (c == '"' || c == '\\' || c == '\b' || c == '\f' || c == '\n' ||
+            c == '\r' || c == '\t' || c < 0x20U) {
+            if (run > 0U) {
+                if (!out_raw(s, str + (i - run), run)) {
+                    return false;
+                }
+                run = 0U;
+            }
+            switch (c) {
+            case '"':  if (!out_raw(s, "\\\"", 2U)) return false; break;
+            case '\\': if (!out_raw(s, "\\\\", 2U)) return false; break;
+            case '\b': if (!out_raw(s, "\\b", 2U)) return false; break;
+            case '\f': if (!out_raw(s, "\\f", 2U)) return false; break;
+            case '\n': if (!out_raw(s, "\\n", 2U)) return false; break;
+            case '\r': if (!out_raw(s, "\\r", 2U)) return false; break;
+            case '\t': if (!out_raw(s, "\\t", 2U)) return false; break;
+            default: {
+                char esc[6];
+
                 esc[0] = '\\';
                 esc[1] = 'u';
                 esc[2] = '0';
@@ -116,18 +128,34 @@ static JSON_NOINLINE bool out_string_escaped(json_out_t *s, const char *str,
                 esc[4] = hex[(c >> 4) & 0x0FU];
                 esc[5] = hex[c & 0x0FU];
                 if (!out_raw(s, esc, 6U)) return false;
-            } else if (!out_putc(s, (char)c)) {
-                return false;
+                break;
             }
-            break;
+            }
+        } else {
+            run++;
         }
+    }
+    if (run > 0U && !out_raw(s, str + (len - run), run)) {
+        return false;
     }
     return out_putc(s, '"');
 }
 
+/* NUL 结尾字符串 */
 static bool out_string(json_out_t *s, const char *str)
 {
-    return out_string_escaped(s, str, UINT32_MAX);
+    return out_string_core(s, str, (uint32_t)strlen(str));
+}
+
+/* 定长字符数组：最多 cap-1 字节或遇 '\0' */
+static bool out_string_cap(json_out_t *s, const char *str, uint32_t cap)
+{
+    uint32_t n = 0U;
+
+    while (n + 1U < cap && str[n] != '\0') {
+        n++;
+    }
+    return out_string_core(s, str, n);
 }
 
 /* 值开始：处理根值唯一性、对象键、数组分隔符 */
@@ -190,7 +218,17 @@ int json_out_init(json_out_t *s, stream_t *io)
 
 int json_out_deinit(json_out_t *s)
 {
-    return (s != NULL) ? JSON_OUT_OK : JSON_OUT_ERR_PARAM;
+    if (s == NULL) {
+        return JSON_OUT_ERR_PARAM;
+    }
+    if (s->err) {
+        return JSON_OUT_ERR_IO;
+    }
+    /* 文档必须完整：所有容器已闭合、根值已结束 */
+    if (s->depth != 0U || (s->started && !s->done)) {
+        return JSON_OUT_ERR_PARAM;
+    }
+    return JSON_OUT_OK;
 }
 
 /* 容器进入/结束的公共实现 */
@@ -297,7 +335,19 @@ int json_out_put_string_n(json_out_t *s, const char *str, uint32_t cap)
     if (s == NULL || str == NULL) {
         return JSON_OUT_ERR_PARAM;
     }
-    if (!out_value_start(s) || !out_string_escaped(s, str, cap)) {
+    if (!out_value_start(s) || !out_string_cap(s, str, cap)) {
+        return out_result(s, false);
+    }
+    out_value_done(s);
+    return JSON_OUT_OK;
+}
+
+int json_out_put_string_len(json_out_t *s, const char *str, uint32_t len)
+{
+    if (s == NULL || (str == NULL && len > 0U)) {
+        return JSON_OUT_ERR_PARAM;
+    }
+    if (!out_value_start(s) || !out_string_core(s, str, len)) {
         return out_result(s, false);
     }
     out_value_done(s);

@@ -153,8 +153,7 @@ int ros_event_wait(ros_event_t *event, uint32_t bits, uint8_t options,
 
         rc = ros_wait_retry_locked(&event->wait, deadline, timeout);
         if (rc != ROS_OK) {
-            /* 未能入链阻塞，临界区仍由本函数持有 */
-            ros_port_critical_exit();
+            /* 等待原语返回时已退出临界区，直接返回 */
             return rc;      /* ROS_TIMEOUT / ROS_FORBIDDEN_IN_ISR */
         }
     }

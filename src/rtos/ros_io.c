@@ -12,9 +12,58 @@
 #include "ros_io.h"
 #include "ros_task.h"
 #include "ros_sched.h"
+#include "ros_mutex.h"
+#include "ros_port.h"
+#include "ros_wait.h"
 
 
 static stream_t *s_default_io;
+
+/* 全局 IO 串行锁（同任务可重入） */
+static ros_mutex_t s_io_mutex;
+static ros_task_t *s_io_owner;
+static uint32_t    s_io_depth;
+static bool        s_io_ready;
+
+void ros_io_lock(void)
+{
+    ros_task_t *cur = ros_current_task;
+
+    if (cur == NULL) {
+        return;                         /* 调度器未启动：无并发 */
+    }
+    if (s_io_owner == cur) {
+        s_io_depth++;
+        return;
+    }
+    if (!s_io_ready) {
+        ros_port_critical_enter();
+        if (!s_io_ready && ros_mutex_init(&s_io_mutex) == ROS_OK) {
+            s_io_ready = true;
+        }
+        ros_port_critical_exit();
+    }
+    if (!s_io_ready) {
+        return;
+    }
+    (void)ros_mutex_lock(&s_io_mutex, ROS_TIMEOUT_FOREVER);
+    s_io_owner = cur;
+    s_io_depth = 1U;
+}
+
+void ros_io_unlock(void)
+{
+    if (s_io_owner == NULL || s_io_owner != ros_current_task) {
+        return;
+    }
+    if (s_io_depth > 1U) {
+        s_io_depth--;
+        return;
+    }
+    s_io_depth = 0U;
+    s_io_owner = NULL;
+    (void)ros_mutex_unlock(&s_io_mutex);
+}
 
 static int null_read(stream_t *io, void *buf, uint32_t len,
                      uint32_t timeout_ms)

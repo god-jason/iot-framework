@@ -68,51 +68,79 @@ static void log_key(in_ctx_t *c, const char *key)
     }
 }
 
-static void on_object(void *ctx)        { log_add((in_ctx_t *)ctx, '{'); }
-static void on_object_end(void *ctx)    { log_add((in_ctx_t *)ctx, '}'); }
-static void on_array(void *ctx)         { log_add((in_ctx_t *)ctx, '['); }
-static void on_array_end(void *ctx)     { log_add((in_ctx_t *)ctx, ']'); }
+static bool on_object(void *ctx)
+{
+    log_add((in_ctx_t *)ctx, '{');
+    return true;
+}
 
-static void on_member(void *ctx, const char *key)
+static bool on_object_end(void *ctx)
+{
+    log_add((in_ctx_t *)ctx, '}');
+    return true;
+}
+
+static bool on_array(void *ctx)
+{
+    log_add((in_ctx_t *)ctx, '[');
+    return true;
+}
+
+static bool on_array_end(void *ctx)
+{
+    log_add((in_ctx_t *)ctx, ']');
+    return true;
+}
+
+static bool on_member(void *ctx, const char *key)
 {
     in_ctx_t *c = (in_ctx_t *)ctx;
 
     log_add(c, 'k');
     log_key(c, key);
+    return true;
 }
 
-static void on_item(void *ctx, uint32_t index)
+static bool on_item(void *ctx, uint32_t index)
 {
     in_ctx_t *c = (in_ctx_t *)ctx;
 
     log_add(c, 'i');
     c->items++;
     (void)index;
+    return true;
 }
 
-static void on_string(void *ctx, const char *str)
+static bool on_string(void *ctx, const char *str)
 {
     in_ctx_t *c = (in_ctx_t *)ctx;
 
     log_add(c, 's');
     str_copy(c->last_str, sizeof(c->last_str), str);
+    return true;
 }
 
-static void on_number(void *ctx, const char *raw, double value)
+static bool on_number(void *ctx, const char *raw, double value)
 {
     in_ctx_t *c = (in_ctx_t *)ctx;
 
     log_add(c, 'n');
     str_copy(c->last_raw, sizeof(c->last_raw), raw);
     c->last_num = value;
+    return true;
 }
 
-static void on_boolean(void *ctx, bool value)
+static bool on_boolean(void *ctx, bool value)
 {
     log_add((in_ctx_t *)ctx, value ? 't' : 'f');
+    return true;
 }
 
-static void on_null(void *ctx) { log_add((in_ctx_t *)ctx, 'z'); }
+static bool on_null(void *ctx)
+{
+    log_add((in_ctx_t *)ctx, 'z');
+    return true;
+}
 
 static const json_in_cb_t s_cb = {
     on_object, on_object_end, on_array, on_array_end,
@@ -310,6 +338,183 @@ static void test_in_reset_and_eof(void)
     tf_end();
 }
 
+/* 解析一段完整文本；流在文本末尾返回 EOF */
+static int in_parse_text(const char *doc, const json_in_cb_t *cb,
+                         in_ctx_t *ctx, char *buf, uint32_t cap)
+{
+    str_in_t m;
+    stream_t io;
+    json_in_t in;
+
+    memset(&m, 0, sizeof(m));
+    m.p = doc;
+    m.len = (uint32_t)strlen(doc);
+    m.eof = true;
+    memset(&io, 0, sizeof(io));
+    io.read = str_read;
+    io.user = &m;
+    return (json_in_init(&in, &io, cb, ctx, buf, cap) == JSON_IN_OK)
+               ? json_in_read(&in, STREAM_NO_WAIT)
+               : JSON_IN_ERROR;
+}
+
+static void test_in_scalars(void)
+{
+    in_ctx_t ctx;
+    char buf[32];
+
+    tf_begin("json_in/顶层标量");
+    ctx_reset(&ctx);
+    TF_CHECK_INT(in_parse_text("\"hi\"", &s_cb, &ctx, buf, sizeof(buf)),
+                 JSON_IN_DONE);
+    TF_CHECK_STR(ctx.log, "s");
+    TF_CHECK_STR(ctx.last_str, "hi");
+
+    ctx_reset(&ctx);
+    TF_CHECK_INT(in_parse_text("42", &s_cb, &ctx, buf, sizeof(buf)),
+                 JSON_IN_DONE);
+    TF_CHECK_STR(ctx.log, "n");
+    TF_CHECK_INT((int)ctx.last_num, 42);
+
+    ctx_reset(&ctx);
+    TF_CHECK_INT(in_parse_text("true", &s_cb, &ctx, buf, sizeof(buf)),
+                 JSON_IN_DONE);
+    TF_CHECK_STR(ctx.log, "t");
+
+    ctx_reset(&ctx);
+    TF_CHECK_INT(in_parse_text("null", &s_cb, &ctx, buf, sizeof(buf)),
+                 JSON_IN_DONE);
+    TF_CHECK_STR(ctx.log, "z");
+
+    ctx_reset(&ctx);
+    TF_CHECK_INT(in_parse_text("-0.25e2", &s_cb, &ctx, buf, sizeof(buf)),
+                 JSON_IN_DONE);
+    TF_CHECK_NEAR(ctx.last_num, -25.0, 1e-9);
+    tf_end();
+}
+
+static void test_in_number_strict(void)
+{
+    static const char *bad[] = {
+        "{\"a\":01}", "{\"a\":1.}", "{\"a\":1.e5}",
+        "{\"a\":-}", "{\"a\":+1}", "{\"a\":1e}"
+    };
+    char buf[32];
+    in_ctx_t ctx;
+    uint32_t i;
+
+    tf_begin("json_in/数字文法");
+    ctx_reset(&ctx);
+    for (i = 0U; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        TF_CHECK_INT(in_parse_text(bad[i], &s_cb, &ctx, buf, sizeof(buf)),
+                     JSON_IN_ERROR);
+    }
+    TF_CHECK_INT(in_parse_text("{\"a\":0}", &s_cb, &ctx, buf, sizeof(buf)),
+                 JSON_IN_DONE);
+    TF_CHECK_INT(in_parse_text("{\"a\":-0}", &s_cb, &ctx, buf, sizeof(buf)),
+                 JSON_IN_DONE);
+    TF_CHECK_INT(in_parse_text("{\"a\":1E+5}", &s_cb, &ctx, buf, sizeof(buf)),
+                 JSON_IN_DONE);
+    TF_CHECK_INT(in_parse_text("{\"a\":10.5e-3}", &s_cb, &ctx, buf,
+                               sizeof(buf)), JSON_IN_DONE);
+    tf_end();
+}
+
+static void test_in_control_escape(void)
+{
+    in_ctx_t ctx;
+    char buf[32];
+
+    tf_begin("json_in/\\u0000 与转义");
+    ctx_reset(&ctx);
+    TF_CHECK_INT(in_parse_text("{\"u\":\"\\u0000\"}", &s_cb, &ctx,
+                               buf, sizeof(buf)), JSON_IN_ERROR);
+    ctx_reset(&ctx);
+    TF_CHECK_INT(in_parse_text("{\"u\":\"a\\tb\"}", &s_cb, &ctx,
+                               buf, sizeof(buf)), JSON_IN_DONE);
+    TF_CHECK_STR(ctx.last_str, "a\tb");
+    tf_end();
+}
+
+static void test_in_truncate(void)
+{
+    str_in_t m;
+    stream_t io;
+    json_in_t in;
+    in_ctx_t ctx;
+    char strbuf[8];
+
+    tf_begin("json_in/截断选项");
+    memset(&m, 0, sizeof(m));
+    m.p = "{\"s\":\"abcdefghij\"}";
+    m.len = (uint32_t)strlen(m.p);
+    memset(&io, 0, sizeof(io));
+    io.read = str_read;
+    io.user = &m;
+    ctx_reset(&ctx);
+
+    TF_CHECK_INT(json_in_init_ex(&in, &io, &s_cb, &ctx, strbuf,
+                                 sizeof(strbuf), JSON_IN_TRUNCATE_STR),
+                 JSON_IN_OK);
+    TF_CHECK_INT(json_in_read(&in, STREAM_NO_WAIT), JSON_IN_DONE);
+    TF_CHECK_STR(ctx.last_str, "abcdefg");  /* strcap 8 -> 最多 7 字符 */
+
+    /* 键超长始终报错，不受截断选项影响 */
+    memset(&m, 0, sizeof(m));
+    m.p = "{\"abcdefghij\":1}";
+    m.len = (uint32_t)strlen(m.p);
+    ctx_reset(&ctx);
+    TF_CHECK_INT(json_in_init_ex(&in, &io, &s_cb, &ctx, strbuf,
+                                 sizeof(strbuf), JSON_IN_TRUNCATE_STR),
+                 JSON_IN_OK);
+    TF_CHECK_INT(json_in_read(&in, STREAM_NO_WAIT), JSON_IN_ERROR);
+    tf_end();
+}
+
+static void test_in_feed(void)
+{
+    stream_t io;
+    json_in_t in;
+    in_ctx_t ctx;
+    char strbuf[32];
+    uint32_t used = 0U;
+
+    tf_begin("json_in/内存喂入");
+    memset(&io, 0, sizeof(io));     /* feed 不使用 io，仅要求非 NULL */
+    ctx_reset(&ctx);
+    TF_CHECK_INT(json_in_init(&in, &io, &s_cb, &ctx, strbuf, sizeof(strbuf)),
+                 JSON_IN_OK);
+    TF_CHECK_INT(json_in_feed(&in, "{\"a\":1", 6U, &used), JSON_IN_MORE);
+    TF_CHECK_INT((int)used, 6);
+    TF_CHECK_INT(json_in_feed(&in, ",\"b\":2}rest", 11U, &used), JSON_IN_DONE);
+    TF_CHECK_INT((int)used, 7);
+    TF_CHECK_STR(ctx.log, "{knkn}");
+    TF_CHECK_INT((int)ctx.last_num, 2);
+    tf_end();
+}
+
+static bool abort_on_object(void *ctx)
+{
+    (void)ctx;
+    return false;
+}
+
+static void test_in_abort(void)
+{
+    static const json_in_cb_t abort_cb = {
+        abort_on_object, NULL, NULL, NULL, NULL,
+        NULL, NULL, NULL, NULL, NULL
+    };
+    in_ctx_t ctx;
+    char buf[32];
+
+    tf_begin("json_in/回调中止");
+    ctx_reset(&ctx);
+    TF_CHECK_INT(in_parse_text("{\"a\":1}", &abort_cb, &ctx, buf, sizeof(buf)),
+                 JSON_IN_ERROR);
+    tf_end();
+}
+
 void ut_json_in(void)
 {
     test_in_basic();
@@ -317,4 +522,10 @@ void ut_json_in(void)
     test_in_unicode();
     test_in_errors();
     test_in_reset_and_eof();
+    test_in_scalars();
+    test_in_number_strict();
+    test_in_control_escape();
+    test_in_truncate();
+    test_in_feed();
+    test_in_abort();
 }

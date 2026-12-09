@@ -120,15 +120,23 @@ bool file_stream_eof(const file_stream_t *fs)
     return (fs != NULL) && fs->eof;
 }
 
-void file_stream_close(file_stream_t *fs)
+int file_stream_close_ex(file_stream_t *fs)
 {
+    int rc = 0;
+
     if (fs == NULL || !fs->opened) {
-        return;
+        return 0;
     }
     if (fs->owns && fs->file != NULL) {
-        (void)fs_close(fs->file);
+        rc = fs_close(fs->file);
     }
     fs->file = NULL;
     fs->opened = false;
     fs->owns = false;
+    return rc;
+}
+
+void file_stream_close(file_stream_t *fs)
+{
+    (void)file_stream_close_ex(fs);
 }

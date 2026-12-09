@@ -52,6 +52,21 @@
 #define ROS_USE_STACK_CHECK 1
 #endif
 
+/* 检测到栈溢出后的处理：1 = 记录后停机（默认），0 = 仅记录 */
+#ifndef ROS_STACK_OVERFLOW_HALT
+#define ROS_STACK_OVERFLOW_HALT 1
+#endif
+
+/* 递归互斥量支持（ThreadX 风格，同任务可重复加锁） */
+#ifndef ROS_USE_RECURSIVE_MUTEX
+#define ROS_USE_RECURSIVE_MUTEX 1
+#endif
+
+/* 任务通知发送模式（覆盖/按位或/自增/不覆盖） */
+#ifndef ROS_USE_NOTIFY_MODES
+#define ROS_USE_NOTIFY_MODES 1
+#endif
+
 #ifndef ROS_STACK_MAGIC
 #define ROS_STACK_MAGIC 0xC0DEFACEUL
 #endif

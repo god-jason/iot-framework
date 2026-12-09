@@ -285,9 +285,12 @@ int ros_wait_retry(ros_wait_queue_t *queue, uint32_t deadline, uint32_t timeout)
 
 /*
  * 临界区内版本的等待一步：调用者已持有临界区，条件检查与入链保持原子。
- * 成功入链时由 ros_block_current_locked() 退出临界区并切走，
- * 被唤醒后返回本次等待结果；若无法阻塞（ISR / 已到期），
- * 临界区保持不变，由调用方退出并返回错误。
+ *
+ * 契约：无论返回什么结果，返回时临界区都已退出。
+ *   - 无法阻塞（ISR / 已到期 / 无任务上下文）：函数内先退出临界区再返回；
+ *   - 成功入链：由 ros_block_current_locked() 退出并切走，唤醒后返回。
+ * 调用方在错误路径上不得再次 ros_port_critical_exit()；成功唤醒后若需重查
+ * 条件，应在循环顶部重新 ros_port_critical_enter()。
  */
 int ros_wait_retry_locked(ros_wait_queue_t *queue, uint32_t deadline,
                           uint32_t timeout)
@@ -296,11 +299,13 @@ int ros_wait_retry_locked(ros_wait_queue_t *queue, uint32_t deadline,
     uint32_t wait;
 
     if (timeout == ROS_TIMEOUT_NONE) {
+        ros_port_critical_exit();
         return ROS_TIMEOUT;
     }
     if (ros_in_isr()) {
         LOG_ERROR(ROS_TAG, "blocking API called in ISR, timeout=%u",
                   (unsigned)timeout);
+        ros_port_critical_exit();
         return ROS_FORBIDDEN_IN_ISR;
     }
     if (timeout == ROS_TIMEOUT_FOREVER) {
@@ -309,6 +314,7 @@ int ros_wait_retry_locked(ros_wait_queue_t *queue, uint32_t deadline,
         uint32_t now = ros_tick_get();
 
         if (!ROS_TICK_AFTER(deadline, now)) {
+            ros_port_critical_exit();
             return ROS_TIMEOUT;
         }
         wait = deadline - now;
@@ -316,6 +322,7 @@ int ros_wait_retry_locked(ros_wait_queue_t *queue, uint32_t deadline,
 
     cur = ros_current_task;
     if (cur == NULL) {
+        ros_port_critical_exit();
         return ROS_NOT_READY;
     }
 

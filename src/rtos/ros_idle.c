@@ -39,6 +39,8 @@ static void idle_entry(void *arg)
         ros_port_idle();
 #endif
         ROS_TRACE_DBG(ROS_EVT_IDLE_EXIT, ros_tick_get(), 0U);
+        /* 回收已退出动态任务：栈/TCB 只能在切离该任务后释放 */
+        ros_task_reap();
         ros_yield();
     }
 }

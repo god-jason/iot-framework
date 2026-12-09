@@ -8,6 +8,8 @@
 #include "test.h"
 #include "var_json.h"
 
+#include <string.h>
+
 /* 序列化后再解析回来，用于往返一致性检查 */
 static bool roundtrip(const var_t *in, var_t *out, char *buf, uint32_t cap)
 {
@@ -165,5 +167,53 @@ void ut_var_json(void)
     TF_CHECK(var_from_json("\"\"", &v, buf, sizeof(buf))); /* 空字符串 */
     TF_CHECK(var_get_string(&v) == buf);
     TF_CHECK_INT(buf[0], 0);
+    tf_end();
+
+    tf_begin("var_json/长键与嵌套深度");
+    {
+        char json[300];
+        char key[160];
+        char parsebuf[512];
+        size_t n = 0U;
+        uint32_t i;
+
+        /* 超长键必须解析失败，不能静默截断造成键冲突 */
+        memset(key, 'k', sizeof(key) - 1U);
+        key[sizeof(key) - 1U] = '\0';
+        json[n++] = '{';
+        json[n++] = '"';
+        memcpy(&json[n], key, sizeof(key) - 1U);
+        n += sizeof(key) - 1U;
+        memcpy(&json[n], "\":1}", 4U);
+        n += 4U;
+        TF_CHECK(!var_from_json_ex(json, &v, parsebuf, sizeof(parsebuf)));
+    }
+
+    /* VAR_JSON_MAX_DEPTH 层可解析，再多一层必须失败 */
+    {
+        char deep[96];
+        uint32_t depth = VAR_JSON_MAX_DEPTH;
+        uint32_t j;
+
+        TF_CHECK(depth + 2U < sizeof(deep));
+        /* 正常深度（4 层数组）可解析 */
+        for (j = 0U; j < 4U; j++) {
+            deep[j] = '[';
+            deep[5U + j] = ']';
+        }
+        deep[4] = '1';
+        deep[9] = '\0';
+        TF_CHECK(var_from_json_ex(deep, &v, NULL, 0U));
+        var_free(&v);
+
+        /* 超过配置上限一层必须失败 */
+        for (j = 0U; j < depth + 1U; j++) {
+            deep[j] = '[';
+            deep[depth + 2U + j] = ']';
+        }
+        deep[depth + 1U] = '1';
+        deep[(depth + 1U) * 2U + 1U] = '\0';
+        TF_CHECK(!var_from_json_ex(deep, &v, NULL, 0U));
+    }
     tf_end();
 }

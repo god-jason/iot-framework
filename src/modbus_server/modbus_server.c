@@ -145,7 +145,8 @@ static uint32_t pdu_read_bits(modbus_server_t *srv, uint8_t fc,
     memset(&out[2], 0, bytes);
 
     while (done < qty) {
-        uint16_t chunk = (uint16_t)((qty - done) > 64U ? 64U : (qty - done));
+        uint32_t left = (uint32_t)qty - (uint32_t)done;
+        uint16_t chunk = (uint16_t)((left > 64U) ? 64U : left);
         uint16_t i;
         uint16_t values[64];
 

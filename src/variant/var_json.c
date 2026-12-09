@@ -145,6 +145,9 @@ char *var_to_json(const var_t *v)
     }
 
     /* 第二遍：按精确容量写入 */
+    if (need == UINT32_MAX) {
+        return NULL;                    /* need + 1 会回绕 */
+    }
     text = (char *)ros_mem_malloc(need + 1U);
     if (text == NULL) {
         return NULL;
@@ -161,7 +164,9 @@ char *var_to_json(const var_t *v)
 
 void var_free_json(char *text)
 {
-    ros_mem_free(text);
+    if (text != NULL) {
+        ros_mem_free(text);
+    }
 }
 
 /* ============================== 反序列化 ============================== */
@@ -197,6 +202,7 @@ static bool vj_attach(vj_ctx_t *c, var_t *val)
             return false;
         }
         *c->out = *val;
+        var_init(val);                  /* 所有权转移到根 */
         c->root_set = true;
         return true;
     }
@@ -207,68 +213,90 @@ static bool vj_attach(vj_ctx_t *c, var_t *val)
         if (!c->has_key[pi]) {
             return false;
         }
-        if (!var_object_put_var(parent, c->keys[pi], val)) {
+        /* 转移所有权，避免每层关闭时对整个子树深拷贝 */
+        if (!var_object_take(parent, c->keys[pi], val)) {
             return false;
         }
         c->has_key[pi] = false;
         return true;
     }
     if (parent->type == VAR_ARRAY) {
-        return var_array_push_var(parent, val);
+        return var_array_take(parent, val);
     }
     return false;
 }
 
-static void vj_on_object(void *p)
+static bool vj_on_object(void *p)
 {
     vj_ctx_t *c = (vj_ctx_t *)p;
 
+    if (c->err) {
+        return false;
+    }
     if (!c->containers || c->depth >= VAR_JSON_MAX_DEPTH) {
         c->err = true;
-        return;
+        return false;
     }
     if (var_object_new(&c->stack[c->depth]) == NULL) {
         c->err = true;
-        return;
+        return false;
     }
     c->has_key[c->depth] = false;
     c->depth++;
+    return true;
 }
 
-static void vj_on_array(void *p)
+static bool vj_on_array(void *p)
 {
     vj_ctx_t *c = (vj_ctx_t *)p;
 
+    if (c->err) {
+        return false;
+    }
     if (!c->containers || c->depth >= VAR_JSON_MAX_DEPTH) {
         c->err = true;
-        return;
+        return false;
     }
     if (var_array_new(&c->stack[c->depth]) == NULL) {
         c->err = true;
-        return;
+        return false;
     }
     c->has_key[c->depth] = false;
     c->depth++;
+    return true;
 }
 
-static void vj_on_member(void *p, const char *key)
+static bool vj_on_member(void *p, const char *key)
 {
     vj_ctx_t *c = (vj_ctx_t *)p;
 
-    if (c->depth == 0U || c->depth > VAR_JSON_MAX_DEPTH) {
-        return;
+    if (c->err) {
+        return false;
+    }
+    if (c->depth == 0U || c->depth > VAR_JSON_MAX_DEPTH || key == NULL) {
+        c->err = true;
+        return false;
+    }
+    /* 键超长必须报错：静默截断会让不同键映射到同一槽位 */
+    if (strlen(key) >= VJ_KEY_MAX) {
+        c->err = true;
+        return false;
     }
     str_copy(c->keys[c->depth - 1U], VJ_KEY_MAX, key);
     c->has_key[c->depth - 1U] = true;
+    return true;
 }
 
-static void vj_close(vj_ctx_t *c)
+static bool vj_close(vj_ctx_t *c)
 {
     var_t val;
 
+    if (c->err) {
+        return false;
+    }
     if (c->depth == 0U) {
         c->err = true;
-        return;
+        return false;
     }
     c->depth--;
     val = c->stack[c->depth];
@@ -277,36 +305,42 @@ static void vj_close(vj_ctx_t *c)
 
     if (!vj_attach(c, &val)) {
         c->err = true;
-        var_free(&val);
-        return;
+        var_free(&val);                 /* 失败时所有权仍在本地 */
     }
-    if (c->depth > 0U) {
-        var_free(&val);                 /* 已深拷贝进父容器 */
-    }
+    /* 成功：vj_attach 已转移所有权（take/根赋值），不再释放 */
+    return !c->err;
 }
 
-static void vj_on_object_end(void *p)
+static bool vj_on_object_end(void *p)
 {
-    vj_close((vj_ctx_t *)p);
+    return vj_close((vj_ctx_t *)p);
 }
 
-static void vj_on_array_end(void *p)
+static bool vj_on_array_end(void *p)
 {
-    vj_close((vj_ctx_t *)p);
+    return vj_close((vj_ctx_t *)p);
 }
 
-static void vj_on_string(void *p, const char *str)
+static bool vj_on_string(void *p, const char *str)
 {
     vj_ctx_t *c = (vj_ctx_t *)p;
     var_t v;
     const char *ptr;
-    size_t n = strlen(str);
+    size_t n;
 
+    if (c->err) {
+        return false;
+    }
+    if (str == NULL) {
+        c->err = true;
+        return false;
+    }
+    n = strlen(str);
     if (c->ex) {
         if (c->strbuf == NULL ||
             c->used + (uint32_t)n + 1U > c->strcap) {
             c->err = true;
-            return;
+            return false;
         }
         memcpy(&c->strbuf[c->used], str, n + 1U);
         ptr = &c->strbuf[c->used];
@@ -314,7 +348,7 @@ static void vj_on_string(void *p, const char *str)
     } else {
         if (c->strbuf == NULL || c->strcap == 0U) {
             c->err = true;
-            return;
+            return false;
         }
         str_copy(c->strbuf, c->strcap, str);   /* 截断 */
         ptr = c->strbuf;
@@ -323,6 +357,7 @@ static void vj_on_string(void *p, const char *str)
     if (!vj_attach(c, &v)) {
         c->err = true;
     }
+    return !c->err;
 }
 
 /* 数字文本 -> var：scalar 模式 int32 -> float32；ex 模式 int32 -> int64 -> uint64 -> float32 */
@@ -355,41 +390,57 @@ static bool vj_set_number(vj_ctx_t *c, const char *raw, var_t *v)
     return true;
 }
 
-static void vj_on_number(void *p, const char *raw, double value)
+static bool vj_on_number(void *p, const char *raw, double value)
 {
     vj_ctx_t *c = (vj_ctx_t *)p;
     var_t v;
 
     (void)value;
+    if (c->err || raw == NULL) {
+        c->err = true;
+        return false;
+    }
     if (!vj_set_number(c, raw, &v)) {
         c->err = true;
-        return;
+        return false;
     }
     if (!vj_attach(c, &v)) {
         c->err = true;
+        return false;
     }
+    return true;
 }
 
-static void vj_on_boolean(void *p, bool value)
+static bool vj_on_boolean(void *p, bool value)
 {
     vj_ctx_t *c = (vj_ctx_t *)p;
     var_t v;
 
+    if (c->err) {
+        return false;
+    }
     var_set_bool(&v, value);
     if (!vj_attach(c, &v)) {
         c->err = true;
+        return false;
     }
+    return true;
 }
 
-static void vj_on_null(void *p)
+static bool vj_on_null(void *p)
 {
     vj_ctx_t *c = (vj_ctx_t *)p;
     var_t v;
 
+    if (c->err) {
+        return false;
+    }
     var_init(&v);
     if (!vj_attach(c, &v)) {
         c->err = true;
+        return false;
     }
+    return true;
 }
 
 static const json_in_cb_t s_vj_cb = {

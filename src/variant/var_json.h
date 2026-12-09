@@ -33,6 +33,14 @@
 #include "var.h"
 #include "stream.h"
 
+/*
+ * 解析/序列化允许的最大容器嵌套深度（默认与 json_out 的 16 层一致）。
+ * 小 Flash 平台可通过编译选项调小（如 F1 的 8）。
+ */
+#ifndef VAR_JSON_MAX_DEPTH
+#define VAR_JSON_MAX_DEPTH 16U
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif

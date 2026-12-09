@@ -7,6 +7,7 @@
 #include "test.h"
 #include "json_out.h"
 
+#include <math.h>
 #include <string.h>
 
 /* ============================== 测试用流 ============================== */
@@ -122,8 +123,112 @@ static void test_out_errors(void)
     tf_end();
 }
 
+static void test_out_string_apis(void)
+{
+    mem_out_t m;
+    stream_t io;
+    json_out_t o;
+    char arr[4] = { 'a', 'b', 'c', 'd' };
+
+    tf_begin("json_out/字符串长度接口");
+
+    memset(&m, 0, sizeof(m));
+    memset(&io, 0, sizeof(io));
+    io.write = mem_write;
+    io.user = &m;
+    TF_CHECK_INT(json_out_init(&o, &io), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_put_string_len(&o, "abcdef", 3U), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_deinit(&o), JSON_OUT_OK);
+    TF_CHECK_STR(m.buf, "\"abc\"");
+
+    memset(&m, 0, sizeof(m));
+    TF_CHECK_INT(json_out_init(&o, &io), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_put_string_n(&o, arr, sizeof(arr)), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_deinit(&o), JSON_OUT_OK);
+    TF_CHECK_STR(m.buf, "\"abc\"");
+
+    memset(&m, 0, sizeof(m));
+    TF_CHECK_INT(json_out_init(&o, &io), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_put_string_len(&o, "abcdef", 6U), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_deinit(&o), JSON_OUT_OK);
+    TF_CHECK_STR(m.buf, "\"abcdef\"");
+    tf_end();
+}
+
+static void test_out_float_edges(void)
+{
+    mem_out_t m;
+    stream_t io;
+    json_out_t o;
+
+    tf_begin("json_out/浮点边界");
+
+    memset(&m, 0, sizeof(m));
+    memset(&io, 0, sizeof(io));
+    io.write = mem_write;
+    io.user = &m;
+    TF_CHECK_INT(json_out_init(&o, &io), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_put_number(&o, NAN), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_deinit(&o), JSON_OUT_OK);
+    TF_CHECK_STR(m.buf, "null");
+
+    memset(&m, 0, sizeof(m));
+    TF_CHECK_INT(json_out_init(&o, &io), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_put_number(&o, (double)INFINITY), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_deinit(&o), JSON_OUT_OK);
+    TF_CHECK_STR(m.buf, "null");
+
+    memset(&m, 0, sizeof(m));
+    TF_CHECK_INT(json_out_init(&o, &io), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_put_number(&o, 1e20), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_deinit(&o), JSON_OUT_OK);
+    TF_CHECK_STR(m.buf, "null");
+
+    memset(&m, 0, sizeof(m));
+    TF_CHECK_INT(json_out_init(&o, &io), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_put_number(&o, 1e18), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_deinit(&o), JSON_OUT_OK);
+    TF_CHECK(strcmp(m.buf, "null") != 0);
+    tf_end();
+}
+
+static void test_out_structure(void)
+{
+    mem_out_t m;
+    stream_t io;
+    json_out_t o;
+    int i;
+
+    tf_begin("json_out/结构校验");
+
+    /* 容器未闭合 */
+    memset(&m, 0, sizeof(m));
+    memset(&io, 0, sizeof(io));
+    io.write = mem_write;
+    io.user = &m;
+    TF_CHECK_INT(json_out_init(&o, &io), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_object_begin(&o), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_deinit(&o), JSON_OUT_ERR_PARAM);
+
+    /* 未写入任何值 */
+    TF_CHECK_INT(json_out_init(&o, &io), JSON_OUT_OK);
+    TF_CHECK_INT(json_out_deinit(&o), JSON_OUT_OK);
+
+    /* 嵌套深度上限 */
+    TF_CHECK_INT(json_out_init(&o, &io), JSON_OUT_OK);
+    for (i = 0; i < (int)JSON_OUT_MAX_DEPTH; i++) {
+        TF_CHECK_INT(json_out_array_begin(&o), JSON_OUT_OK);
+    }
+    TF_CHECK_INT(json_out_array_begin(&o), JSON_OUT_ERR_PARAM);
+    TF_CHECK_INT(json_out_deinit(&o), JSON_OUT_ERR_PARAM);
+    tf_end();
+}
+
 void ut_json_out(void)
 {
     test_out();
     test_out_errors();
+    test_out_string_apis();
+    test_out_float_edges();
+    test_out_structure();
 }

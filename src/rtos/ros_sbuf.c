@@ -111,7 +111,6 @@ int ros_sbuf_write(ros_sbuf_t *sb, const void *data, uint32_t len,
         /* 空间检查与入链同临界区，避免读者唤醒落在两者之间 */
         rc = ros_wait_retry_locked(&sb->send_wait, deadline, timeout);
         if (rc != ROS_OK) {
-            ros_port_critical_exit();   /* 阻塞成功时临界区已由等待原语退出 */
             return (rc == ROS_FORBIDDEN_IN_ISR) ? rc : 0;
         }
     }
@@ -154,7 +153,6 @@ int ros_sbuf_read(ros_sbuf_t *sb, void *data, uint32_t len, uint32_t timeout)
         /* 数据检查与入链同临界区，避免写者唤醒落在两者之间 */
         rc = ros_wait_retry_locked(&sb->recv_wait, deadline, timeout);
         if (rc != ROS_OK) {
-            ros_port_critical_exit();   /* 阻塞成功时临界区已由等待原语退出 */
             return (rc == ROS_FORBIDDEN_IN_ISR) ? rc : 0;
         }
     }

@@ -64,6 +64,18 @@ static void test_mutex_basic(void)
     /* 非持有者解锁 */
     TF_CHECK_INT(ros_mutex_unlock(&s_mutex), ROS_NOT_OWNER);
 
+#if ROS_USE_RECURSIVE_MUTEX
+    /* 递归互斥量：同任务可重复加锁，需相同次数解锁 */
+    TF_CHECK_INT(ros_mutex_init_recursive(&s_mutex), ROS_OK);
+    TF_CHECK_INT(ros_mutex_lock(&s_mutex, ROS_TIMEOUT_NONE), ROS_OK);
+    TF_CHECK_INT(ros_mutex_lock(&s_mutex, ROS_TIMEOUT_NONE), ROS_OK);
+    TF_CHECK(ros_current() == s_mutex.owner);
+    TF_CHECK_INT(ros_mutex_unlock(&s_mutex), ROS_OK);
+    TF_CHECK(ros_current() == s_mutex.owner);
+    TF_CHECK_INT(ros_mutex_unlock(&s_mutex), ROS_OK);
+    TF_CHECK(s_mutex.owner == NULL);
+#endif
+
     tf_end();
 }
 
@@ -171,10 +183,67 @@ static void test_mutex_inherit(void)
     tf_end();
 }
 
+/* ============================== 阻塞中提升优先级 ============================== */
+
+static ros_sem_t s_prio_sem;
+static ros_task_t s_prio_high;
+static ros_task_t s_prio_low;
+static uint8_t s_prio_high_stack[2048];
+static uint8_t s_prio_low_stack[2048];
+static volatile int s_prio_high_got;
+static volatile int s_prio_low_got;
+
+static void prio_high_entry(void *arg)
+{
+    (void)arg;
+    if (ros_sem_take(&s_prio_sem, 1000U) == ROS_OK) {
+        s_prio_high_got = 1;
+    }
+}
+
+static void prio_low_entry(void *arg)
+{
+    (void)arg;
+    if (ros_sem_take(&s_prio_sem, 1000U) == ROS_OK) {
+        s_prio_low_got = 1;
+    }
+}
+
+static void test_blocked_priority_change(void)
+{
+    tf_begin("ros/等待链-阻塞中提升优先级");
+
+    s_prio_high_got = 0;
+    s_prio_low_got = 0;
+    TF_CHECK_INT(ros_sem_init(&s_prio_sem, 0U), ROS_OK);
+    TF_CHECK_INT(ros_task_create(&s_prio_high, "p-high", 5U,
+                                 prio_high_entry, NULL, s_prio_high_stack,
+                                 sizeof(s_prio_high_stack)), ROS_OK);
+    TF_CHECK_INT(ros_task_create(&s_prio_low, "p-low", 4U,
+                                 prio_low_entry, NULL, s_prio_low_stack,
+                                 sizeof(s_prio_low_stack)), ROS_OK);
+
+    ros_sleep_ms(3U);                   /* 两个任务都进入等待队列 */
+    TF_CHECK_INT(ros_task_set_priority(&s_prio_high, 3U), ROS_OK);
+
+    /* 提升后的高任务应从新优先级链被优先唤醒 */
+    TF_CHECK_INT(ros_sem_give(&s_prio_sem), ROS_OK);
+    ros_sleep_ms(2U);
+    TF_CHECK_INT(s_prio_high_got, 1);
+    TF_CHECK_INT(s_prio_low_got, 0);
+
+    TF_CHECK_INT(ros_sem_give(&s_prio_sem), ROS_OK);
+    ros_sleep_ms(2U);
+    TF_CHECK_INT(s_prio_low_got, 1);
+
+    tf_end();
+}
+
 void ros_test_mutex(void)
 {
     test_mutex_basic();
     test_mutex_other_owner();
     test_mutex_exclusion();
     test_mutex_inherit();
+    test_blocked_priority_change();
 }
