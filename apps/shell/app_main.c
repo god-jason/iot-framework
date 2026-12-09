@@ -1,8 +1,8 @@
 /*
  * app_main.c - PC 平台交互示例（terminal 命令行）
  *
- * 本文件实现 app_main()，由 platforms/pc/pc_main.c 创建为独立任务。
- * 终端走 src/command/terminal_default：打开 uart0（PC 映射 stdin/stdout），
+ * 本文件实现 app_main()，由 src/platforms/pc/pc_main.c 创建为独立任务。
+ * 终端走 src/common/common/command/terminal_default：打开 uart0（PC 映射 stdin/stdout），
  * 由 app 主循环调用 terminal_default_tick()，不再单独创建任务。
  * 不再依赖 roshell：无 hello 口令，上电即可输入命令。
  *
@@ -61,7 +61,7 @@
 #include "pc.h"
 #include "mem.h"
 
-/* 内核内存池：应用启动时交给 src/mem 管理 */
+/* 内核内存池：应用启动时交给 src/rtos/mem 管理 */
 #define APP_MEM_POOL_SIZE   (2U * 1024U * 1024U)
 static uint64_t s_mem_pool[(APP_MEM_POOL_SIZE + 7U) / 8U];
 

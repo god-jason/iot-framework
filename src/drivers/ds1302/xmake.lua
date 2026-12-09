@@ -1,0 +1,2 @@
+-- src/drivers/ds1302/xmake.lua - ds1302 驱动（无独立目标）
+-- 源码由 src/drivers/xmake.lua 的 "**.c" 统一收编进 drv-lib。

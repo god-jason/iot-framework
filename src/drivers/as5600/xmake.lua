@@ -1,0 +1,2 @@
+-- src/drivers/as5600/xmake.lua - as5600 驱动（无独立目标）
+-- 源码由 src/drivers/xmake.lua 的 "**.c" 统一收编进 drv-lib。

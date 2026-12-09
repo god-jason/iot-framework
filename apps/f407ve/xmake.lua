@@ -10,10 +10,10 @@ if is_plat("cross") and ROS_FAMILY == "f4" then
     local platform = ROS_PLATFORM_NAME or "stm32f4"
 
     local app_dir = path.join(ROS_ROOT, "apps/f407ve")
-    local board_dir = path.join(ROS_ROOT, "platforms/stm32f4")
+    local board_dir = path.join(ROS_ROOT, "src/platforms/stm32f4")
     local chip = ROS_CHIP or ""
     local incs = { app_dir, board_dir,
-                   path.join(ROS_ROOT, "drivers/w25qxx") }
+                   path.join(ROS_ROOT, "src/drivers/w25qxx") }
     local cmsis_dev = (ROS_HAL_DRV ~= "")
         and path.join(ROS_HAL_DRV, "CMSIS", "Device", "ST", "STM32F4xx", "Include") or ""
     if ROS_HAL_INC ~= "" then table.insert(incs, ROS_HAL_INC) end
@@ -25,7 +25,7 @@ if is_plat("cross") and ROS_FAMILY == "f4" then
     ros_object("app-f407ve", {
         scope = "none",
         files = { "app_main.c", "app_device.c",
-                  path.join(ROS_ROOT, "src/app/version.c") },
+                  path.join(ROS_ROOT, "src/common/app/version.c") },
         defines = { "USE_HAL_DRIVER", ROS_CHIP, "HSE_VALUE=8000000",
                     "PROJECT=\"" .. project .. "\"",
                     "VERSION=\"" .. version .. "\"",

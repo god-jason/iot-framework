@@ -21,22 +21,20 @@
                 --sdk=... --bin=... -c
         xmake b app-fw-f407ve
 
-    目录结构（每个子目录一个独立 target，前缀按目录区分）：
-        src/rtos/    -> ros-rtos（实时内核）
-        src/hal/     -> 硬件抽象接口（仅头文件，无独立目标）
-        src/<x>/     -> ros-<x>（业务/算法组件）
-        vendor/<x>/  -> vendor-<x>
-        drivers/     -> drv-lib（静态库，按需链接）
-        modules/<x>/ -> mod-<x>
-        platforms/<x>/ -> plat-<x>（平台层）/ plat-board-<x>（板级）/ plat-boot-<x>（Bootloader 板级）
+    目录结构（src 为两级：一级分组 / 二级模块，每个模块一个独立 target）：
+        src/rtos/core/ -> ros-rtos（实时内核）
+        src/rtos/hal/  -> 硬件抽象接口（仅头文件，无独立目标）
+        src/<group>/<x>/ -> ros-<x>（业务/算法组件，一级分组仅用于组织）
+        src/modules/<x>/ -> mod-<x>（模组后端）
+        src/platforms/<x>/ -> plat-<x>（平台层）/ plat-board-<x>（板级）/ plat-boot-<x>（Bootloader 板级）
+        src/drivers/   -> drv-lib（器件驱动静态库，**.c 递归收编）
         apps/<x>/    -> app-<x>（应用对象）/ app-fw-<x>（固件）/ app-fw-<x>-boot（Bootloader 固件）
 
     命名规则：<目录前缀>-<名称>
         ros-*          src/            内核与组件（ros-rtos / ros-fs / ros-roshell ...）
-        vendor-*       vendor/         第三方库（vendor-tlsf / vendor-littlefs ...）
-        drv-*          drivers/        外设驱动（drv-lib）
-        mod-*          modules/        外设模块（mod-ml307）
-        plat-*         platforms/      平台层与板级（plat-pc / plat-board-f407ve / plat-hal-stm32f4）
+        drv-*          src/drivers/    器件驱动（drv-lib）
+        mod-*          src/modules/    外设模块（mod-ml307）
+        plat-*         src/platforms/  平台层与板级（plat-pc / plat-board-f407ve / plat-hal-stm32f4）
         app-*          apps/           应用（app-demo / app-fw-f407ve / app-fw-f407ve-boot）
         ros-lib-*      根脚本          聚合静态库（ros-lib-pc / ros-lib-stm32，供外部工程）
 ]]
@@ -170,7 +168,7 @@ ROS_CHIP       = chip
 -- 版本信息宏：
 --   COMPILER / LICENSE / COPYRIGHT 全局注入；
 --   PROJECT / VERSION 由 apps/<name>/xmake.lua 指定；
---   PLATFORM 由 platforms/<name>/xmake.lua 指定。
+--   PLATFORM 由 src/platforms/<name>/xmake.lua 指定。
 ROS_COMPILER = get_config("compiler_name") or "GCC"
 ROS_PLATFORM_NAME = nil
 
@@ -204,27 +202,26 @@ if family == "f4" and ROS_HAL_DRV ~= "" then
     cmsis_dev_inc = path.join(ROS_HAL_DRV, "CMSIS", "Device", "ST", "STM32F4xx", "Include")
 end
 
--- 头文件搜索路径：src/rtos + src/hal + src/<组件> + vendor + modules + drivers + platforms
+-- 头文件搜索路径：src/<group>/<module> + src/drivers + src/platforms
 -- 统一转成绝对路径：各子目录 xmake.lua 中的相对 include 会以该目录为基准解析
 do
     local function ap(p) return path.join(ROS_ROOT, p) end
-    local incs = { ap("src/rtos"), ap("src/hal"), ap("drivers"),
-                   ap("platforms"), ap("platforms/pc"),
-                   ap("platforms/stm32"),
-                   ap("platforms/stm32/bootloader") }
+    local incs = { ap("src/drivers"),
+                   ap("src/platforms"), ap("src/platforms/pc"),
+                   ap("src/platforms/stm32"),
+                   ap("src/platforms/stm32/bootloader") }
     -- 板级头（board.h / partition.h）各系列同名：只把当前系列目录加入搜索路径，
     -- 避免 stm32f1/stm32f4 的 board.h 互相覆盖。
     if is_plat("cross") then
-        incs[#incs + 1] = ap("platforms/stm32" .. family)
+        incs[#incs + 1] = ap("src/platforms/stm32" .. family)
     end
-    for _, d in ipairs(os.dirs("vendor/*")) do incs[#incs + 1] = ap(d) end
-    -- src/ 下同时存放内核（rtos）、HAL 头（hal）与组件：前两者已单独加入，这里跳过
-    for _, d in ipairs(os.dirs("src/*")) do
-        local name = path.basename(d)
-
-        if name ~= "rtos" and name ~= "hal" then incs[#incs + 1] = ap(d) end
+    -- src/<group>/<module>：所有叶子目录（含内核 rtos/core 与 hal）都进搜索路径；
+    -- 平台层子目录单独管理（系列目录互斥），器件子目录由驱动按 "器件/头文件" 引用，均跳过
+    for _, d in ipairs(os.dirs("src/*/*")) do
+        if not d:find("^src/platforms/") and not d:find("^src/drivers/") then
+            incs[#incs + 1] = ap(d)
+        end
     end
-    for _, d in ipairs(os.dirs("modules/*")) do incs[#incs + 1] = ap(d) end
     if is_plat("cross") then
         if ROS_HAL_INC ~= "" then incs[#incs + 1] = ROS_HAL_INC end
         if cmsis_dev_inc ~= "" then incs[#incs + 1] = cmsis_dev_inc end
@@ -257,7 +254,7 @@ end
 -- 交叉编译目标的公共宏（arch / 系列 / 内存后端 / F1 裁剪）
 local function ros_cross_defines(extra)
     add_defines("ROS_PLATFORM_STM32", "ROS_STM32_" .. family:upper())
-    -- cross 目标不使用 src/mqtt（由 ML307 原生实现），client 接收缓冲只留占位
+    -- cross 目标不使用 src/network/mqtt（由 ML307 原生实现），client 接收缓冲只留占位
     add_defines("MQTT_BUF_MAX=1")
     if family == "f1" then
         add_defines("ROS_USE_TRACE=0")
@@ -529,7 +526,7 @@ function ros_host_app(name, opts)
         end
         -- xmake run 默认在可执行文件目录启动；应用按工程根目录读写 ./files 等数据目录
         set_rundir(opts.rundir or os.projectdir())
-        -- 内核 + 组件 + 驱动 + 第三方 + 平台层（沿用对象目标依赖，保证链接顺序）
+        -- 内核 + 组件 + 驱动 + 平台层（沿用对象目标依赖，保证链接顺序）
         local skip = opts.skip_deps or {}
         for _, dep in ipairs(ROS_OBJ_HOST) do
             if not skip[dep] then
@@ -621,30 +618,18 @@ end
 -- 引入各目录（顺序：基础库 -> 组件 -> 模块 -> 平台 -> PC 板级 -> 应用 -> 固件板级）
 -- ============================================================================
 
+-- 每个一级分组都有自己的 xmake.lua，负责向下引入其二级模块；
+-- 内核分组先引入，保证 ros-rtos 在 ROS_OBJ_HOST 中排在前面。
 includes("src/rtos")
-includes("drivers")
-
-for _, dir in ipairs(os.dirs("vendor/*")) do
-    includes(dir)
-end
 for _, dir in ipairs(os.dirs("src/*")) do
-    local name = path.basename(dir)
-
-    -- rtos 已在上面单独引入；hal 只有头文件、没有独立目标
-    if name ~= "rtos" and name ~= "hal" then
-        includes(dir)          -- 重复 includes 同一目录会重复定义目标
+    if path.basename(dir) ~= "rtos" then
+        includes(dir)
     end
-end
-for _, dir in ipairs(os.dirs("modules/*")) do
-    includes(dir)
-end
-for _, dir in ipairs(os.dirs("platforms/*")) do
-    includes(dir)
 end
 
 -- ============================================================================
 -- 聚合静态库（放在 apps 之前定义：应用只依赖这一个库 + 板级入口）
---   ros-lib-pc     主机：内核 + 组件 + 驱动 + 第三方 + 平台层（无 main）
+--   ros-lib-pc     主机：内核 + 组件 + 驱动 + 平台层（无 main）
 --   ros-lib-stm32  STM32：同上，裁剪由各目录 xmake.lua 负责
 -- ============================================================================
 

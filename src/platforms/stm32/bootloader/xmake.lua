@@ -1,0 +1,4 @@
+-- src/platforms/stm32/bootloader/xmake.lua - STM32 Bootloader 公共实现（无独立目标）
+--
+-- bootloader.c / boot_*.c 依赖板级 partition.h，由各板级目标
+-- （plat-boot-f103rc / plat-boot-f407ve）显式编译，这里不定义 target。

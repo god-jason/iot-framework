@@ -17,7 +17,7 @@
 | 硬件抽象 | 30 个外设接口头（GPIO/UART/SPI/I2C/CAN/ADC/DAC/PWM/编码器/DMA/Flash/RTC/USB/ETH…） |
 | 多平台 | PC 模拟（Fiber/ucontext）、STM32F1/F4/H7、AVR |
 | 器件驱动 | 50 个传感器/显示/存储/无线/识别类驱动 |
-| 网络 | `src/net`（BSD/lwIP 原始接口 + 流式接口）、`src/http`、`src/mqtt`；模组后端 `modules/ml307` |
+| 网络 | `src/network/net`（BSD/lwIP 原始接口 + 流式接口）、`src/network/http`、`src/network/mqtt`；模组后端 `src/modules/ml307` |
 | 机器人控制 | 运动学、里程计、轨迹规划（梯形/S 曲线）、串级闭环、姿态融合、EKF 定位、栅格建图、A*/D* 导航、安全状态机 |
 | 运维 | 参数表、异步日志、Modbus、上位机/CAN 协议、Bootloader 与 FOTA |
 | 测试 | 与实现同目录的单元测试，断言数随构建配置变化，以 CI 输出为准 |
@@ -29,17 +29,23 @@
 ```
 robotos/
 ├── src/
-│   ├── rtos/       实时内核（ros_*），实现与测试同目录
-│   ├── hal/        硬件抽象接口（hal_*，30 个头，仅头文件）
-│   └── <模块>/     业务/算法组件（net / http / mqtt / mfs 等 40+ 个）
-├── drivers/        器件驱动（50 个）
-├── modules/        模组后端（ml307：net 原始接口 + 原生 HTTP/MQTT）
-├── platforms/      pc / stm32 / avr 平台实现
-│   ├── pc/         PC 平台与示例入口
-│   ├── stm32/      STM32 共用层（启动流程、Boot、内存/移植）
-│   ├── stm32f1/    F1 外设 HAL + F103RC 板级/固件/Bootloader
-│   └── stm32f4/    F4 外设 HAL + F407VE 板级/固件/Bootloader
-├── vendor/         tlsf、littlefs、arena
+│   ├── rtos/       内核与底层：core（实时内核 ros_*）/ hal（仅头文件）/ mem / scheduler
+│   ├── common/     基础与系统服务：容器/日志/测试框架、命令框架与终端、参数、启动件
+│   ├── utils/      通用工具与算法：时间、滤波、插值、统计、PID、流抽象
+│   ├── codec/      编解码：bytes / tlv / json / struct / variant / crypto / compress
+│   ├── network/    网络：net / http / mqtt / at
+│   ├── protocols/  协议：protocol / can_proto / robot_proto / modbus / modbus_server / ymodem
+│   ├── storage/    存储与升级：fs / mfs / rofs / fkv / storage / config / fota
+│   ├── motion/     运动控制：motor / servo / stepper / encoder / kinematics / odometry / trajectory
+│   ├── robot/      机器人：perception / mapping / navigation / localization / imu / planner / safety
+│   ├── iot/        平台接入：master / gateway / thing
+│   ├── drivers/    器件驱动（50 个，由 drv-lib 统一收编）
+│   ├── modules/    模组后端（ml307：net 原始接口 + 原生 HTTP/MQTT）
+│   └── platforms/  pc / stm32 / avr 平台实现
+│       ├── pc/         PC 平台与示例入口
+│       ├── stm32/      STM32 共用层（启动流程、Boot、内存/移植）
+│       ├── stm32f1/    F1 外设 HAL + F103RC 板级/固件/Bootloader
+│       └── stm32f4/    F4 外设 HAL + F407VE 板级/固件/Bootloader
 ├── docs/           设计文档
 └── xmake.lua       构建脚本
 ```
@@ -98,10 +104,9 @@ arm-none-eabi-addr2line -e app-fw-f407ve -f -C 0x0800xxxx
 | 前缀 | 目录 | 说明 | 示例 |
 | --- | --- | --- | --- |
 | `ros-` | `src/` | 内核与组件 | `ros-rtos`、`ros-fs`、`ros-roshell` |
-| `vendor-` | `vendor/` | 第三方库 | `vendor-tlsf`、`vendor-littlefs` |
-| `drv-` | `drivers/` | 外设驱动集合 | `drv-lib` |
-| `mod-` | `modules/` | 外设模块 | `mod-ml307` |
-| `plat-` | `platforms/` | 平台层 / 板级 / HAL 子集 | `plat-pc`、`plat-board-f407ve`、`plat-hal-stm32f4` |
+| `drv-` | `src/drivers/` | 外设驱动集合 | `drv-lib` |
+| `mod-` | `src/modules/` | 外设模块 | `mod-ml307` |
+| `plat-` | `src/platforms/` | 平台层 / 板级 / HAL 子集 | `plat-pc`、`plat-board-f407ve`、`plat-hal-stm32f4` |
 | `app-` | `apps/` | 应用对象 / 可执行 / 固件 | `app-demo`、`app-fw-f407ve`、`app-fw-f407ve-boot` |
 | `ros-lib-` | 根脚本 | 聚合静态库（供外部工程） | `ros-lib-pc`、`ros-lib-stm32` |
 
@@ -204,15 +209,15 @@ hal_gpio_write(HAL_PIN(0, 13), HAL_GPIO_HIGH);
 
 | 环节 | 组件 |
 | --- | --- |
-| 运动学 | `src/kinematics`（差速/阿克曼/两连杆臂） |
-| 里程计 | `src/odometry` |
-| 轨迹 | `src/trajectory`（梯形、S 曲线、多轴插补） |
-| 姿态 | `src/imu`（Mahony） |
-| 定位 | `src/localization`（EKF） |
-| 感知 | `src/perception` |
-| 建图/导航 | `src/mapping`、`src/navigation` |
-| 安全 | `src/safety` |
-| 任务编排 | `src/action`、`planner`、`executor`、`behavior` |
+| 运动学 | `src/motion/kinematics`（差速/阿克曼/两连杆臂） |
+| 里程计 | `src/motion/odometry` |
+| 轨迹 | `src/motion/trajectory`（梯形、S 曲线、多轴插补） |
+| 姿态 | `src/robot/imu`（Mahony） |
+| 定位 | `src/robot/localization`（EKF） |
+| 感知 | `src/robot/perception` |
+| 建图/导航 | `src/robot/mapping`、`src/robot/navigation` |
+| 安全 | `src/robot/safety` |
+| 任务编排 | `src/robot/action`、`src/robot/planner`、`src/robot/executor`、`src/robot/behavior` |
 
 ---
 
@@ -248,7 +253,7 @@ xmake build app-test && xmake run app-test
 
 - 测试文件与实现同目录，命名 `*_test.c`，入口统一为 `void ut_xxx(void)`；
 - `app-test` 汇总调用全部套件；
-- 断言宏在 `src/common/test.h`：`TF_CHECK` / `TF_CHECK_INT` / `TF_CHECK_STR` / `TF_CHECK_NEAR` / `TF_CHECK_MEM`。
+- 断言宏在 `src/common/common/test.h`：`TF_CHECK` / `TF_CHECK_INT` / `TF_CHECK_STR` / `TF_CHECK_NEAR` / `TF_CHECK_MEM`。
 
 ---
 
@@ -261,7 +266,7 @@ xmake build app-test && xmake run app-test
 | 命名前缀 | 内核 `ros_`、HAL `hal_`、组件用模块名前缀 |
 | tick 回绕 | 时间比较统一使用 `ROS_TICK_AFTER/BEFORE` |
 | ISR 限制 | 中断内禁止阻塞 API，只能使用 `*_from_isr` |
-| 裁剪 | 内核开关 `src/rtos/ros_config.h`；外设由平台按需实现，未实现返回 `HAL_NOT_SUPPORTED` |
+| 裁剪 | 内核开关 `src/rtos/core/ros_config.h`；外设由平台按需实现，未实现返回 `HAL_NOT_SUPPORTED` |
 
 ---
 
@@ -286,5 +291,3 @@ xmake build app-test && xmake run app-test
 ## 许可证
 
 本项目采用 [MIT License](LICENSE)。
-
-`vendor/` 下的第三方代码遵循其各自文件中的许可证，不适用本项目的 MIT 协议。

@@ -10,7 +10,7 @@ if is_plat("cross") and ROS_FAMILY == "f1" then
     local platform = ROS_PLATFORM_NAME or "stm32f1"
 
     local app_dir = path.join(ROS_ROOT, "apps/f103rc")
-    local board_dir = path.join(ROS_ROOT, "platforms/stm32f1")
+    local board_dir = path.join(ROS_ROOT, "src/platforms/stm32f1")
     local dfp_inc = ROS_DFP_INC or ""
     local cmsis_inc = ROS_CMSIS_INC or ""
     local incs = { app_dir, board_dir }
@@ -18,11 +18,11 @@ if is_plat("cross") and ROS_FAMILY == "f1" then
     if cmsis_inc ~= "" then table.insert(incs, cmsis_inc) end
 
     -- 精简固件：不编译 roshell / 文件系统 / shell 命令；
-    -- 入口只做编排（app_main.c），终端由 src/command/terminal_default 驱动
+    -- 入口只做编排（app_main.c），终端由 src/common/command/terminal_default 驱动
     ros_object("app-f103rc", {
         scope = "none",
         files = { "app_main.c", "app_uart.c", "app_device.c",
-                  path.join(ROS_ROOT, "src/app/version.c") },
+                  path.join(ROS_ROOT, "src/common/app/version.c") },
         defines = { "STM32F10X_HD", "HSE_VALUE=8000000",
                     "PROJECT=\"" .. project .. "\"",
                     "VERSION=\"" .. version .. "\"",
@@ -32,11 +32,11 @@ if is_plat("cross") and ROS_FAMILY == "f1" then
     })
 
     -- 可烧录固件：框架对象（内核+组件+驱动+第三方+平台）+ 板级对象 + 应用对象
-    -- ML307 初始化需要 AT / net / mod-ml307；文件系统（fs/mfs/littlefs/rofs）、
+    -- ML307 初始化需要 AT / net / mod-ml307；文件系统（fs/mfs/rofs）、
     -- shell、MQTT/HTTP 均不链接
     local skip_deps = {
         ["ros-roshell"] = true,
-        ["ros-fs"] = true, ["ros-mfs"] = true, ["vendor-littlefs"] = true,
+        ["ros-fs"] = true, ["ros-mfs"] = true,
         ["ros-rofs"] = true,
         ["ros-mqtt"] = true,
         ["ros-http"] = true,
