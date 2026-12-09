@@ -48,7 +48,7 @@ static int vl53l0x_wait_range_ready(vl53l0x_handle_t *handle)
             return HAL_OK;
         }
         if ((hal_tick_get() - start) >= VL53L0X_RANGE_TIMEOUT_MS) {
-            LOG_W("vl53l0x", "range timeout, int status=0x%02X", (unsigned)status);
+            LOG_WARN("vl53l0x", "range timeout, int status=0x%02X", (unsigned)status);
             return (int)HAL_TIMEOUT;
         }
         ros_sleep_ms(VL53L0X_POLL_INTERVAL_MS);
@@ -63,13 +63,13 @@ static int vl53l0x_soft_reset(vl53l0x_handle_t *handle)
     ret = vl53l0x_write_u8(handle, VL53L0X_REG_SOFT_RESET, 0x00U);
     if (ret != HAL_OK) {
         /* 冷启动时器件可能已处于复位态，不视为致命错误 */
-        LOG_W("vl53l0x", "assert reset failed: %d", ret);
+        LOG_WARN("vl53l0x", "assert reset failed: %d", ret);
     }
     ros_sleep_ms(VL53L0X_RESET_DELAY_MS);
 
     ret = vl53l0x_write_u8(handle, VL53L0X_REG_SOFT_RESET, 0x01U);
     if (ret != HAL_OK) {
-        LOG_E("vl53l0x", "release reset failed: %d", ret);
+        LOG_ERROR("vl53l0x", "release reset failed: %d", ret);
         return ret;
     }
     ros_sleep_ms(VL53L0X_RESET_DELAY_MS);
@@ -93,7 +93,7 @@ int vl53l0x_init(vl53l0x_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     handle->initialized = false;
 
     if (hal_i2c_dev_probe(&handle->i2c) != HAL_OK) {
-        LOG_E("vl53l0x", "probe failed at 0x%02X", (unsigned)handle->i2c.address);
+        LOG_ERROR("vl53l0x", "probe failed at 0x%02X", (unsigned)handle->i2c.address);
         return (int)HAL_NOT_FOUND;
     }
 
@@ -105,11 +105,11 @@ int vl53l0x_init(vl53l0x_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     /* ID 校验：model id 必须为 0xEE */
     ret = vl53l0x_read_u8(handle, VL53L0X_REG_MODEL_ID, &id);
     if (ret != HAL_OK) {
-        LOG_E("vl53l0x", "read model id failed: %d", ret);
+        LOG_ERROR("vl53l0x", "read model id failed: %d", ret);
         return ret;
     }
     if (id != VL53L0X_MODEL_ID_VALUE) {
-        LOG_E("vl53l0x", "unexpected model id 0x%02X", (unsigned)id);
+        LOG_ERROR("vl53l0x", "unexpected model id 0x%02X", (unsigned)id);
         return (int)HAL_NOT_FOUND;
     }
 
@@ -120,7 +120,7 @@ int vl53l0x_init(vl53l0x_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     /* 待补：TuningSettings / SPAD 管理 / 参考校准（需按 datasheet 与 ST API 移植） */
 
     handle->initialized = true;
-    LOG_I("vl53l0x", "init ok, rev=0x%02X", (unsigned)handle->revision);
+    LOG_INFO("vl53l0x", "init ok, rev=0x%02X", (unsigned)handle->revision);
     return HAL_OK;
 }
 
@@ -146,7 +146,7 @@ int vl53l0x_read(vl53l0x_handle_t *handle, vl53l0x_data_t *data)
     ret = vl53l0x_write_u8(handle, VL53L0X_REG_SYSRANGE_START,
                            VL53L0X_SYSRANGE_START_SINGLE);
     if (ret != HAL_OK) {
-        LOG_E("vl53l0x", "start single shot failed: %d", ret);
+        LOG_ERROR("vl53l0x", "start single shot failed: %d", ret);
         return ret;
     }
 
@@ -158,7 +158,7 @@ int vl53l0x_read(vl53l0x_handle_t *handle, vl53l0x_data_t *data)
     ret = hal_i2c_dev_read_reg(&handle->i2c, VL53L0X_REG_RESULT_RANGE_STATUS,
                               block, sizeof(block));
     if (ret != HAL_OK) {
-        LOG_E("vl53l0x", "read result block failed: %d", ret);
+        LOG_ERROR("vl53l0x", "read result block failed: %d", ret);
         return ret;
     }
 
@@ -171,7 +171,7 @@ int vl53l0x_read(vl53l0x_handle_t *handle, vl53l0x_data_t *data)
     data->distance_mm = (uint16_t)hal_be16(&block[VL53L0X_RESULT_RANGE_OFFSET]);
 
     if (data->range_status != 0U) {
-        LOG_D("vl53l0x", "range status %u, dist=%umm",
+        LOG_DEBUG("vl53l0x", "range status %u, dist=%umm",
               (unsigned)data->range_status, (unsigned)data->distance_mm);
     }
     return HAL_OK;

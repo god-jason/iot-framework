@@ -45,13 +45,13 @@ int sht30_init(sht30_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     handle->initialized = false;
 
     if (hal_i2c_dev_probe(&handle->i2c) != HAL_OK) {
-        LOG_E("sht30", "probe failed at 0x%02X", handle->i2c.address);
+        LOG_ERROR("sht30", "probe failed at 0x%02X", handle->i2c.address);
         return (int)HAL_NOT_FOUND;
     }
 
     (void)sht30_soft_reset(handle);
     handle->initialized = true;
-    LOG_I("sht30", "init ok at 0x%02X", handle->i2c.address);
+    LOG_INFO("sht30", "init ok at 0x%02X", handle->i2c.address);
     return HAL_OK;
 }
 
@@ -110,7 +110,7 @@ int sht30_read_raw(sht30_handle_t *handle, uint16_t *raw_temperature, uint16_t *
     if (handle->crc_enabled) {
         if (sht30_check_crc(&data[0], data[2]) != HAL_OK ||
             sht30_check_crc(&data[3], data[5]) != HAL_OK) {
-            LOG_E("sht30", "crc error");
+            LOG_ERROR("sht30", "crc error");
             return (int)HAL_CRC_ERROR;
         }
     }

@@ -57,7 +57,7 @@ int as5600_init(as5600_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     handle->initialized = false;
 
     if (hal_i2c_dev_probe(&handle->i2c) != HAL_OK) {
-        LOG_E("as5600", "no ack at 0x%02X", (int)handle->i2c.address);
+        LOG_ERROR("as5600", "no ack at 0x%02X", (int)handle->i2c.address);
         return (int)HAL_NOT_FOUND;
     }
     ros_sleep_ms(AS5600_BOOT_DELAY_MS);
@@ -71,7 +71,7 @@ int as5600_init(as5600_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     }
     if (as5600_read_conf(handle, &verify) != HAL_OK ||
         (verify & AS5600_CONF_SF_MASK) != AS5600_CONF_VERIFY_VALUE) {
-        LOG_E("as5600", "conf readback 0x%04X mismatch", verify);
+        LOG_ERROR("as5600", "conf readback 0x%04X mismatch", verify);
         return (int)HAL_NOT_FOUND;
     }
     /* 恢复原始配置 */
@@ -83,14 +83,14 @@ int as5600_init(as5600_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
         return (int)HAL_IO_ERROR;
     }
     if ((status & AS5600_STATUS_MD) == 0U) {
-        LOG_W("as5600", "no magnet detected, status=0x%02X", status);
+        LOG_WARN("as5600", "no magnet detected, status=0x%02X", status);
     }
     if ((status & (AS5600_STATUS_MH | AS5600_STATUS_ML)) == (AS5600_STATUS_MH | AS5600_STATUS_ML)) {
-        LOG_W("as5600", "magnet field out of AGC range, status=0x%02X", status);
+        LOG_WARN("as5600", "magnet field out of AGC range, status=0x%02X", status);
     }
 
     handle->initialized = true;
-    LOG_I("as5600", "init ok at 0x%02X, conf=0x%04X", (int)handle->i2c.address, conf);
+    LOG_INFO("as5600", "init ok at 0x%02X, conf=0x%04X", (int)handle->i2c.address, conf);
     return HAL_OK;
 }
 

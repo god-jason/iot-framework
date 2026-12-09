@@ -22,7 +22,7 @@ static void net_ping_reply(uint32_t seq, uint32_t rtt, bool ok, void *user)
     const net_ping_ctx_t *ctx = (const net_ping_ctx_t *)user;
 
     if (ok) {
-        LOG_I("net", "64 bytes from %s: seq=%u time=%u ms",
+        LOG_INFO("net", "64 bytes from %s: seq=%u time=%u ms",
               (ctx != NULL) ? ctx->addr : "?", (unsigned)seq,
               (unsigned)rtt);
     } else {
@@ -78,7 +78,7 @@ static int net_ping_cmd(cmd_ctx_t *ctx, const char *args)
         cmd_printf(ctx, "ping: cannot resolve host\n");
         return -1;
     }
-    LOG_I("net", "PING %s (%s)", host, ip);
+    LOG_INFO("net", "PING %s (%s)", host, ip);
 
     pctx.addr = ip;
     memset(&stat, 0, sizeof(stat));
@@ -92,14 +92,14 @@ static int net_ping_cmd(cmd_ctx_t *ctx, const char *args)
         return -1;
     }
 
-    LOG_I("net", "--- %s ping statistics ---", host);
-    LOG_I("net", "%u packets transmitted, %u received, %u%% packet loss",
+    LOG_INFO("net", "--- %s ping statistics ---", host);
+    LOG_INFO("net", "%u packets transmitted, %u received, %u%% packet loss",
           (unsigned)stat.sent, (unsigned)stat.received,
           (unsigned)((stat.sent != 0U)
                      ? ((stat.sent - stat.received) * 100U / stat.sent)
                      : 0U));
     if (stat.received != 0U) {
-        LOG_I("net", "rtt min/avg/max = %u/%u/%u ms",
+        LOG_INFO("net", "rtt min/avg/max = %u/%u/%u ms",
               (unsigned)stat.min_ms, (unsigned)stat.avg_ms,
               (unsigned)stat.max_ms);
     }

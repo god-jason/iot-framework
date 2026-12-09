@@ -60,7 +60,7 @@ static int encoder_cmd_handler(cmd_ctx_t *ctx, const char *args)
             cmd_printf(ctx, "encoder[%u] read failed\n", (unsigned)id);
             return -1;
         }
-        LOG_I("encoder", "encoder[%u] count=%ld", (unsigned)id, (long)count);
+        LOG_INFO("encoder", "encoder[%u] count=%ld", (unsigned)id, (long)count);
         return 0;
     }
     if (str_icmp(action, "reset")) {
@@ -82,12 +82,12 @@ static int encoder_cmd_handler(cmd_ctx_t *ctx, const char *args)
             cmd_printf(ctx, "encoder[%u] speed failed\n", (unsigned)id);
             return -1;
         }
-        LOG_I("encoder", "encoder[%u] speed=%ld pulse/s", (unsigned)id,
+        LOG_INFO("encoder", "encoder[%u] speed=%ld pulse/s", (unsigned)id,
               (long)speed);
         return 0;
     }
     if (str_icmp(action, "info")) {
-        LOG_I("encoder", "encoder[%u] count=%ld speed=%ld pulse/s", (unsigned)id,
+        LOG_INFO("encoder", "encoder[%u] count=%ld speed=%ld pulse/s", (unsigned)id,
               (long)enc->count, (long)enc->speed);
         return 0;
     }

@@ -37,11 +37,11 @@ void ros_init(void)
     /* 3. 创建空闲任务（依赖移植层栈初始化）；失败时调度器没有兜底任务，
      *    必须在启动前停机，避免后续 ros_sched_pick() 返回 NULL 后带病运行。 */
     if (ros_idle_init() != ROS_OK) {
-        LOG_E(ROS_TAG, "idle task init failed, halting");
+        LOG_ERROR(ROS_TAG, "idle task init failed, halting");
         ros_port_fatal_halt();
     }
 
-    LOG_I(ROS_TAG, "robotos initialized, max_priority=%d", ROS_MAX_PRIORITY);
+    LOG_INFO(ROS_TAG, "robotos initialized, max_priority=%d", ROS_MAX_PRIORITY);
 }
 
 /*
@@ -56,7 +56,7 @@ void ros_sched_start(void)
     ros_current_task = first;
     first->state = ROS_TASK_RUNNING;
 
-    LOG_I(ROS_TAG, "scheduler start, first task=%s",
+    LOG_INFO(ROS_TAG, "scheduler start, first task=%s",
               first->name != NULL ? first->name : "?");
 
 
@@ -74,6 +74,6 @@ void ros_sched_start(void)
  */
 void ros_stop(void)
 {
-    LOG_I(ROS_TAG, "scheduler stop");
+    LOG_INFO(ROS_TAG, "scheduler stop");
     ros_port_return();
 }

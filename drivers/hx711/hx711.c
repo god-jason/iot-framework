@@ -64,7 +64,7 @@ int hx711_init(hx711_handle_t *handle, uint16_t sck, uint16_t dout)
 
     ros_sleep_ms(HX711_POWER_ON_MS);
     handle->initialized = true;
-    LOG_I("hx711", "init ok: sck=%u dout=%u",
+    LOG_INFO("hx711", "init ok: sck=%u dout=%u",
           (unsigned)HAL_PIN_GET_INDEX(sck), (unsigned)HAL_PIN_GET_INDEX(dout));
     return HAL_OK;
 }

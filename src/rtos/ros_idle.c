@@ -83,7 +83,7 @@ int ros_idle_init(void)
 
     rc = ros_port_stack_init(&s_idle_tcb);
     if (rc != ROS_OK) {
-        LOG_E(ROS_TAG, "idle: port stack init failed: %d", rc);
+        LOG_ERROR(ROS_TAG, "idle: port stack init failed: %d", rc);
         return rc;
     }
 
@@ -91,7 +91,7 @@ int ros_idle_init(void)
     ros_make_ready(&s_idle_tcb);
     ros_task_register(&s_idle_tcb);
 
-    LOG_I(ROS_TAG, "idle task created, stack=%u bytes",
+    LOG_INFO(ROS_TAG, "idle task created, stack=%u bytes",
               (unsigned)sizeof(s_idle_stack));
     return ROS_OK;
 }

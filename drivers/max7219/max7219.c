@@ -86,11 +86,11 @@ int max7219_init(max7219_handle_t *handle, hal_spi_t *spi, uint16_t cs,
         max7219_display_test(handle, false) != HAL_OK ||
         max7219_clear(handle) != HAL_OK) {
         handle->initialized = false;
-        LOG_E("max7219", "init sequence failed");
+        LOG_ERROR("max7219", "init sequence failed");
         return (int)HAL_IO_ERROR;
     }
 
-    LOG_I("max7219", "init ok, chain=%u", (unsigned)chain_length);
+    LOG_INFO("max7219", "init ok, chain=%u", (unsigned)chain_length);
     return HAL_OK;
 }
 

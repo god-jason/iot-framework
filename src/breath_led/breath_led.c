@@ -64,7 +64,7 @@ int breath_led_start(breath_led_t *led, uint16_t period_ms)
     led->active = true;
     led->started = false;
     led->start_tick = 0;
-    LOG_I("breath", "start");
+    LOG_INFO("breath", "start");
     return 0;
 }
 

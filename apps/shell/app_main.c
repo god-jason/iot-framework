@@ -124,7 +124,7 @@ static void app_modbus_init(void)
     modbus_reg_range_t range = {0};
 
     if (modbus_server_default_init() != 0) {
-        LOG_E("modbus", "rtu server init failed");
+        LOG_ERROR("modbus", "rtu server init failed");
         return;
     }
     srv = modbus_server_default_instance();
@@ -139,11 +139,11 @@ static void app_modbus_init(void)
     range.read_cb = config_modbus_read_regs;
     range.write_cb = config_modbus_write_regs;
     if (modbus_server_register_range(srv, &range) != 0) {
-        LOG_E("modbus", "register cfg range failed");
+        LOG_ERROR("modbus", "register cfg range failed");
         return;
     }
 
-    LOG_I("modbus", "rtu slave running (uart%u addr=%u)",
+    LOG_INFO("modbus", "rtu slave running (uart%u addr=%u)",
           (unsigned)modbus_server_default_config()->uart,
           (unsigned)modbus_server_address(srv));
 }

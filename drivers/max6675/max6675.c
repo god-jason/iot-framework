@@ -22,7 +22,7 @@ int max6675_init(max6675_handle_t *handle, hal_spi_t *spi, uint16_t cs)
     ros_sleep_ms(MAX6675_CONV_DELAY_MS);
 
     handle->initialized = true;
-    LOG_I("max6675", "init ok");
+    LOG_INFO("max6675", "init ok");
     return HAL_OK;
 }
 
@@ -56,7 +56,7 @@ int max6675_read_raw(max6675_handle_t *handle, uint16_t *raw)
     ret = hal_spi_dev_transfer(&handle->spi, tx, rx, MAX6675_FRAME_SIZE);
     hal_spi_dev_deselect(&handle->spi);
     if (ret != HAL_OK) {
-        LOG_E("max6675", "spi transfer failed: %d", ret);
+        LOG_ERROR("max6675", "spi transfer failed: %d", ret);
         return (int)HAL_IO_ERROR;
     }
 
@@ -80,7 +80,7 @@ int max6675_read(max6675_handle_t *handle, float *celsius)
 
     /* bit2 = 1 表示热电偶开路（未接或断线） */
     if ((raw & MAX6675_DATA_MASK) != 0U) {
-        LOG_E("max6675", "thermocouple open");
+        LOG_ERROR("max6675", "thermocouple open");
         return (int)HAL_HW_ERROR;
     }
 

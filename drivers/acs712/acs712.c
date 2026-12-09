@@ -27,7 +27,7 @@ int acs712_init(acs712_handle_t *handle, hal_adc_t *adc, uint8_t channel)
     cfg.rank = 1U;
     cfg.sample_time = 0U;   /* 0：由平台选择默认采样时间 */
     if (hal_adc_config_channel(adc, &cfg) != HAL_OK) {
-        LOG_E("acs712", "adc channel %u config failed", (unsigned)channel);
+        LOG_ERROR("acs712", "adc channel %u config failed", (unsigned)channel);
         return (int)HAL_IO_ERROR;
     }
 
@@ -41,7 +41,7 @@ int acs712_init(acs712_handle_t *handle, hal_adc_t *adc, uint8_t channel)
     handle->zero_mv = ACS712_DEFAULT_ZERO_MV;
     handle->initialized = true;
 
-    LOG_I("acs712", "init ok, ch=%u, sens=%.0fmV/A, zero=%.0fmV",
+    LOG_INFO("acs712", "init ok, ch=%u, sens=%.0fmV/A, zero=%.0fmV",
           (unsigned)channel, (float)handle->sens_mv_per_a, (float)handle->zero_mv);
     return HAL_OK;
 }
@@ -67,7 +67,7 @@ int acs712_read_raw(acs712_handle_t *handle, uint32_t *raw)
         return (int)HAL_INVALID_PARAM;
     }
     if (hal_adc_read(handle->adc, handle->channel, raw, ACS712_ADC_TIMEOUT_MS) != HAL_OK) {
-        LOG_E("acs712", "adc read failed");
+        LOG_ERROR("acs712", "adc read failed");
         return (int)HAL_IO_ERROR;
     }
     return HAL_OK;
@@ -89,14 +89,14 @@ int acs712_read(acs712_handle_t *handle, float *amps)
     }
     if (raw == 0U || raw >= handle->adc_max) {
         /* 输出贴地或贴顶：常见于超量程、未接线、ADC 基准不匹配 */
-        LOG_W("acs712", "adc saturated (raw=%lu)", (unsigned long)raw);
+        LOG_WARN("acs712", "adc saturated (raw=%lu)", (unsigned long)raw);
     }
 
     mv = (float)raw * handle->vref_mv / (float)handle->adc_max;
     current = (mv - handle->zero_mv) / handle->sens_mv_per_a;
 
     if (current > ACS712_CURRENT_LIMIT_A || current < -ACS712_CURRENT_LIMIT_A) {
-        LOG_W("acs712", "current %.1fA out of range, check vref/divider", (float)current);
+        LOG_WARN("acs712", "current %.1fA out of range, check vref/divider", (float)current);
         current = (current > 0.0f) ? ACS712_CURRENT_LIMIT_A
                                    : -ACS712_CURRENT_LIMIT_A;
     }

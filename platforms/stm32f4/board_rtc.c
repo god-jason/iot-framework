@@ -127,12 +127,12 @@ void board_rtc_init(void)
     (void)RTC_LSE_TIMEOUT_MS;    /* 起振超时由 HAL_RCC_OscConfig 内部处理 */
 
     if (!rtc_clock_config()) {
-        LOG_W("rtc", "LSE/LSI unavailable, fallback to soft tick");
+        LOG_WARN("rtc", "LSE/LSI unavailable, fallback to soft tick");
         stm32_rtc_soft_init();
         return;
     }
     if (hal_rtc_init() != HAL_OK) {
-        LOG_W("rtc", "hardware RTC init failed, fallback to soft tick");
+        LOG_WARN("rtc", "hardware RTC init failed, fallback to soft tick");
         stm32_rtc_soft_init();
         return;
     }
@@ -156,7 +156,7 @@ void board_rtc_init(void)
         uint32_t ts = 0U;
 
         if (hw_rtc_get(&ts) == ROS_OK) {
-            LOG_I("rtc", "backup RTC time unix=%u", (unsigned)ts);
+            LOG_INFO("rtc", "backup RTC time unix=%u", (unsigned)ts);
         }
     }
 }

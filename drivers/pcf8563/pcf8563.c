@@ -30,7 +30,7 @@ int pcf8563_init(pcf8563_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     ros_sleep_ms(PCF8563_POWER_ON_DELAY_MS);
 
     if (hal_i2c_dev_probe(&handle->i2c) != HAL_OK) {
-        LOG_E("pcf8563", "probe failed, addr=0x%02X", handle->i2c.address);
+        LOG_ERROR("pcf8563", "probe failed, addr=0x%02X", handle->i2c.address);
         return (int)HAL_NOT_FOUND;
     }
 
@@ -44,7 +44,7 @@ int pcf8563_init(pcf8563_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     }
 
     handle->initialized = true;
-    LOG_I("pcf8563", "init ok");
+    LOG_INFO("pcf8563", "init ok");
     return HAL_OK;
 }
 
@@ -111,7 +111,7 @@ int pcf8563_set_time(pcf8563_handle_t *handle, const pcf8563_time_t *time)
     buf[6] = pcf8563_bin_to_bcd((uint8_t)(time->year % 100U));
 
     if (hal_i2c_dev_write_reg(&handle->i2c, PCF8563_REG_SECONDS, buf, sizeof(buf)) != HAL_OK) {
-        LOG_E("pcf8563", "write time failed");
+        LOG_ERROR("pcf8563", "write time failed");
         return (int)HAL_IO_ERROR;
     }
     return HAL_OK;
@@ -147,7 +147,7 @@ int pcf8563_get_time(pcf8563_handle_t *handle, pcf8563_time_t *time)
 
     /* VL=1 表示供电电压曾过低，时间可能已丢失 */
     if (voltage_low) {
-        LOG_W("pcf8563", "voltage low flag set, time may be invalid");
+        LOG_WARN("pcf8563", "voltage low flag set, time may be invalid");
         return (int)HAL_NOT_READY;
     }
     return HAL_OK;

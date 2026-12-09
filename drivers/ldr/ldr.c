@@ -27,7 +27,7 @@ int ldr_init(ldr_handle_t *handle, hal_adc_t *adc, uint8_t channel)
     cfg.rank = 1U;
     cfg.sample_time = 0U;   /* 0：由平台选择默认采样时间 */
     if (hal_adc_config_channel(adc, &cfg) != HAL_OK) {
-        LOG_E("ldr", "adc channel %u config failed", (unsigned)channel);
+        LOG_ERROR("ldr", "adc channel %u config failed", (unsigned)channel);
         return (int)HAL_IO_ERROR;
     }
 
@@ -41,7 +41,7 @@ int ldr_init(ldr_handle_t *handle, hal_adc_t *adc, uint8_t channel)
     handle->bright_mv = LDR_DEFAULT_BRIGHT_MV;
     handle->initialized = true;
 
-    LOG_I("ldr", "init ok, ch=%u, dark=%.0fmV, bright=%.0fmV",
+    LOG_INFO("ldr", "init ok, ch=%u, dark=%.0fmV, bright=%.0fmV",
           (unsigned)channel, (float)handle->dark_mv, (float)handle->bright_mv);
     return HAL_OK;
 }
@@ -67,7 +67,7 @@ int ldr_read_raw(ldr_handle_t *handle, uint32_t *raw)
         return (int)HAL_INVALID_PARAM;
     }
     if (hal_adc_read(handle->adc, handle->channel, raw, LDR_ADC_TIMEOUT_MS) != HAL_OK) {
-        LOG_E("ldr", "adc read failed");
+        LOG_ERROR("ldr", "adc read failed");
         return (int)HAL_IO_ERROR;
     }
     return HAL_OK;
@@ -93,14 +93,14 @@ int ldr_read(ldr_handle_t *handle, ldr_data_t *data)
 
     span = handle->bright_mv - handle->dark_mv;
     if (span == 0.0f) {
-        LOG_E("ldr", "invalid calibration span");
+        LOG_ERROR("ldr", "invalid calibration span");
         return (int)HAL_HW_ERROR;
     }
 
     mv = (float)data->raw * handle->vref_mv / (float)handle->adc_max;
     value = (mv - handle->dark_mv) * 100.0f / span;
     if (value < 0.0f || value > 100.0f) {
-        LOG_W("ldr", "mv=%.0f out of calibrated span", (float)mv);
+        LOG_WARN("ldr", "mv=%.0f out of calibrated span", (float)mv);
     }
 
     if (value < 0.0f) {

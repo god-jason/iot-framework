@@ -49,7 +49,7 @@ int pca9685_init(pca9685_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     }
 
     if (hal_i2c_dev_probe(&handle->i2c) != HAL_OK) {
-        LOG_E("pca9685", "probe failed at 0x%02X", handle->i2c.address);
+        LOG_ERROR("pca9685", "probe failed at 0x%02X", handle->i2c.address);
         return (int)HAL_NOT_FOUND;
     }
 
@@ -63,7 +63,7 @@ int pca9685_init(pca9685_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
         return (int)HAL_NOT_FOUND;
     }
     if ((mode1 & PCA9685_MODE1_AI) == 0U) {
-        LOG_E("pca9685", "MODE1 readback 0x%02X invalid", (unsigned)mode1);
+        LOG_ERROR("pca9685", "MODE1 readback 0x%02X invalid", (unsigned)mode1);
         return (int)HAL_NOT_FOUND;
     }
 
@@ -79,7 +79,7 @@ int pca9685_init(pca9685_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     }
 
     handle->initialized = true;
-    LOG_I("pca9685", "init ok at 0x%02X, %.1f Hz",
+    LOG_INFO("pca9685", "init ok at 0x%02X, %.1f Hz",
           handle->i2c.address, (float)handle->frequency);
     return HAL_OK;
 }

@@ -39,7 +39,7 @@ int ina219_init(ina219_handle_t *handle, hal_i2c_t *i2c, uint16_t address,
     handle->initialized = false;
 
     if (hal_i2c_dev_probe(&handle->i2c) != HAL_OK) {
-        LOG_E("ina219", "probe failed at 0x%02X", handle->i2c.address);
+        LOG_ERROR("ina219", "probe failed at 0x%02X", handle->i2c.address);
         return (int)HAL_NOT_FOUND;
     }
 
@@ -65,7 +65,7 @@ int ina219_init(ina219_handle_t *handle, hal_i2c_t *i2c, uint16_t address,
     }
 
     handle->initialized = true;
-    LOG_I("ina219", "init ok, cal=%u", (unsigned)handle->calibration);
+    LOG_INFO("ina219", "init ok, cal=%u", (unsigned)handle->calibration);
     return HAL_OK;
 }
 

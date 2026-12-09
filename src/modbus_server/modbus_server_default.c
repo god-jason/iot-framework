@@ -123,7 +123,7 @@ int modbus_server_default_init(void)
     modbus_server_set_address(s_default.srv, s_default.cfg.address);
     s_default.srv->gap_ms = s_default.cfg.silent_ms;
 
-    LOG_I("modbus", "server ready: uart%u addr=%u %lu %u%u%u",
+    LOG_INFO("modbus", "server ready: uart%u addr=%u %lu %u%u%u",
           (unsigned)s_default.cfg.uart, (unsigned)s_default.cfg.address,
           (unsigned long)s_default.cfg.baudrate,
           (unsigned)s_default.cfg.word_length, (unsigned)s_default.cfg.parity,

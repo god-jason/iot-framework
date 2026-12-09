@@ -37,12 +37,12 @@ int at24cxx_init(at24cxx_handle_t *handle, hal_i2c_t *i2c,
     handle->initialized = false;
 
     if (hal_i2c_dev_probe(&handle->i2c) != HAL_OK) {
-        LOG_E("at24cxx", "probe failed at 0x%02X", handle->i2c.address);
+        LOG_ERROR("at24cxx", "probe failed at 0x%02X", handle->i2c.address);
         return (int)HAL_NOT_FOUND;
     }
 
     handle->initialized = true;
-    LOG_I("at24cxx", "init ok, capacity=%u B, page=%u B",
+    LOG_INFO("at24cxx", "init ok, capacity=%u B, page=%u B",
           (unsigned)handle->capacity, (unsigned)handle->page_size);
     return HAL_OK;
 }

@@ -115,7 +115,7 @@ int dht11_read_raw(dht11_handle_t *handle, uint8_t frame[5])
     dht11_release(handle);
 
     if (ret != HAL_OK) {
-        LOG_E("dht11", "bus timeout");
+        LOG_ERROR("dht11", "bus timeout");
         return (int)HAL_TIMEOUT;
     }
     return HAL_OK;
@@ -135,17 +135,17 @@ int dht11_init(dht11_handle_t *handle, uint16_t pin)
 
     ret = hal_gpio_config_input(pin, HAL_GPIO_PULLUP);
     if (ret != HAL_OK) {
-        LOG_E("dht11", "gpio init failed: %d", ret);
+        LOG_ERROR("dht11", "gpio init failed: %d", ret);
         return ret;
     }
 
     /* 上电后总线应保持高电平（空闲态） */
     if (dht11_line(handle) != 1) {
-        LOG_W("dht11", "bus idle low, check pull-up");
+        LOG_WARN("dht11", "bus idle low, check pull-up");
     }
 
     handle->initialized = true;
-    LOG_I("dht11", "init ok, pin %u", (unsigned int)pin);
+    LOG_INFO("dht11", "init ok, pin %u", (unsigned int)pin);
     return HAL_OK;
 }
 
@@ -191,7 +191,7 @@ int dht11_read(dht11_handle_t *handle, float *temperature, float *humidity)
     sum = (uint8_t)(frame[DHT11_IDX_HUMI_INT] + frame[DHT11_IDX_HUMI_DEC] +
                     frame[DHT11_IDX_TEMP_INT] + frame[DHT11_IDX_TEMP_DEC]);
     if (sum != frame[DHT11_IDX_CHECKSUM]) {
-        LOG_E("dht11", "checksum fail 0x%02X != 0x%02X", sum, frame[DHT11_IDX_CHECKSUM]);
+        LOG_ERROR("dht11", "checksum fail 0x%02X != 0x%02X", sum, frame[DHT11_IDX_CHECKSUM]);
         return (int)HAL_CRC_ERROR;
     }
 

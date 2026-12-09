@@ -38,19 +38,19 @@ int ros_queue_init(ros_queue_t *queue, void *buffer,
                               uint32_t item_size, uint32_t depth)
 {
     if (queue == NULL || buffer == NULL || item_size == 0U || depth == 0U) {
-        LOG_E(ROS_TAG, "queue_init: invalid param");
+        LOG_ERROR(ROS_TAG, "queue_init: invalid param");
         return ROS_INVALID_PARAM;
     }
     /* 索引计算使用 32 位乘法（head * item_size），这里必须拒绝会回绕的组合，
      * 否则越界索引会落到调用方缓冲之外。 */
     if (depth > (0xFFFFFFFFUL / item_size)) {
-        LOG_E(ROS_TAG, "queue_init: depth*item_size overflow");
+        LOG_ERROR(ROS_TAG, "queue_init: depth*item_size overflow");
         return ROS_INVALID_PARAM;
     }
 
 #if ROS_QUEUE_REQUIRE_POW2
     if (!ros_queue_is_pow2(depth)) {
-        LOG_E(ROS_TAG, "queue_init: depth %u must be power of two", (unsigned)depth);
+        LOG_ERROR(ROS_TAG, "queue_init: depth %u must be power of two", (unsigned)depth);
         return ROS_INVALID_PARAM;
     }
 #endif
@@ -67,7 +67,7 @@ int ros_queue_init(ros_queue_t *queue, void *buffer,
     ros_wait_queue_init(&queue->recv_wait);
     queue->initialized = true;
 
-    LOG_D(ROS_TAG, "queue init: item=%u depth=%u",
+    LOG_DEBUG(ROS_TAG, "queue init: item=%u depth=%u",
               (unsigned)item_size, (unsigned)depth);
     return ROS_OK;
 }
@@ -89,7 +89,7 @@ int ros_queue_send(ros_queue_t *queue, const void *item,
     uint32_t wait;
 
     if (!ROS_OBJ_VALID(queue) || item == NULL) {
-        LOG_E(ROS_TAG, "queue_send: invalid param");
+        LOG_ERROR(ROS_TAG, "queue_send: invalid param");
         return ROS_INVALID_PARAM;
     }
     if (!ros_wait_blockable(timeout)) {
@@ -109,7 +109,7 @@ int ros_queue_send(ros_queue_t *queue, const void *item,
         ros_task_wake(receiver, ROS_OK);
         ros_port_critical_exit();
         ROS_TRACE_OBJ(ROS_EVT_QUEUE_SEND, (uint32_t)(uintptr_t)queue, queue->count);
-        LOG_D(ROS_TAG, "queue send: handoff to %s",
+        LOG_DEBUG(ROS_TAG, "queue send: handoff to %s",
                   receiver->name != NULL ? receiver->name : "?");
         return ROS_OK;
     }
@@ -122,14 +122,14 @@ int ros_queue_send(ros_queue_t *queue, const void *item,
         queue->count++;
         ros_port_critical_exit();
         ROS_TRACE_OBJ(ROS_EVT_QUEUE_SEND, (uint32_t)(uintptr_t)queue, queue->count);
-        LOG_D(ROS_TAG, "queue send: queued, count=%u", (unsigned)queue->count);
+        LOG_DEBUG(ROS_TAG, "queue send: queued, count=%u", (unsigned)queue->count);
         return ROS_OK;
     }
 
     /* 3) 队列满：在同一临界区内决定立即失败或阻塞 */
     if (timeout == ROS_TIMEOUT_NONE) {
         ros_port_critical_exit();
-        LOG_D(ROS_TAG, "queue send: full, non-blocking");
+        LOG_DEBUG(ROS_TAG, "queue send: full, non-blocking");
         return ROS_TIMEOUT;
     }
 
@@ -141,7 +141,7 @@ int ros_queue_send(ros_queue_t *queue, const void *item,
     now = ros_tick_get();
     if (timeout != ROS_TIMEOUT_FOREVER && !ROS_TICK_AFTER(deadline, now)) {
         ros_port_critical_exit();
-        LOG_D(ROS_TAG, "queue send: full, deadline passed");
+        LOG_DEBUG(ROS_TAG, "queue send: full, deadline passed");
         return ROS_TIMEOUT;
     }
     wait = (timeout == ROS_TIMEOUT_FOREVER) ? ROS_TIMEOUT_FOREVER
@@ -149,7 +149,7 @@ int ros_queue_send(ros_queue_t *queue, const void *item,
 
     /* item 缓冲需保持有效：入等待链与选任务原子完成 */
     cur->wait_ptr = (void *)item;
-    LOG_D(ROS_TAG, "queue send: full, blocking timeout=%u", (unsigned)timeout);
+    LOG_DEBUG(ROS_TAG, "queue send: full, blocking timeout=%u", (unsigned)timeout);
     ros_block_current_locked(&queue->send_wait, wait);
 
     if (cur->wait_result == ROS_OK) {
@@ -157,7 +157,7 @@ int ros_queue_send(ros_queue_t *queue, const void *item,
         ROS_TRACE_OBJ(ROS_EVT_QUEUE_SEND, (uint32_t)(uintptr_t)queue, queue->count);
         return ROS_OK;
     }
-    LOG_D(ROS_TAG, "queue send: block timeout");
+    LOG_DEBUG(ROS_TAG, "queue send: block timeout");
     return ROS_TIMEOUT;
 }
 
@@ -177,7 +177,7 @@ int ros_queue_recv(ros_queue_t *queue, void *item, uint32_t timeout)
     uint32_t wait;
 
     if (!ROS_OBJ_VALID(queue) || item == NULL) {
-        LOG_E(ROS_TAG, "queue_recv: invalid param");
+        LOG_ERROR(ROS_TAG, "queue_recv: invalid param");
         return ROS_INVALID_PARAM;
     }
     if (!ros_wait_blockable(timeout)) {
@@ -209,14 +209,14 @@ int ros_queue_recv(ros_queue_t *queue, void *item, uint32_t timeout)
 
         ros_port_critical_exit();
         ROS_TRACE_OBJ(ROS_EVT_QUEUE_RECV, (uint32_t)(uintptr_t)queue, queue->count);
-        LOG_D(ROS_TAG, "queue recv: ok, count=%u", (unsigned)queue->count);
+        LOG_DEBUG(ROS_TAG, "queue recv: ok, count=%u", (unsigned)queue->count);
         return ROS_OK;
     }
 
     /* 2) 队列空：在同一临界区内决定立即失败或阻塞 */
     if (timeout == ROS_TIMEOUT_NONE) {
         ros_port_critical_exit();
-        LOG_D(ROS_TAG, "queue recv: empty, non-blocking");
+        LOG_DEBUG(ROS_TAG, "queue recv: empty, non-blocking");
         return ROS_TIMEOUT;
     }
 
@@ -234,7 +234,7 @@ int ros_queue_recv(ros_queue_t *queue, void *item, uint32_t timeout)
                                             : (deadline - now);
 
     cur->wait_ptr = item;
-    LOG_D(ROS_TAG, "queue recv: empty, blocking timeout=%u", (unsigned)timeout);
+    LOG_DEBUG(ROS_TAG, "queue recv: empty, blocking timeout=%u", (unsigned)timeout);
     ros_block_current_locked(&queue->recv_wait, wait);
 
     if (cur->wait_result == ROS_OK) {
@@ -242,7 +242,7 @@ int ros_queue_recv(ros_queue_t *queue, void *item, uint32_t timeout)
         ROS_TRACE_OBJ(ROS_EVT_QUEUE_RECV, (uint32_t)(uintptr_t)queue, queue->count);
         return ROS_OK;
     }
-    LOG_D(ROS_TAG, "queue recv: block timeout");
+    LOG_DEBUG(ROS_TAG, "queue recv: block timeout");
     return ROS_TIMEOUT;
 }
 
@@ -263,12 +263,12 @@ ros_queue_t *ros_queue_create(uint32_t item_size, uint32_t depth)
 
     queue = (ros_queue_t *)ros_mem_calloc(1U, sizeof(*queue));
     if (queue == NULL) {
-        LOG_E(ROS_TAG, "queue_create: no memory for queue");
+        LOG_ERROR(ROS_TAG, "queue_create: no memory for queue");
         return NULL;
     }
     queue->buffer = (uint8_t *)ros_mem_malloc(total);
     if (queue->buffer == NULL) {
-        LOG_E(ROS_TAG, "queue_create: no memory for buffer");
+        LOG_ERROR(ROS_TAG, "queue_create: no memory for buffer");
         ros_mem_free(queue);
         return NULL;
     }
@@ -298,7 +298,7 @@ int ros_queue_destroy(ros_queue_t *queue)
         !ros_wait_queue_empty(&queue->send_wait) ||
         !ros_wait_queue_empty(&queue->recv_wait)) {
         ros_port_critical_exit();
-        LOG_W(ROS_TAG, "queue_destroy: not empty");
+        LOG_WARN(ROS_TAG, "queue_destroy: not empty");
         return ROS_BUSY;
     }
     queue->initialized = false;

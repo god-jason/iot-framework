@@ -20,7 +20,7 @@ static const float s_gyro_lsb_per_dps[MPU6050_GYRO_RANGE_COUNT] = {
 static int mpu6050_write_reg(mpu6050_handle_t *handle, uint8_t reg, uint8_t value)
 {
     if (hal_i2c_dev_write_reg(&handle->i2c, reg, &value, 1U) != HAL_OK) {
-        LOG_E("mpu6050", "write reg 0x%02X failed", reg);
+        LOG_ERROR("mpu6050", "write reg 0x%02X failed", reg);
         return (int)HAL_IO_ERROR;
     }
     return HAL_OK;
@@ -49,14 +49,14 @@ static int mpu6050_apply_range(mpu6050_handle_t *handle)
         return (int)HAL_IO_ERROR;
     }
     if ((check & MPU6050_GYRO_FS_MASK) != (gyro_cfg & MPU6050_GYRO_FS_MASK)) {
-        LOG_E("mpu6050", "gyro range readback 0x%02X mismatch", check);
+        LOG_ERROR("mpu6050", "gyro range readback 0x%02X mismatch", check);
         return (int)HAL_HW_ERROR;
     }
     if (mpu6050_read_reg(handle, MPU6050_REG_ACCEL_CONFIG, &check) != HAL_OK) {
         return (int)HAL_IO_ERROR;
     }
     if ((check & MPU6050_ACCEL_FS_MASK) != (accel_cfg & MPU6050_ACCEL_FS_MASK)) {
-        LOG_E("mpu6050", "accel range readback 0x%02X mismatch", check);
+        LOG_ERROR("mpu6050", "accel range readback 0x%02X mismatch", check);
         return (int)HAL_HW_ERROR;
     }
 
@@ -131,7 +131,7 @@ int mpu6050_init(mpu6050_handle_t *handle, hal_i2c_t *i2c, uint16_t address,
         return (int)HAL_IO_ERROR;
     }
     if ((id & MPU6050_WHO_AM_I_MASK) != MPU6050_WHO_AM_I_VALUE) {
-        LOG_E("mpu6050", "who_am_i mismatch 0x%02X", id);
+        LOG_ERROR("mpu6050", "who_am_i mismatch 0x%02X", id);
         return (int)HAL_NOT_FOUND;
     }
 
@@ -156,7 +156,7 @@ int mpu6050_init(mpu6050_handle_t *handle, hal_i2c_t *i2c, uint16_t address,
     }
 
     handle->initialized = true;
-    LOG_I("mpu6050", "init ok addr=0x%02X accel_range=%d gyro_range=%d",
+    LOG_INFO("mpu6050", "init ok addr=0x%02X accel_range=%d gyro_range=%d",
           (int)handle->i2c.address, (int)accel_range, (int)gyro_range);
     return HAL_OK;
 }
@@ -208,7 +208,7 @@ int mpu6050_read_raw(mpu6050_handle_t *handle, int16_t accel[3], int16_t gyro[3]
     if ((accel[0] == 0 && accel[1] == 0 && accel[2] == 0 &&
          gyro[0] == 0 && gyro[1] == 0 && gyro[2] == 0) ||
         (accel[0] == -1 && accel[1] == -1 && accel[2] == -1)) {
-        LOG_W("mpu6050", "invalid data pattern");
+        LOG_WARN("mpu6050", "invalid data pattern");
         return (int)HAL_HW_ERROR;
     }
 

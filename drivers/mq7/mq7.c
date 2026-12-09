@@ -30,7 +30,7 @@ int mq7_init(mq7_handle_t *handle, uint16_t vc_mv, uint16_t rl_ohm)
     handle->r0_ohm = 0U;
     handle->ppm_scale = 0.0f;
     handle->initialized = true;
-    LOG_I("mq7", "init ok, vc=%umV rl=%uohm",
+    LOG_INFO("mq7", "init ok, vc=%umV rl=%uohm",
           (unsigned)handle->vc_mv, (unsigned)handle->rl_ohm);
     return HAL_OK;
 }
@@ -65,7 +65,7 @@ int mq7_calibrate_r0(mq7_handle_t *handle, uint16_t adc_mv, float clean_air_rati
     if (handle->r0_ohm == 0U) {
         return (int)HAL_INVALID_PARAM;
     }
-    LOG_I("mq7", "R0 calibrated: %luohm", (unsigned long)handle->r0_ohm);
+    LOG_INFO("mq7", "R0 calibrated: %luohm", (unsigned long)handle->r0_ohm);
     return HAL_OK;
 }
 
@@ -97,7 +97,7 @@ int mq7_read(mq7_handle_t *handle, uint16_t adc_mv, mq7_data_t *data)
     data->ppm_valid = false;
 
     if (adc_mv < MQ7_MIN_VALID_MV || adc_mv >= handle->vc_mv) {
-        LOG_W("mq7", "adc %umV out of range", (unsigned)adc_mv);
+        LOG_WARN("mq7", "adc %umV out of range", (unsigned)adc_mv);
         return (int)HAL_INVALID_PARAM;
     }
     data->rs_ohm = mq7_rs_from_mv(adc_mv, handle->vc_mv, handle->rl_ohm);

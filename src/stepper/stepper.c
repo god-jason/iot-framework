@@ -388,7 +388,7 @@ static int stepper_move_ramp(stepper_t *st, uint32_t count, uint8_t dir)
             v = 1U;
         }
         if (st->ops->step(st->ops->ctx) != 0) {
-            LOG_E("stepper", "step fail");
+            LOG_ERROR("stepper", "step fail");
             return -1;
         }
         st->position += (dir == 0) ? 1 : -1;
@@ -484,7 +484,7 @@ static int stepper_move_timed(stepper_t *st, uint32_t count)
     (void)hal_tim_set_counter(st->tim, 0U);
     if (hal_tim_start_it(st->tim) != HAL_OK) {
         st->ramp_remaining = 0U;
-        LOG_E("stepper", "tim start fail");
+        LOG_ERROR("stepper", "tim start fail");
         return -1;
     }
     (void)ros_sem_take(&st->ramp_done, ROS_TIMEOUT_FOREVER);
@@ -564,7 +564,7 @@ int stepper_move(stepper_t *st, int32_t steps)
 
     for (i = 0U; i < magnitude; i++) {
         if (st->ops->step(st->ops->ctx) != 0) {
-            LOG_E("stepper", "step fail");   /* 步进脉冲输出失败 */
+            LOG_ERROR("stepper", "step fail");   /* 步进脉冲输出失败 */
             return -1;
         }
         /* 正向加 1、反向减 1 维护软件位置 */

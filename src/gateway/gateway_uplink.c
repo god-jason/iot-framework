@@ -265,27 +265,212 @@ static void on_service(const char *topic, const var_t *req)
     (void)master_reply(topic, req, 0, "unknown service", NULL);
 }
 
-static void on_master_msg(master_cmd_t cmd, const char *topic,
-                          const var_t *msg, void *user)
+/* 在全部设备中定位属性：
+ *   "dev_id.key" 指定设备；否则按属性名在各设备值表中全局匹配。 */
+static bool find_property(const char *name, gateway_dev_t **dev_out,
+                          const char **key_out)
 {
+    gateway_dev_t *found = NULL;
+    const char *key = name;
+    const char *dot;
+    uint32_t i;
+
+    if (name == NULL || name[0] == '\0') {
+        return false;
+    }
+    dot = strchr(name, '.');
+    if (dot != NULL && dot != name && dot[1] != '\0') {
+        char id[GATEWAY_ID_MAX];
+        size_t n = (size_t)(dot - name);
+
+        if (n < sizeof(id)) {
+            memcpy(id, name, n);
+            id[n] = '\0';
+            found = gateway_device_find(id);
+            key = dot + 1;
+        }
+    }
+    if (found == NULL) {
+        for (i = 0U; i < gateway_master_count() && found == NULL; i++) {
+            gateway_master_t *m = gateway_master_at(i);
+            uint32_t k;
+
+            if (m == NULL) {
+                continue;
+            }
+            for (k = 0U; k < vec_size(&m->devs); k++) {
+                gateway_dev_t **pp = (gateway_dev_t **)vec_at(&m->devs, k);
+                gateway_dev_t *d = (pp != NULL) ? *pp : NULL;
+
+                if (d != NULL && gateway_dev_value(d, key) != NULL) {
+                    found = d;
+                    break;
+                }
+            }
+        }
+    }
+    if (found == NULL) {
+        return false;
+    }
+    *dev_out = found;
+    *key_out = key;
+    return true;
+}
+
+static bool set_property_one(const char *name, const var_t *value, void *ctx)
+{
+    gateway_dev_t *dev;
+    const char *key;
+    int *ok = (int *)ctx;
+    var_t tmp;
+
+    if (value == NULL || !find_property(name, &dev, &key)) {
+        *ok = 0;
+        return true;
+    }
+    if (value->type == VAR_BOOL) {
+        var_init(&tmp);
+        var_set_int32(&tmp, value->value.b ? 1 : 0);
+        value = &tmp;
+    }
+    if (gateway_master_write(dev->master, dev->base.id, key, value) !=
+        GATEWAY_OK) {
+        *ok = 0;
+    }
+    return true;
+}
+
+static void on_property_set(master_cmd_e cmd, const char *topic,
+                            const var_t *msg, void *user)
+{
+    const var_t *params;
+    int ok = 1;
+
+    (void)cmd;
     (void)user;
 
-    if (msg == NULL) {
+    params = (msg != NULL) ? var_object_get(msg, "params") : NULL;
+    if (params == NULL || params->type != VAR_OBJECT) {
+        (void)master_reply(topic, msg, 0, "invalid params", NULL);
         return;
     }
-    switch (cmd) {
-    case MASTER_CMD_PROPERTY_GET:
+    (void)var_object_foreach(params, set_property_one, &ok);
+    (void)master_reply(topic, msg, ok, (ok != 0) ? "success" : "write failed",
+                       NULL);
+}
+
+static void on_property_get(master_cmd_e cmd, const char *topic,
+                            const var_t *msg, void *user)
+{
+    (void)cmd;
+    (void)user;
+
+    if (msg != NULL) {
         reply_status(topic, msg);
-        break;
-    case MASTER_CMD_SERVICE_CALL:
-        on_service(topic, msg);
-        break;
-    default:
-        break;
     }
+}
+
+static void on_service_call(master_cmd_e cmd, const char *topic,
+                            const var_t *msg, void *user)
+{
+    (void)cmd;
+    (void)user;
+
+    if (msg != NULL) {
+        on_service(topic, msg);
+    }
+}
+
+static void on_setting_set(master_cmd_e cmd, const char *topic,
+                           const var_t *msg, void *user)
+{
+    const var_t *cfg;
+    const var_t *report;
+    const var_t *v;
+    int32_t iv;
+
+    (void)cmd;
+    (void)user;
+
+    cfg = (msg != NULL) ? var_object_get(msg, "config") : NULL;
+    report = (cfg != NULL) ? var_object_get(cfg, "report") : NULL;
+    if (report != NULL) {
+        v = var_object_get(report, "interval");
+        if (v != NULL && var_to_int32(v, &iv) && iv > 0) {
+            gateway_set_report_period((uint32_t)iv * 1000U);
+        }
+        v = var_object_get(report, "max_points");
+        if (v != NULL && var_to_int32(v, &iv) && iv > 0 && iv <= 100) {
+            gateway_set_report_max_points((uint8_t)iv);
+        }
+    }
+    (void)master_reply(topic, msg, 1, "success", NULL);
+}
+
+static void on_setting_get(master_cmd_e cmd, const char *topic,
+                           const var_t *msg, void *user)
+{
+    var_t data;
+    var_t report;
+
+    (void)cmd;
+    (void)user;
+
+    if (var_object_new(&data) == NULL) {
+        return;
+    }
+    if (var_object_new(&report) != NULL) {
+        (void)var_object_put_int32(&report, "interval",
+                                   (int32_t)(gateway_report_period_ms() /
+                                             1000U));
+        (void)var_object_put_int32(&report, "max_points",
+                                   (int32_t)gateway_report_max_points());
+        (void)var_object_put_var(&data, "report", &report);
+        var_free(&report);
+    }
+    (void)master_reply(topic, msg, 1, "success", &data);
+    var_free(&data);
+}
+
+/* 网关不维护本地数据库：仍回复 ACK，但明确返回不支持 */
+static void on_database_sync(master_cmd_e cmd, const char *topic,
+                             const var_t *msg, void *user)
+{
+    (void)cmd;
+    (void)user;
+    (void)master_reply(topic, msg, 0, "not supported", NULL);
+}
+
+static void on_database_load(master_cmd_e cmd, const char *topic,
+                             const var_t *msg, void *user)
+{
+    (void)cmd;
+    (void)user;
+    (void)master_reply(topic, msg, 0, "not supported", NULL);
+}
+
+/* 未知主题（主要是各类上报的 response）：不回复，避免 ACK 循环 */
+static void on_unknown(master_cmd_e cmd, const char *topic,
+                       const var_t *msg, void *user)
+{
+    (void)cmd;
+    (void)msg;
+    (void)user;
+    LOG_INFO("gw", "unknown topic: %s", topic);
 }
 
 void gateway_uplink_attach(void)
 {
-    master_set_fallback(on_master_msg, NULL);
+    master_callbacks_t cbs;
+
+    memset(&cbs, 0, sizeof(cbs));
+    cbs.property_set = on_property_set;
+    cbs.property_get = on_property_get;
+    cbs.service_call = on_service_call;
+    cbs.setting_set = on_setting_set;
+    cbs.setting_get = on_setting_get;
+    cbs.database_sync = on_database_sync;
+    cbs.database_load = on_database_load;
+    cbs.unknown = on_unknown;
+    master_set_callbacks(&cbs);
 }

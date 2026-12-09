@@ -132,7 +132,7 @@ int ssd1306_init(ssd1306_handle_t *handle, const ssd1306_config_t *config)
     handle->initialized = false;
 
     if (ssd1306_send_cmd(handle, init_cmds, sizeof(init_cmds)) != HAL_OK) {
-        LOG_E("ssd1306", "init sequence failed");
+        LOG_ERROR("ssd1306", "init sequence failed");
         return (int)HAL_IO_ERROR;
     }
 
@@ -141,7 +141,7 @@ int ssd1306_init(ssd1306_handle_t *handle, const ssd1306_config_t *config)
     }
 
     handle->initialized = true;
-    LOG_I("ssd1306", "init ok (%s)", (config->bus_type == SSD1306_BUS_I2C) ? "I2C" : "SPI");
+    LOG_INFO("ssd1306", "init ok (%s)", (config->bus_type == SSD1306_BUS_I2C) ? "I2C" : "SPI");
     return HAL_OK;
 }
 

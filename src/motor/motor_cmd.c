@@ -70,7 +70,7 @@ static int motor_cmd_handler(cmd_ctx_t *ctx, const char *args)
     } else if (str_icmp(action, "stop")) {
         rc = motor_stop(motor);
     } else if (str_icmp(action, "info")) {
-        LOG_I("motor", "motor[%u] speed=%ld max=%ld dir=%d", (unsigned)id,
+        LOG_INFO("motor", "motor[%u] speed=%ld max=%ld dir=%d", (unsigned)id,
               (long)motor->speed, (long)motor->max_speed,
               (int)motor->direction);
         return 0;

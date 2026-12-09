@@ -16,12 +16,12 @@
 int ros_sem_init(ros_sem_t *sem, uint32_t initial_count)
 {
     if (sem == NULL) {
-        LOG_E(ROS_TAG, "sem_init: null sem");
+        LOG_ERROR(ROS_TAG, "sem_init: null sem");
         return ROS_INVALID_PARAM;
     }
     /* 与 ros_sem_give() 的上限保持一致：初始计数超限会让后续 give 语义错乱 */
     if (initial_count > ROS_SEM_MAX_COUNT) {
-        LOG_E(ROS_TAG, "sem_init: count %u exceeds max %u",
+        LOG_ERROR(ROS_TAG, "sem_init: count %u exceeds max %u",
                   (unsigned)initial_count, (unsigned)ROS_SEM_MAX_COUNT);
         return ROS_INVALID_PARAM;
     }
@@ -30,7 +30,7 @@ int ros_sem_init(ros_sem_t *sem, uint32_t initial_count)
     ros_wait_queue_init(&sem->wait);
     sem->initialized = true;
 
-    LOG_D(ROS_TAG, "sem init: count=%u", (unsigned)initial_count);
+    LOG_DEBUG(ROS_TAG, "sem init: count=%u", (unsigned)initial_count);
     return ROS_OK;
 }
 
@@ -50,7 +50,7 @@ int ros_sem_take(ros_sem_t *sem, uint32_t timeout)
     int rc;
 
     if (!ROS_OBJ_VALID(sem)) {
-        LOG_E(ROS_TAG, "sem_take: invalid sem");
+        LOG_ERROR(ROS_TAG, "sem_take: invalid sem");
         return ROS_INVALID_PARAM;
     }
     if (!ros_wait_blockable(timeout)) {
@@ -64,14 +64,14 @@ int ros_sem_take(ros_sem_t *sem, uint32_t timeout)
         sem->count--;
         ros_port_critical_exit();
         ROS_TRACE_OBJ(ROS_EVT_SEM_TAKE, (uint32_t)(uintptr_t)sem, sem->count);
-        LOG_D(ROS_TAG, "sem take: ok, count=%u", (unsigned)sem->count);
+        LOG_DEBUG(ROS_TAG, "sem take: ok, count=%u", (unsigned)sem->count);
         return ROS_OK;
     }
 
     /* 计数为 0：在同一临界区内决定立即失败或阻塞 */
     if (timeout == ROS_TIMEOUT_NONE) {
         ros_port_critical_exit();
-        LOG_D(ROS_TAG, "sem take: empty, non-blocking");
+        LOG_DEBUG(ROS_TAG, "sem take: empty, non-blocking");
         return ROS_TIMEOUT;
     }
 
@@ -88,7 +88,7 @@ int ros_sem_take(ros_sem_t *sem, uint32_t timeout)
     wait = (timeout == ROS_TIMEOUT_FOREVER) ? ROS_TIMEOUT_FOREVER
                                             : (deadline - now);
 
-    LOG_D(ROS_TAG, "sem take: empty, blocking timeout=%u", (unsigned)timeout);
+    LOG_DEBUG(ROS_TAG, "sem take: empty, blocking timeout=%u", (unsigned)timeout);
     ros_block_current_locked(&sem->wait, wait);
     rc = cur->wait_result;
 
@@ -97,7 +97,7 @@ int ros_sem_take(ros_sem_t *sem, uint32_t timeout)
         ROS_TRACE_OBJ(ROS_EVT_SEM_TAKE, (uint32_t)(uintptr_t)sem, sem->count);
         return ROS_OK;
     }
-    LOG_D(ROS_TAG, "sem take: block timeout");
+    LOG_DEBUG(ROS_TAG, "sem take: block timeout");
     return ROS_TIMEOUT;
 }
 
@@ -110,7 +110,7 @@ int ros_sem_give(ros_sem_t *sem)
     ros_task_t *task;
 
     if (!ROS_OBJ_VALID(sem)) {
-        LOG_E(ROS_TAG, "sem_give: invalid sem");
+        LOG_ERROR(ROS_TAG, "sem_give: invalid sem");
         return ROS_INVALID_PARAM;
     }
 
@@ -120,13 +120,13 @@ int ros_sem_give(ros_sem_t *sem)
         /* 有等待者：令牌直接转交，计数不变 */
         ros_task_wake(task, ROS_OK);
         ros_port_critical_exit();
-        LOG_D(ROS_TAG, "sem give: handoff to %s",
+        LOG_DEBUG(ROS_TAG, "sem give: handoff to %s",
                   task->name != NULL ? task->name : "?");
         return ROS_OK;
     }
     if (sem->count >= ROS_SEM_MAX_COUNT) {
         ros_port_critical_exit();
-        LOG_W(ROS_TAG, "sem give: count overflow, max=%u",
+        LOG_WARN(ROS_TAG, "sem give: count overflow, max=%u",
                   (unsigned)ROS_SEM_MAX_COUNT);
         return ROS_OVERFLOW;
     }
@@ -135,7 +135,7 @@ int ros_sem_give(ros_sem_t *sem)
     ros_port_critical_exit();
 
     ROS_TRACE_OBJ(ROS_EVT_SEM_GIVE, (uint32_t)(uintptr_t)sem, sem->count);
-    LOG_D(ROS_TAG, "sem give: count=%u", (unsigned)sem->count);
+    LOG_DEBUG(ROS_TAG, "sem give: count=%u", (unsigned)sem->count);
     return ROS_OK;
 }
 
@@ -145,7 +145,7 @@ ros_sem_t *ros_sem_create(uint32_t initial_count)
     ros_sem_t *sem = (ros_sem_t *)ros_mem_calloc(1U, sizeof(*sem));
 
     if (sem == NULL) {
-        LOG_E(ROS_TAG, "sem_create: no memory");
+        LOG_ERROR(ROS_TAG, "sem_create: no memory");
         return NULL;
     }
     if (ros_sem_init(sem, initial_count) != ROS_OK) {
@@ -166,7 +166,7 @@ int ros_sem_destroy(ros_sem_t *sem)
     }
 
     if (ros_obj_destroy_begin(&sem->initialized, &sem->wait, NULL) != ROS_OK) {
-        LOG_W(ROS_TAG, "sem_destroy: still has waiters");
+        LOG_WARN(ROS_TAG, "sem_destroy: still has waiters");
         return ROS_BUSY;
     }
 

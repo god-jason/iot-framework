@@ -50,16 +50,16 @@ int hc_sr04_init(hc_sr04_handle_t *handle, uint16_t trig, uint16_t echo)
     handle->initialized = false;
 
     if (hal_gpio_config_output(trig, HAL_GPIO_LOW) != HAL_OK) {
-        LOG_E(HC_SR04_TAG, "trig gpio init failed");
+        LOG_ERROR(HC_SR04_TAG, "trig gpio init failed");
         return (int)HAL_IO_ERROR;
     }
     if (hal_gpio_config_input(echo, HAL_GPIO_PULLDOWN) != HAL_OK) {
-        LOG_E(HC_SR04_TAG, "echo gpio init failed");
+        LOG_ERROR(HC_SR04_TAG, "echo gpio init failed");
         return (int)HAL_IO_ERROR;
     }
 
     handle->initialized = true;
-    LOG_I(HC_SR04_TAG, "init ok");
+    LOG_INFO(HC_SR04_TAG, "init ok");
     return HAL_OK;
 }
 
@@ -127,14 +127,14 @@ int hc_sr04_read_us(hc_sr04_handle_t *handle, uint32_t *echo_us)
     /* 等待回响上升沿 */
     ret = hc_sr04_wait_level(handle, 1, handle->timeout_us, NULL);
     if (ret != HAL_OK) {
-        LOG_D(HC_SR04_TAG, "no rising edge");
+        LOG_DEBUG(HC_SR04_TAG, "no rising edge");
         return ret;
     }
 
     /* 测量高电平持续时间 */
     ret = hc_sr04_wait_level(handle, 0, handle->timeout_us, &high_us);
     if (ret != HAL_OK) {
-        LOG_W(HC_SR04_TAG, "echo stuck high");
+        LOG_WARN(HC_SR04_TAG, "echo stuck high");
         return ret;
     }
 

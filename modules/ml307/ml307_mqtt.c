@@ -262,7 +262,7 @@ int mqtt_connect(mqtt_client_t *c, const char *host, uint16_t port,
     }
     if (at_exec(s_cmd, (wait < ML307_MQTT_CONNECT_MS)
                           ? ML307_MQTT_CONNECT_MS : wait) != AT_RESULT_OK) {
-        LOG_E("ml307", "MQTTCONN rejected: %s", at_get_response());
+        LOG_ERROR("ml307", "MQTTCONN rejected: %s", at_get_response());
         return NET_ERR_IO;
     }
 
@@ -279,7 +279,7 @@ int mqtt_connect(mqtt_client_t *c, const char *host, uint16_t port,
         }
     }
     if (!s_conn_urc) {
-        LOG_E("ml307", "MQTT connect failed, urc_err=%d resp=%s",
+        LOG_ERROR("ml307", "MQTT connect failed, urc_err=%d resp=%s",
               s_conn_err, at_get_response());
         return NET_ERR_IO;
     }

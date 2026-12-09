@@ -94,7 +94,7 @@ static void ros_mutex_set_owner_locked(ros_mutex_t *mutex, ros_task_t *task)
 int ros_mutex_init(ros_mutex_t *mutex)
 {
     if (mutex == NULL) {
-        LOG_E(ROS_TAG, "mutex_init: null mutex");
+        LOG_ERROR(ROS_TAG, "mutex_init: null mutex");
         return ROS_INVALID_PARAM;
     }
 
@@ -105,7 +105,7 @@ int ros_mutex_init(ros_mutex_t *mutex)
 #endif
     mutex->initialized = true;
 
-    LOG_D(ROS_TAG, "mutex init");
+    LOG_DEBUG(ROS_TAG, "mutex init");
     return ROS_OK;
 }
 
@@ -120,7 +120,7 @@ int ros_mutex_lock(ros_mutex_t *mutex, uint32_t timeout)
     int rc;
 
     if (!ROS_OBJ_VALID(mutex)) {
-        LOG_E(ROS_TAG, "mutex_lock: invalid mutex");
+        LOG_ERROR(ROS_TAG, "mutex_lock: invalid mutex");
         return ROS_INVALID_PARAM;
     }
     if (cur == NULL) {
@@ -147,7 +147,7 @@ int ros_mutex_lock(ros_mutex_t *mutex, uint32_t timeout)
     if (owner == cur) {
         /* 非递归：同任务重复加锁立即返回 ROS_BUSY（并未等待，不能报超时） */
         ros_port_critical_exit();
-        LOG_W(ROS_TAG, "mutex_lock: non-recursive, already owned");
+        LOG_WARN(ROS_TAG, "mutex_lock: non-recursive, already owned");
         return ROS_BUSY;
     }
 
@@ -200,14 +200,14 @@ int ros_mutex_unlock(ros_mutex_t *mutex)
     ros_task_t *task;
 
     if (!ROS_OBJ_VALID(mutex)) {
-        LOG_E(ROS_TAG, "mutex_unlock: invalid mutex");
+        LOG_ERROR(ROS_TAG, "mutex_unlock: invalid mutex");
         return ROS_INVALID_PARAM;
     }
 
     ros_port_critical_enter();
     if (mutex->owner != ros_current_task) {
         ros_port_critical_exit();
-        LOG_W(ROS_TAG, "mutex_unlock: not owner");
+        LOG_WARN(ROS_TAG, "mutex_unlock: not owner");
         return ROS_NOT_OWNER;
     }
 
@@ -235,12 +235,12 @@ int ros_mutex_unlock(ros_mutex_t *mutex)
 #endif
         ros_task_wake(task, ROS_OK);
         ros_port_critical_exit();
-        LOG_D(ROS_TAG, "mutex unlock: handoff to %s",
+        LOG_DEBUG(ROS_TAG, "mutex unlock: handoff to %s",
                   task->name != NULL ? task->name : "?");
         ROS_TRACE_OBJ(ROS_EVT_MUTEX_UNLOCK, (uint32_t)(uintptr_t)mutex, 1U);
     } else {
         ros_port_critical_exit();
-        LOG_D(ROS_TAG, "mutex unlock: released");
+        LOG_DEBUG(ROS_TAG, "mutex unlock: released");
         ROS_TRACE_OBJ(ROS_EVT_MUTEX_UNLOCK, (uint32_t)(uintptr_t)mutex, 0U);
     }
     return ROS_OK;
@@ -252,7 +252,7 @@ ros_mutex_t *ros_mutex_create(void)
     ros_mutex_t *mutex = (ros_mutex_t *)ros_mem_calloc(1U, sizeof(*mutex));
 
     if (mutex == NULL) {
-        LOG_E(ROS_TAG, "mutex_create: no memory");
+        LOG_ERROR(ROS_TAG, "mutex_create: no memory");
         return NULL;
     }
     if (ros_mutex_init(mutex) != ROS_OK) {
@@ -276,7 +276,7 @@ int ros_mutex_destroy(ros_mutex_t *mutex)
     ros_port_critical_enter();
     if (mutex->owner != NULL || !ros_wait_queue_empty(&mutex->wait)) {
         ros_port_critical_exit();
-        LOG_W(ROS_TAG, "mutex_destroy: in use");
+        LOG_WARN(ROS_TAG, "mutex_destroy: in use");
         return ROS_BUSY;
     }
     mutex->initialized = false;

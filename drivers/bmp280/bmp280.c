@@ -92,7 +92,7 @@ int bmp280_init(bmp280_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
         return (int)HAL_IO_ERROR;
     }
     if (chip_id != BMP280_CHIP_ID) {
-        LOG_E("bmp280", "chip id mismatch: 0x%02X", chip_id);
+        LOG_ERROR("bmp280", "chip id mismatch: 0x%02X", chip_id);
         return (int)HAL_NOT_FOUND;
     }
 
@@ -101,11 +101,11 @@ int bmp280_init(bmp280_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     ros_sleep_ms(5U);
 
     if (bmp280_read_calib(handle) != HAL_OK) {
-        LOG_E("bmp280", "read calibration failed");
+        LOG_ERROR("bmp280", "read calibration failed");
         return (int)HAL_IO_ERROR;
     }
     if (handle->calib.t1 == 0U || handle->calib.p1 == 0U) {
-        LOG_E("bmp280", "invalid calibration data");
+        LOG_ERROR("bmp280", "invalid calibration data");
         return (int)HAL_INVALID_PARAM;
     }
 
@@ -119,7 +119,7 @@ int bmp280_init(bmp280_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     }
 
     handle->initialized = true;
-    LOG_I("bmp280", "init ok at 0x%02X", handle->i2c.address);
+    LOG_INFO("bmp280", "init ok at 0x%02X", handle->i2c.address);
     return HAL_OK;
 }
 

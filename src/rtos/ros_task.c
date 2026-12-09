@@ -176,11 +176,11 @@ static int ros_task_create_impl(ros_task_t *task, const char *name,
     int rc;
 
     if (task == NULL || entry == NULL || stack_mem == NULL || stack_size == 0U) {
-        LOG_E(ROS_TAG, "task_create: invalid param");
+        LOG_ERROR(ROS_TAG, "task_create: invalid param");
         return ROS_INVALID_PARAM;
     }
     if (priority >= ROS_PRIORITY_IDLE) {
-        LOG_E(ROS_TAG, "task_create: priority %u reserved for idle", (unsigned)priority);
+        LOG_ERROR(ROS_TAG, "task_create: priority %u reserved for idle", (unsigned)priority);
         return ROS_INVALID_PARAM;   /* 最低优先级保留给空闲任务 */
     }
 
@@ -221,7 +221,7 @@ static int ros_task_create_impl(ros_task_t *task, const char *name,
     /* 由移植层构造任务上下文/栈帧；失败时不得进入就绪表 */
     rc = ros_port_stack_init(task);
     if (rc != ROS_OK) {
-        LOG_E(ROS_TAG, "task_create: port stack init failed: %d", rc);
+        LOG_ERROR(ROS_TAG, "task_create: port stack init failed: %d", rc);
         return rc;
     }
 
@@ -235,7 +235,7 @@ static int ros_task_create_impl(ros_task_t *task, const char *name,
     ros_make_ready(task);
     ros_port_critical_exit();
 
-    LOG_I(ROS_TAG, "task create: name=%s prio=%u stack=%u tcb=%08x mem=%08x",
+    LOG_INFO(ROS_TAG, "task create: name=%s prio=%u stack=%u tcb=%08x mem=%08x",
               name != NULL ? name : "?", (unsigned)priority,
               (unsigned)stack_size, (unsigned)(uintptr_t)task,
               (unsigned)(uintptr_t)stack_mem);
@@ -271,18 +271,18 @@ static ros_task_t *ros_task_create_dynamic_impl(const char *name,
     void *stack;
 
     if (entry == NULL || stack_size == 0U) {
-        LOG_E(ROS_TAG, "task_create_dynamic: invalid param");
+        LOG_ERROR(ROS_TAG, "task_create_dynamic: invalid param");
         return NULL;
     }
 
     task = (ros_task_t *)ros_mem_calloc(1U, sizeof(*task));
     if (task == NULL) {
-        LOG_E(ROS_TAG, "task_create_dynamic: no memory for tcb");
+        LOG_ERROR(ROS_TAG, "task_create_dynamic: no memory for tcb");
         return NULL;
     }
     stack = ros_mem_malloc(stack_size);
     if (stack == NULL) {
-        LOG_E(ROS_TAG, "task_create_dynamic: no memory for stack");
+        LOG_ERROR(ROS_TAG, "task_create_dynamic: no memory for stack");
         ros_mem_free(task);
         return NULL;
     }
@@ -365,7 +365,7 @@ int ros_task_destroy(ros_task_t *task)
         ros_port_critical_exit();
     }
 
-    LOG_I(ROS_TAG, "task destroy: name=%s",
+    LOG_INFO(ROS_TAG, "task destroy: name=%s",
               task->name != NULL ? task->name : "?");
 
     ROS_TRACE(ROS_EVT_TASK_DESTROY, (uint32_t)(uintptr_t)task, 0U);
@@ -384,7 +384,7 @@ void ros_yield(void)
 
     if (ros_in_isr()) {
         /* 中断上下文不能就地切换栈：请求 PendSV 在异常退出时完成调度 */
-        LOG_W(ROS_TAG, "yield: forbidden in ISR, request PendSV instead");
+        LOG_WARN(ROS_TAG, "yield: forbidden in ISR, request PendSV instead");
         ros_port_request_switch();
         return;
     }
@@ -408,7 +408,7 @@ void ros_task_exit(void)
     ros_task_t *next;
 
     if (ros_in_isr()) {
-        LOG_E(ROS_TAG, "task_exit: forbidden in ISR");
+        LOG_ERROR(ROS_TAG, "task_exit: forbidden in ISR");
         return;
     }
 
@@ -417,7 +417,7 @@ void ros_task_exit(void)
          * 空闲任务是调度器的兜底任务，绝不允许退出。
          * 走到这里说明 idle 栈/上下文已被破坏，直接停机并保留现场。
          */
-        LOG_E(ROS_TAG, "idle task must not exit (stack overflow?)");
+        LOG_ERROR(ROS_TAG, "idle task must not exit (stack overflow?)");
         for (;;) {
             ros_port_idle();
         }
@@ -431,7 +431,7 @@ void ros_task_exit(void)
     next = ros_sched_pick();
     ros_port_critical_exit();
 
-    LOG_I(ROS_TAG, "task exit: %s",
+    LOG_INFO(ROS_TAG, "task exit: %s",
               (cur != NULL && cur->name != NULL) ? cur->name : "?");
 
     ROS_TRACE(ROS_EVT_TASK_EXIT, (uint32_t)(uintptr_t)cur, 0U);
@@ -459,7 +459,7 @@ void ros_sleep_until(uint32_t wake_tick)
     ros_task_t *next;
 
     if (ros_in_isr()) {
-        LOG_W(ROS_TAG, "sleep: forbidden in ISR");
+        LOG_WARN(ROS_TAG, "sleep: forbidden in ISR");
         return;
     }
     if (cur == NULL || cur == ros_idle_task) {
@@ -476,7 +476,7 @@ void ros_sleep_until(uint32_t wake_tick)
     next = ros_sched_pick();   /* 入表与选择在同一临界区，避免唤醒竞态 */
     ros_port_critical_exit();
 
-    LOG_D(ROS_TAG, "sleep: task=%s until=%u",
+    LOG_DEBUG(ROS_TAG, "sleep: task=%s until=%u",
               cur->name != NULL ? cur->name : "?", (unsigned)wake_tick);
 
     ROS_TRACE(ROS_EVT_TASK_SLEEP, (uint32_t)(uintptr_t)cur,
@@ -522,7 +522,7 @@ int ros_task_suspend(ros_task_t *task)
         return ROS_INVALID_PARAM;
     }
     if (ros_in_isr()) {
-        LOG_E(ROS_TAG, "task_suspend: forbidden in ISR");
+        LOG_ERROR(ROS_TAG, "task_suspend: forbidden in ISR");
         return ROS_FORBIDDEN_IN_ISR;
     }
 

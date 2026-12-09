@@ -166,7 +166,7 @@ ros_event_t *ros_event_create(void)
     ros_event_t *event = (ros_event_t *)ros_mem_calloc(1U, sizeof(*event));
 
     if (event == NULL) {
-        LOG_E(ROS_TAG, "event_create: no memory");
+        LOG_ERROR(ROS_TAG, "event_create: no memory");
         return NULL;
     }
     if (ros_event_init(event) != ROS_OK) {
@@ -187,7 +187,7 @@ int ros_event_destroy(ros_event_t *event)
     }
 
     if (ros_obj_destroy_begin(&event->initialized, &event->wait, NULL) != ROS_OK) {
-        LOG_W(ROS_TAG, "event_destroy: still has waiters");
+        LOG_WARN(ROS_TAG, "event_destroy: still has waiters");
         return ROS_BUSY;
     }
 

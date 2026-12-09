@@ -99,13 +99,13 @@ int ds18b20_init(ds18b20_handle_t *handle, uint16_t pin)
     cfg.initial_level = HAL_GPIO_HIGH;
 
     if (hal_gpio_init(pin, &cfg) != HAL_OK) {
-        LOG_E("ds18b20", "gpio init failed");
+        LOG_ERROR("ds18b20", "gpio init failed");
         return (int)HAL_IO_ERROR;
     }
 
     handle->initialized = true;
     if (ds18b20_reset(handle) != 1) {
-        LOG_W("ds18b20", "no device on bus");
+        LOG_WARN("ds18b20", "no device on bus");
     }
     return HAL_OK;
 }
@@ -172,7 +172,7 @@ int ds18b20_read_scratchpad(ds18b20_handle_t *handle, uint8_t scratchpad[9])
     }
 
     if (hal_crc8_maxim(scratchpad, DS18B20_SCRATCHPAD_SIZE - 1U) != scratchpad[8]) {
-        LOG_E("ds18b20", "crc error");
+        LOG_ERROR("ds18b20", "crc error");
         return (int)HAL_CRC_ERROR;
     }
     return HAL_OK;

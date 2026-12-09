@@ -155,7 +155,7 @@ void ros_tick_increment(uint32_t delta)
                       ros_tick_count);
         }
 
-        LOG_D(ROS_TAG, "timeout/wake: task=%s tick=%u",
+        LOG_DEBUG(ROS_TAG, "timeout/wake: task=%s tick=%u",
                   task->name != NULL ? task->name : "?",
                   (unsigned)ros_tick_count);
     }

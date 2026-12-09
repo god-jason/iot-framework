@@ -40,7 +40,7 @@ static int qmc5883l_write_ctrl1(qmc5883l_handle_t *handle, uint8_t value)
         return ret;
     }
     if (check != value) {
-        LOG_E("qmc5883l", "ctrl1 readback 0x%02X != 0x%02X",
+        LOG_ERROR("qmc5883l", "ctrl1 readback 0x%02X != 0x%02X",
               (unsigned)check, (unsigned)value);
         return (int)HAL_HW_ERROR;
     }
@@ -126,25 +126,25 @@ int qmc5883l_init(qmc5883l_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     qmc5883l_update_sensitivity(handle);
 
     if (hal_i2c_dev_probe(&handle->i2c) != HAL_OK) {
-        LOG_E("qmc5883l", "probe failed at 0x%02X", (unsigned)handle->i2c.address);
+        LOG_ERROR("qmc5883l", "probe failed at 0x%02X", (unsigned)handle->i2c.address);
         return (int)HAL_NOT_FOUND;
     }
 
     ret = qmc5883l_soft_reset(handle);
     if (ret != HAL_OK) {
-        LOG_E("qmc5883l", "config failed at 0x%02X", (unsigned)handle->i2c.address);
+        LOG_ERROR("qmc5883l", "config failed at 0x%02X", (unsigned)handle->i2c.address);
         return ret;
     }
 
     /* 识别寄存器仅作参考，非致命 */
     if (qmc5883l_read_regs(handle, QMC5883L_REG_CHIP_ID, &id, 1U) == HAL_OK &&
         id != QMC5883L_CHIP_ID_VALUE) {
-        LOG_W("qmc5883l", "chip id 0x%02X (datasheet 0xFF)", (unsigned)id);
+        LOG_WARN("qmc5883l", "chip id 0x%02X (datasheet 0xFF)", (unsigned)id);
     }
 
     ros_sleep_ms(QMC5883L_START_DELAY_MS);
     handle->initialized = true;
-    LOG_I("qmc5883l", "init ok at 0x%02X, range=%s",
+    LOG_INFO("qmc5883l", "init ok at 0x%02X, range=%s",
           (unsigned)handle->i2c.address,
           (handle->range == QMC5883L_RANGE_8G) ? "8G" : "2G");
     return HAL_OK;

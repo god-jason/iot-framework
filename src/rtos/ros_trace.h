@@ -4,7 +4,7 @@
 /*
  * ros_trace.h - RTOS 事件跟踪（宏 + 运行期动态开关 + 流式输出）
  *
- * 形态与 log.h 的 LOG_D 一致：一个全局运行期等级 g_ros_trace_level，
+ * 形态与 log.h 的 LOG_DEBUG 一致：一个全局运行期等级 g_ros_trace_level，
  * 宏先比较等级，再决定是否调用 ros_trace_emit()。
  * 关闭时只有一次 volatile 读 + 一次分支。
  *

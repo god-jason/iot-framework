@@ -179,7 +179,7 @@ int st7789_init(st7789_handle_t *handle, const st7789_config_t *config)
     if (st7789_cmd_arg(handle, ST7789_CMD_COLMOD, &colmod, 1U) != HAL_OK ||
         st7789_cmd_arg(handle, ST7789_CMD_MADCTL, &madctl, 1U) != HAL_OK ||
         st7789_cmd_arg(handle, ST7789_CMD_PORCTRL, porctrl, sizeof(porctrl)) != HAL_OK) {
-        LOG_E("st7789", "init sequence failed");
+        LOG_ERROR("st7789", "init sequence failed");
         return (int)HAL_IO_ERROR;
     }
 
@@ -205,7 +205,7 @@ int st7789_init(st7789_handle_t *handle, const st7789_config_t *config)
     }
 
     handle->initialized = true;
-    LOG_I("st7789", "init ok (%ux%u)", (unsigned)handle->width, (unsigned)handle->height);
+    LOG_INFO("st7789", "init ok (%ux%u)", (unsigned)handle->width, (unsigned)handle->height);
     return HAL_OK;
 }
 

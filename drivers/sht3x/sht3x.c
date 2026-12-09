@@ -28,11 +28,11 @@ int sht3x_init(sht3x_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     ret = sht30_init(&handle->dev, i2c,
                      (address != 0U) ? address : SHT3X_DEFAULT_ADDRESS);
     if (ret != HAL_OK) {
-        LOG_E("sht3x", "init failed at 0x%02X: %d", (unsigned)address, ret);
+        LOG_ERROR("sht3x", "init failed at 0x%02X: %d", (unsigned)address, ret);
         return ret;
     }
 
-    LOG_I("sht3x", "init ok at 0x%02X", (unsigned)handle->dev.i2c.address);
+    LOG_INFO("sht3x", "init ok at 0x%02X", (unsigned)handle->dev.i2c.address);
     return HAL_OK;
 }
 

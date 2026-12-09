@@ -153,7 +153,7 @@ bool ros_wait_blockable(uint32_t timeout)
         return true;
     }
     if (ros_in_isr()) {
-        LOG_E(ROS_TAG, "blocking API called in ISR, timeout=%u",
+        LOG_ERROR(ROS_TAG, "blocking API called in ISR, timeout=%u",
                   (unsigned)timeout);
         return false;
     }
@@ -198,7 +198,7 @@ void ros_task_wake(ros_task_t *task, int result)
     }
     ROS_TRACE(ROS_EVT_TASK_WAKE, (uint32_t)(uintptr_t)task, (uint32_t)result);
 
-    LOG_D(ROS_TAG, "wake: task=%s result=%d",
+    LOG_DEBUG(ROS_TAG, "wake: task=%s result=%d",
               task->name != NULL ? task->name : "?", (int)result);
 }
 
@@ -220,7 +220,7 @@ int ros_block_current(ros_wait_queue_t *wait_queue, uint32_t timeout)
 
     ROS_TRACE(ROS_EVT_TASK_BLOCK, (uint32_t)(uintptr_t)cur, timeout);
 
-    LOG_D(ROS_TAG, "block: task=%s timeout=%u",
+    LOG_DEBUG(ROS_TAG, "block: task=%s timeout=%u",
               cur->name != NULL ? cur->name : "?", (unsigned)timeout);
 
     ros_port_critical_enter();
@@ -299,7 +299,7 @@ int ros_wait_retry_locked(ros_wait_queue_t *queue, uint32_t deadline,
         return ROS_TIMEOUT;
     }
     if (ros_in_isr()) {
-        LOG_E(ROS_TAG, "blocking API called in ISR, timeout=%u",
+        LOG_ERROR(ROS_TAG, "blocking API called in ISR, timeout=%u",
                   (unsigned)timeout);
         return ROS_FORBIDDEN_IN_ISR;
     }

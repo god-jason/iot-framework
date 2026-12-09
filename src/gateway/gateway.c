@@ -144,7 +144,7 @@ static int gw_masters_create(void)
             return GATEWAY_ERR_BUS;
         }
         proto = link_proto_name(l->protocol);
-        LOG_I("gw", "link %s: uart%u %ubps protocol=%s", l->id,
+        LOG_INFO("gw", "link %s: uart%u %ubps protocol=%s", l->id,
               (unsigned)l->uart, (unsigned)l->baudrate, proto);
 
         (void)var_init(&opts);
@@ -202,21 +202,21 @@ static int gw_load_all(void)
 
     rc = gateway_load_link();
     if (rc != GATEWAY_OK) {
-        LOG_E("gw", "load links failed (%d)", rc);
+        LOG_ERROR("gw", "load links failed (%d)", rc);
         return rc;
     }
     rc = gw_masters_create();
     if (rc != GATEWAY_OK) {
-        LOG_E("gw", "create masters failed (%d)", rc);
+        LOG_ERROR("gw", "create masters failed (%d)", rc);
         return rc;
     }
     rc = gateway_load_devices();
     if (rc != GATEWAY_OK) {
-        LOG_E("gw", "load devices failed (%d)", rc);
+        LOG_ERROR("gw", "load devices failed (%d)", rc);
         return rc;
     }
     s_loaded = true;
-    LOG_I("gw", "loaded: masters=%u devices=%u models=%u",
+    LOG_INFO("gw", "loaded: masters=%u devices=%u models=%u",
           (unsigned)gateway_master_count(), (unsigned)gateway_device_count(),
           (unsigned)thing_model_count());
     return GATEWAY_OK;
@@ -336,7 +336,7 @@ static void gateway_task_entry(void *arg)
     }
 
     s_report_at = ros_tick_get() + gateway_report_period_ms();
-    LOG_I("gw", "collect task started (report=%ums)",
+    LOG_INFO("gw", "collect task started (report=%ums)",
           (unsigned)gateway_report_period_ms());
 
     while (!s_stop) {
@@ -364,7 +364,7 @@ int gateway_start(void)
     s_task = ros_task_create_dynamic("gateway", 6U, gateway_task_entry, NULL,
                                      8192U);
     if (s_task == NULL) {
-        LOG_E("gw", "collect task create failed");
+        LOG_ERROR("gw", "collect task create failed");
         return GATEWAY_ERR_IO;
     }
 
@@ -385,7 +385,7 @@ void gateway_stop(void)
     if (s_task == NULL) {
         return;
     }
-    LOG_I("gw", "collect task stopping");
+    LOG_INFO("gw", "collect task stopping");
     s_stop = true;
     for (i = 0; i < 50 && s_task != NULL; i++) {
         ros_sleep_ms(10U);

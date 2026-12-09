@@ -64,7 +64,7 @@ int ws2812b_init(ws2812b_handle_t *handle, hal_spi_t *spi, uint16_t cs,
 
     (void)ws2812b_clear(handle);
     handle->initialized = true;
-    LOG_I("ws2812b", "init ok, leds=%u", (unsigned)led_count);
+    LOG_INFO("ws2812b", "init ok, leds=%u", (unsigned)led_count);
     return HAL_OK;
 }
 

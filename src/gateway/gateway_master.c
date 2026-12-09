@@ -59,7 +59,7 @@ static void gw_log_values(const gateway_dev_t *dev)
             continue;
         }
         m = gw_value_milli(v);
-        LOG_I(GW_TAG, "  %s.%s=%ld.%03ld q=%u%s", dev->base.id, item.key,
+        LOG_INFO(GW_TAG, "  %s.%s=%ld.%03ld q=%u%s", dev->base.id, item.key,
               m / 1000L, (m < 0 ? -m : m) % 1000L, (unsigned)v->qual,
               v->dirty ? " *" : "");
     }
@@ -318,7 +318,7 @@ static void poll_device(gateway_master_t *m, gateway_dev_t *dev)
         if (rc != PROTOCOL_OK) {
             m->errors++;
             dev->errors++;
-            LOG_W(GW_TAG, "%s poller %u read failed rc=%d", dev->base.id,
+            LOG_WARN(GW_TAG, "%s poller %u read failed rc=%d", dev->base.id,
                   (unsigned)i, rc);
             for (k = 0U; k < vec_size(&dev->model->properties); k++) {
                 const thing_property_t *pr =
@@ -358,7 +358,7 @@ static void poll_device(gateway_master_t *m, gateway_dev_t *dev)
         dev->fail++;
         gateway_dev_values_mark_bad(dev);
         dev->online = false;
-        LOG_W(GW_TAG, "%s addr=%u offline (fail=%u errors=%u)",
+        LOG_WARN(GW_TAG, "%s addr=%u offline (fail=%u errors=%u)",
               dev->base.id, (unsigned)dev->base.address,
               (unsigned)dev->fail, (unsigned)dev->errors);
         goto backoff;
@@ -368,7 +368,7 @@ static void poll_device(gateway_master_t *m, gateway_dev_t *dev)
     dev->last_ok = ros_tick_get();
     period = dev->base.interval;
 
-    LOG_I(GW_TAG, "%s addr=%u online polls=%u errors=%u values=%u",
+    LOG_INFO(GW_TAG, "%s addr=%u online polls=%u errors=%u values=%u",
           dev->base.id, (unsigned)dev->base.address,
           (unsigned)dev->polls, (unsigned)dev->errors,
           (unsigned)dev->value_count);
@@ -484,7 +484,7 @@ int gateway_master_read(gateway_master_t *m, const char *dev_id,
     {
         long mv = gw_float_milli(v);
 
-        LOG_D(GW_TAG, "%s.%s read=%ld.%03ld", dev->base.id, key,
+        LOG_DEBUG(GW_TAG, "%s.%s read=%ld.%03ld", dev->base.id, key,
               mv / 1000L, (mv < 0 ? -mv : mv) % 1000L);
     }
     if (value != NULL) {
@@ -557,7 +557,7 @@ int gateway_master_write(gateway_master_t *m, const char *dev_id,
     {
         long mv = gw_float_milli(f);
 
-        LOG_I(GW_TAG, "%s.%s write=%ld.%03ld ok", dev->base.id, key,
+        LOG_INFO(GW_TAG, "%s.%s write=%ld.%03ld ok", dev->base.id, key,
               mv / 1000L, (mv < 0 ? -mv : mv) % 1000L);
     }
     return GATEWAY_OK;

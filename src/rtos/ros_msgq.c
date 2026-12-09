@@ -67,7 +67,7 @@ static void ros_msgq_skip(ros_msgq_t *mq, uint32_t len)
 int ros_msgq_init(ros_msgq_t *mq, void *buffer, uint32_t size)
 {
     if (mq == NULL || buffer == NULL || size <= ROS_MSGQ_HDR_SIZE) {
-        LOG_E(ROS_TAG, "msgq_init: invalid param");
+        LOG_ERROR(ROS_TAG, "msgq_init: invalid param");
         return ROS_INVALID_PARAM;
     }
 
@@ -229,12 +229,12 @@ ros_msgq_t *ros_msgq_create(uint32_t size)
 
     mq = (ros_msgq_t *)ros_mem_calloc(1U, sizeof(*mq));
     if (mq == NULL) {
-        LOG_E(ROS_TAG, "msgq_create: no memory for object");
+        LOG_ERROR(ROS_TAG, "msgq_create: no memory for object");
         return NULL;
     }
     mq->buffer = (uint8_t *)ros_mem_malloc(size);
     if (mq->buffer == NULL) {
-        LOG_E(ROS_TAG, "msgq_create: no memory for buffer");
+        LOG_ERROR(ROS_TAG, "msgq_create: no memory for buffer");
         ros_mem_free(mq);
         return NULL;
     }
@@ -260,14 +260,14 @@ int ros_msgq_destroy(ros_msgq_t *mq)
 
     /* 与 ros_queue_destroy() 保持一致：仍有排队消息时不允许销毁 */
     if (mq->count != 0U) {
-        LOG_W(ROS_TAG, "msgq_destroy: still has %u messages",
+        LOG_WARN(ROS_TAG, "msgq_destroy: still has %u messages",
                   (unsigned)mq->count);
         return ROS_BUSY;
     }
 
     if (ros_obj_destroy_begin(&mq->initialized,
                               &mq->send_wait, &mq->recv_wait) != ROS_OK) {
-        LOG_W(ROS_TAG, "msgq_destroy: still has waiters");
+        LOG_WARN(ROS_TAG, "msgq_destroy: still has waiters");
         return ROS_BUSY;
     }
 

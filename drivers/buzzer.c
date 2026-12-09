@@ -26,7 +26,7 @@ int buzzer_start(buzzer_t *buzzer)
     if (buzzer == NULL) {
         return -1;
     }
-    LOG_I("buzzer", "beep on");
+    LOG_INFO("buzzer", "beep on");
     return (hal_gpio_write(buzzer->pin,
                            (buzzer->active_level != 0U) ? HAL_GPIO_HIGH
                                                         : HAL_GPIO_LOW) == HAL_OK)

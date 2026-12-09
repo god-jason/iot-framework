@@ -32,7 +32,7 @@ int mq2_init(mq2_handle_t *handle, uint16_t vc_mv, uint16_t rl_ohm)
     handle->ppm_scale = 0.0f;
     handle->initialized = true;
 
-    LOG_I("mq2", "init ok, vc=%umV rl=%uohm",
+    LOG_INFO("mq2", "init ok, vc=%umV rl=%uohm",
           (unsigned)handle->vc_mv, (unsigned)handle->rl_ohm);
     return HAL_OK;
 }
@@ -69,7 +69,7 @@ int mq2_calibrate_r0(mq2_handle_t *handle, uint16_t adc_mv, float clean_air_rati
     if (handle->r0_ohm == 0U) {
         return (int)HAL_INVALID_PARAM;
     }
-    LOG_I("mq2", "R0 calibrated: %luohm", (unsigned long)handle->r0_ohm);
+    LOG_INFO("mq2", "R0 calibrated: %luohm", (unsigned long)handle->r0_ohm);
     return HAL_OK;
 }
 
@@ -102,7 +102,7 @@ int mq2_read(mq2_handle_t *handle, uint16_t adc_mv, mq2_data_t *data)
     data->ppm_valid = false;
 
     if (adc_mv < MQ2_MIN_VALID_MV || adc_mv >= handle->vc_mv) {
-        LOG_W("mq2", "adc %umV out of range", (unsigned)adc_mv);
+        LOG_WARN("mq2", "adc %umV out of range", (unsigned)adc_mv);
         return (int)HAL_INVALID_PARAM;
     }
 

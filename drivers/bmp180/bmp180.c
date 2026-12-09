@@ -156,7 +156,7 @@ int bmp180_init(bmp180_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
         return (int)HAL_IO_ERROR;
     }
     if (chip_id != BMP180_CHIP_ID) {
-        LOG_E("bmp180", "chip id mismatch: 0x%02X", chip_id);
+        LOG_ERROR("bmp180", "chip id mismatch: 0x%02X", chip_id);
         return (int)HAL_NOT_FOUND;
     }
 
@@ -164,16 +164,16 @@ int bmp180_init(bmp180_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     ros_sleep_ms(5U);
 
     if (bmp180_read_calib(handle) != HAL_OK) {
-        LOG_E("bmp180", "read calibration failed");
+        LOG_ERROR("bmp180", "read calibration failed");
         return (int)HAL_IO_ERROR;
     }
     if (handle->calib.ac5 == 0U || handle->calib.ac6 == 0U || handle->calib.md == 0) {
-        LOG_E("bmp180", "invalid calibration data");
+        LOG_ERROR("bmp180", "invalid calibration data");
         return (int)HAL_INVALID_PARAM;
     }
 
     handle->initialized = true;
-    LOG_I("bmp180", "init ok at 0x%02X", handle->i2c.address);
+    LOG_INFO("bmp180", "init ok at 0x%02X", handle->i2c.address);
     return HAL_OK;
 }
 
@@ -256,7 +256,7 @@ int bmp180_read(bmp180_handle_t *handle, bmp180_data_t *data)
     temp01 = bmp180_compensate_temperature(handle, ut);
     pressure = bmp180_compensate_pressure(handle, up);
     if (pressure < BMP180_PRESSURE_MIN_PA || pressure > BMP180_PRESSURE_MAX_PA) {
-        LOG_W("bmp180", "pressure out of range: %lu Pa", (unsigned long)pressure);
+        LOG_WARN("bmp180", "pressure out of range: %lu Pa", (unsigned long)pressure);
         return (int)HAL_ERROR;
     }
 

@@ -43,12 +43,12 @@ int aht20_init(aht20_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     /* 软复位，部分模组不支持，失败不视为致命 */
     ret = hal_i2c_dev_write(&handle->i2c, &reset, 1U);
     if (ret != HAL_OK) {
-        LOG_W("aht20", "soft reset failed: %d", ret);
+        LOG_WARN("aht20", "soft reset failed: %d", ret);
     }
     ros_sleep_ms(AHT20_RESET_DELAY_MS);
 
     if (aht20_wait_ready(handle) != HAL_OK) {
-        LOG_E("aht20", "device not ready");
+        LOG_ERROR("aht20", "device not ready");
         return (int)HAL_NOT_READY;
     }
 
@@ -61,14 +61,14 @@ int aht20_init(aht20_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
 
         if (hal_i2c_dev_write(&handle->i2c, &cmd, 1U) != HAL_OK ||
             hal_i2c_dev_write(&handle->i2c, calibrate, sizeof(calibrate)) != HAL_OK) {
-            LOG_E("aht20", "calibrate failed");
+            LOG_ERROR("aht20", "calibrate failed");
             return (int)HAL_IO_ERROR;
         }
         ros_sleep_ms(AHT20_CALIBRATE_DELAY_MS);
     }
 
     handle->initialized = true;
-    LOG_I("aht20", "init ok, status=0x%02X", status);
+    LOG_INFO("aht20", "init ok, status=0x%02X", status);
     return HAL_OK;
 }
 

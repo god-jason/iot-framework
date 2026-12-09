@@ -53,7 +53,7 @@ int encoder_read(encoder_t *enc, int32_t *count)
         return -1;
     }
     if (enc->ops->read_count(enc->ops->ctx, &enc->count) != 0) {
-        LOG_E("encoder", "read fail");   /* 读取计数失败 */
+        LOG_ERROR("encoder", "read fail");   /* 读取计数失败 */
         return -1;
     }
     *count = enc->count;

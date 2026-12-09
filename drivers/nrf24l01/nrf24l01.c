@@ -45,7 +45,7 @@ static int nrf24l01_cmd(nrf24l01_handle_t *h, uint8_t cmd, uint8_t *status)
     hal_spi_dev_select(&h->spi);
     if (hal_spi_dev_transfer(&h->spi, &cmd, &rx, 1U) != HAL_OK) {
         hal_spi_dev_deselect(&h->spi);
-        LOG_E("nrf24l01", "spi cmd 0x%02X failed", cmd);
+        LOG_ERROR("nrf24l01", "spi cmd 0x%02X failed", cmd);
         return (int)HAL_IO_ERROR;
     }
     hal_spi_dev_deselect(&h->spi);
@@ -259,7 +259,7 @@ int nrf24l01_init(nrf24l01_handle_t *handle, hal_spi_t *spi,
         return (int)HAL_IO_ERROR;
     }
     if (irq != 0U && hal_gpio_config_input(irq, HAL_GPIO_PULLUP) != HAL_OK) {
-        LOG_W("nrf24l01", "irq pin init failed");
+        LOG_WARN("nrf24l01", "irq pin init failed");
     }
     ros_sleep_ms(100U);   /* Tpor */
     /* 器件探测：SETUP_AW 仅 bit1:0 有效，回读必须等于写入值 */
@@ -268,7 +268,7 @@ int nrf24l01_init(nrf24l01_handle_t *handle, hal_spi_t *spi,
         return (int)HAL_IO_ERROR;
     }
     if ((value & 0x03U) != 0x03U) {
-        LOG_E("nrf24l01", "not found (SETUP_AW=0x%02X)", value);
+        LOG_ERROR("nrf24l01", "not found (SETUP_AW=0x%02X)", value);
         return (int)HAL_NOT_FOUND;
     }
     for (i = 0U; i < (sizeof(defaults)/sizeof((defaults)[0])); i++) {

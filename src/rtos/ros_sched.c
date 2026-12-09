@@ -81,7 +81,7 @@ void ros_make_ready(ros_task_t *task)
 
     ROS_TRACE_DBG(ROS_EVT_TASK_READY, (uint32_t)(uintptr_t)task, prio);
 
-    LOG_D(ROS_TAG, "ready: task=%s prio=%u",
+    LOG_DEBUG(ROS_TAG, "ready: task=%s prio=%u",
               task->name != NULL ? task->name : "?", (unsigned)prio);
 }
 
@@ -272,7 +272,7 @@ ros_task_t *ros_sched_pick(void)
     if (next == NULL) {
         /* 就绪表为空且空闲任务不存在：继续运行会让阻塞任务带着
          * BLOCKED 状态回到调用点，状态机彻底错乱，只能停机保留现场。 */
-        LOG_E(ROS_TAG, "no ready task and idle task missing");
+        LOG_ERROR(ROS_TAG, "no ready task and idle task missing");
         ros_port_fatal_halt();
     }
 
@@ -304,7 +304,7 @@ static void ros_stack_guard(const ros_task_t *task)
     if (*base != ROS_STACK_MAGIC) {
         ROS_TRACE(ROS_EVT_STACK_OVERFLOW, (uint32_t)(uintptr_t)task,
                   task->stack_size);
-        LOG_E(ROS_TAG, "stack overflow detected: task=%s size=%u",
+        LOG_ERROR(ROS_TAG, "stack overflow detected: task=%s size=%u",
                   task->name != NULL ? task->name : "?", (unsigned)task->stack_size);
     }
 }
@@ -343,7 +343,7 @@ void ros_sched_switch(ros_task_t *next)
     ROS_TRACE(ROS_EVT_SWITCH, (uint32_t)(uintptr_t)next,
               (uint32_t)(uintptr_t)prev);
 
-    LOG_D(ROS_TAG, "switch: %s -> %s",
+    LOG_DEBUG(ROS_TAG, "switch: %s -> %s",
               (prev != NULL && prev->name != NULL) ? prev->name : "(none)",
               next->name != NULL ? next->name : "?");
 
@@ -363,7 +363,7 @@ void ros_sched(void)
 
     if (ros_in_isr()) {
         /* 中断上下文只允许请求延迟调度，不能就地保存/切换任务栈 */
-        LOG_W(ROS_TAG, "ros_sched: forbidden in ISR, request PendSV instead");
+        LOG_WARN(ROS_TAG, "ros_sched: forbidden in ISR, request PendSV instead");
         ros_port_request_switch();
         return;
     }

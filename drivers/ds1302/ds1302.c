@@ -114,14 +114,14 @@ int ds1302_init(ds1302_handle_t *handle, uint16_t ce, uint16_t sclk, uint16_t io
     if (hal_gpio_config_output(ce, HAL_GPIO_LOW) != HAL_OK ||
         hal_gpio_config_output(sclk, HAL_GPIO_LOW) != HAL_OK ||
         hal_gpio_config_output(io, HAL_GPIO_HIGH) != HAL_OK) {
-        LOG_E("ds1302", "gpio init failed");
+        LOG_ERROR("ds1302", "gpio init failed");
         return (int)HAL_IO_ERROR;
     }
 
     handle->initialized = true;
     /* 解除写保护，便于后续设置时间 */
     (void)ds1302_set_write_protect(handle, false);
-    LOG_I("ds1302", "init ok");
+    LOG_INFO("ds1302", "init ok");
     return HAL_OK;
 }
 

@@ -18,7 +18,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-#include "log.h"      /* 内核日志宏 LOG_D/I/W/E */
+#include "log.h"      /* 内核日志宏 LOG_DEBUG/I/W/E */
 #include "strings.h"  /* 通用字符串处理 */
 #include "list.h"     /* 侵入式双向链表 */
 #include "map.h"      /* 定长字符串键映射表 */

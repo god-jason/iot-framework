@@ -30,7 +30,7 @@ int relay_on(relay_t *relay)
     if (relay == NULL) {
         return -1;
     }
-    LOG_I("relay", "on");
+    LOG_INFO("relay", "on");
     return (hal_gpio_write(HAL_PIN(0, relay->pin),
                             (relay->active_level != 0) ? HAL_GPIO_HIGH : HAL_GPIO_LOW) == HAL_OK)
            ? 0 : -1;
@@ -51,6 +51,6 @@ int relay_toggle(relay_t *relay)
     if (relay == NULL) {
         return -1;
     }
-    LOG_I("relay", "toggle");
+    LOG_INFO("relay", "toggle");
     return (hal_gpio_toggle(HAL_PIN(0, relay->pin)) == HAL_OK) ? 0 : -1;
 }

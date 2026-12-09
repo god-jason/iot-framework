@@ -57,7 +57,7 @@ static void ros_sbuf_get(ros_sbuf_t *sb, uint8_t *dst, uint32_t len)
 int ros_sbuf_init(ros_sbuf_t *sb, void *buffer, uint32_t size)
 {
     if (sb == NULL || buffer == NULL || size == 0U) {
-        LOG_E(ROS_TAG, "sbuf_init: invalid param");
+        LOG_ERROR(ROS_TAG, "sbuf_init: invalid param");
         return ROS_INVALID_PARAM;
     }
 
@@ -199,12 +199,12 @@ ros_sbuf_t *ros_sbuf_create(uint32_t size)
 
     sb = (ros_sbuf_t *)ros_mem_calloc(1U, sizeof(*sb));
     if (sb == NULL) {
-        LOG_E(ROS_TAG, "sbuf_create: no memory for object");
+        LOG_ERROR(ROS_TAG, "sbuf_create: no memory for object");
         return NULL;
     }
     sb->buffer = (uint8_t *)ros_mem_malloc(size);
     if (sb->buffer == NULL) {
-        LOG_E(ROS_TAG, "sbuf_create: no memory for buffer");
+        LOG_ERROR(ROS_TAG, "sbuf_create: no memory for buffer");
         ros_mem_free(sb);
         return NULL;
     }
@@ -230,7 +230,7 @@ int ros_sbuf_destroy(ros_sbuf_t *sb)
 
     if (ros_obj_destroy_begin(&sb->initialized,
                               &sb->send_wait, &sb->recv_wait) != ROS_OK) {
-        LOG_W(ROS_TAG, "sbuf_destroy: still has waiters");
+        LOG_WARN(ROS_TAG, "sbuf_destroy: still has waiters");
         return ROS_BUSY;
     }
 

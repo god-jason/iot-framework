@@ -15,7 +15,7 @@ static int sx1262_wait_busy(sx1262_handle_t *h)
         if (level < 0) { return (int)HAL_IO_ERROR; }
         if (level == 0) { return HAL_OK; }
         if ((uint32_t)(hal_tick_get() - start) > h->timeout_ms) {
-            LOG_E("sx1262", "busy timeout");
+            LOG_ERROR("sx1262", "busy timeout");
             return (int)HAL_TIMEOUT;
         }
         ros_sleep_ms(1);
@@ -254,7 +254,7 @@ int sx1262_init_variant(sx1262_handle_t *handle, hal_spi_t *spi, uint16_t cs,
     (void)hal_gpio_write(reset, HAL_GPIO_LOW); ros_sleep_ms(1U);   /* 硬复位 */
     (void)hal_gpio_write(reset, HAL_GPIO_HIGH); ros_sleep_ms(10U);
     if (sx1262_wait_busy(handle) != HAL_OK) {
-        LOG_E("sx1262", "reset failed"); return (int)HAL_NOT_FOUND;
+        LOG_ERROR("sx1262", "reset failed"); return (int)HAL_NOT_FOUND;
     }
     handle->initialized = true;
     p[0] = SX126X_REGULATOR_DC_DC;
@@ -270,7 +270,7 @@ int sx1262_init_variant(sx1262_handle_t *handle, hal_spi_t *spi, uint16_t cs,
     if (sx1262_rd(handle, SX126X_GET_PACKET_TYPE, p, 1U) != HAL_OK ||
         p[0] != SX126X_PACKET_TYPE_LORA) {
         handle->initialized = false;
-        LOG_E("sx1262", "device not responding");
+        LOG_ERROR("sx1262", "device not responding");
         return (int)HAL_NOT_FOUND;
     }
     /* PA：dutyCycle=0x04, hpMax=0x07, deviceSel=0x00(SX1262), paLut=0x01 */
@@ -290,7 +290,7 @@ int sx1262_init_variant(sx1262_handle_t *handle, hal_spi_t *spi, uint16_t cs,
         handle->initialized = false;
         return (int)HAL_IO_ERROR;
     }
-    LOG_I("sx1262", "ok, variant=%d, %u Hz", (int)variant, (unsigned)handle->frequency_hz);
+    LOG_INFO("sx1262", "ok, variant=%d, %u Hz", (int)variant, (unsigned)handle->frequency_hz);
     return HAL_OK;
 }
 

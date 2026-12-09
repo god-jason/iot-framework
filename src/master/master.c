@@ -173,31 +173,41 @@ static int publish_payload(const char *suffix, const char *payload,
  * 下行
  * ==========================================================================*/
 
-static master_cmd_t suffix_to_cmd(const char *suffix)
+static master_cmd_e suffix_to_cmd(const char *suffix)
 {
     uint32_t i;
 
     for (i = 0U; i < (uint32_t)(sizeof(k_down_suffix) / sizeof(k_down_suffix[0]));
          i++) {
         if (strcmp(suffix, k_down_suffix[i]) == 0) {
-            return (master_cmd_t)i;
+            return (master_cmd_e)i;
         }
     }
     return MASTER_CMD_UNKNOWN;
 }
 
-static master_topic_cb s_fallback;
-static void *s_fallback_user;
-
-/* 兜底回调：应用未注册的主题交给它（网关等组件级订阅者使用） */
-void master_set_fallback(master_topic_cb cb, void *user)
+/*
+ * 合并非 NULL 的回调项：组件（网关）与应用的注册互不覆盖空槽位。
+ * 需要在 master_init() 之后注册也可安全调用（不重置连接状态）。
+ */
+void master_set_callbacks(const master_callbacks_t *cbs)
 {
-    s_fallback = cb;
-    s_fallback_user = user;
+    if (cbs == NULL) {
+        return;
+    }
+    if (cbs->property_set != NULL)  s_m.cbs.property_set = cbs->property_set;
+    if (cbs->property_get != NULL)  s_m.cbs.property_get = cbs->property_get;
+    if (cbs->service_call != NULL)  s_m.cbs.service_call = cbs->service_call;
+    if (cbs->setting_set != NULL)   s_m.cbs.setting_set = cbs->setting_set;
+    if (cbs->setting_get != NULL)   s_m.cbs.setting_get = cbs->setting_get;
+    if (cbs->database_sync != NULL) s_m.cbs.database_sync = cbs->database_sync;
+    if (cbs->database_load != NULL) s_m.cbs.database_load = cbs->database_load;
+    if (cbs->unknown != NULL)       s_m.cbs.unknown = cbs->unknown;
+    if (cbs->user != NULL)          s_m.cbs.user = cbs->user;
 }
 
 static master_topic_cb pick_callback(const master_callbacks_t *cbs,
-                                     master_cmd_t cmd)
+                                     master_cmd_e cmd)
 {
     if (cbs == NULL) {
         return NULL;
@@ -216,7 +226,7 @@ static master_topic_cb pick_callback(const master_callbacks_t *cbs,
 
 static void dispatch(const char *topic, const uint8_t *payload, uint32_t len)
 {
-    master_cmd_t cmd;
+    master_cmd_e cmd;
     master_topic_cb cb;
     char raw[MASTER_PAYLOAD_MAX];
     var_t doc;
@@ -233,7 +243,7 @@ static void dispatch(const char *topic, const uint8_t *payload, uint32_t len)
     }
     if (len >= sizeof(raw)) {
         /* 超长报文截断后必然不是合法 JSON，直接丢弃并计数，不要假装解析 */
-        LOG_W("master", "payload too long: %u >= %u",
+        LOG_WARN("master", "payload too long: %u >= %u",
               (unsigned)len, (unsigned)sizeof(raw));
         return;
     }
@@ -253,8 +263,6 @@ static void dispatch(const char *topic, const uint8_t *payload, uint32_t len)
     cb = pick_callback(&s_m.cbs, cmd);
     if (cb != NULL) {
         cb(cmd, topic, &doc, s_m.cbs.user);
-    } else if (s_fallback != NULL) {
-        s_fallback(cmd, topic, &doc, s_fallback_user);
     } else if (cmd != MASTER_CMD_UNKNOWN) {
         (void)master_reply(topic, &doc, 1, "success", NULL);
     }
@@ -278,12 +286,9 @@ int master_init(const master_callbacks_t *cbs)
     s_m.inited = false;
     s_m.online = false;
 
-    /* 配置类型由应用用 CFG_REGISTER(MASTER_CFG_KEY, ...) 注册 */
-    if (cbs != NULL) {
-        s_m.cbs = *cbs;
-    } else {
-        memset(&s_m.cbs, 0, sizeof(s_m.cbs));
-    }
+    /* 配置类型由应用用 CFG_REGISTER(MASTER_CFG_KEY, ...) 注册；
+     * cbs 为 NULL 时保留组件（网关）已注册的回调。 */
+    master_set_callbacks(cbs);
     s_m.next_seq = 0U;
     s_m.last_attempt = 0U;
     s_m.retry_ms = MASTER_RETRY_MIN_MS;
@@ -470,11 +475,11 @@ void master_tick(void)
             }
             s_m.retry_ms = retry;
             s_m.last_attempt = ros_tick_get();
-            LOG_W("master", "connect failed (%d), retry in %u ms", rc,
+            LOG_WARN("master", "connect failed (%d), retry in %u ms", rc,
                   (unsigned)retry);
             return;
         }
-        LOG_I("master", "online: %s:%u id=%s", s_m.host, (unsigned)s_m.port,
+        LOG_INFO("master", "online: %s:%u id=%s", s_m.host, (unsigned)s_m.port,
               s_m.device_id);
     }
 
@@ -484,7 +489,7 @@ void master_tick(void)
             s_m.online = false;
             s_m.retry_ms = MASTER_RETRY_MIN_MS;
             s_m.last_attempt = ros_tick_get();
-            LOG_W("master", "offline (%d), retry in %u ms", rc,
+            LOG_WARN("master", "offline (%d), retry in %u ms", rc,
                   (unsigned)MASTER_RETRY_MIN_MS);
             return;
         }

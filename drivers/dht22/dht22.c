@@ -133,7 +133,7 @@ int dht22_read_raw(dht22_handle_t *handle, uint8_t frame[5])
     hal_irq_enable();
 
     if (ret != HAL_OK) {
-        LOG_E("dht22", "frame error: %d", ret);
+        LOG_ERROR("dht22", "frame error: %d", ret);
         return ret;
     }
     handle->last_read_ms = now;
@@ -156,15 +156,15 @@ int dht22_init(dht22_handle_t *handle, uint16_t pin)
     /* 空闲态：输入 + 上拉，总线应由上拉电阻保持高电平 */
     ret = dht22_mode(handle, HAL_GPIO_MODE_INPUT);
     if (ret != HAL_OK) {
-        LOG_E("dht22", "gpio init failed: %d", ret);
+        LOG_ERROR("dht22", "gpio init failed: %d", ret);
         return ret;
     }
     handle->initialized = true;
 
     if (dht22_line(handle) != 1) {
-        LOG_W("dht22", "bus idle low, check pull-up");
+        LOG_WARN("dht22", "bus idle low, check pull-up");
     }
-    LOG_I("dht22", "init ok, pin %u", (unsigned int)pin);
+    LOG_INFO("dht22", "init ok, pin %u", (unsigned int)pin);
     return HAL_OK;
 }
 
@@ -204,7 +204,7 @@ int dht22_read(dht22_handle_t *handle, float *temperature, float *humidity)
     sum = (uint8_t)(frame[DHT22_IDX_HUMI_MSB] + frame[DHT22_IDX_HUMI_LSB] +
                     frame[DHT22_IDX_TEMP_MSB] + frame[DHT22_IDX_TEMP_LSB]);
     if (sum != frame[DHT22_IDX_CHECKSUM]) {
-        LOG_E("dht22", "checksum fail 0x%02X != 0x%02X",
+        LOG_ERROR("dht22", "checksum fail 0x%02X != 0x%02X",
               (unsigned int)sum, (unsigned int)frame[DHT22_IDX_CHECKSUM]);
         return (int)HAL_CRC_ERROR;
     }

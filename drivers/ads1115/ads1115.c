@@ -71,7 +71,7 @@ int ads1115_init(ads1115_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     }
 
     if (hal_i2c_dev_probe(&handle->i2c) != HAL_OK) {
-        LOG_E("ads1115", "probe failed at 0x%02X", handle->i2c.address);
+        LOG_ERROR("ads1115", "probe failed at 0x%02X", handle->i2c.address);
         return (int)HAL_NOT_FOUND;
     }
 
@@ -98,12 +98,12 @@ int ads1115_init(ads1115_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
         return (int)HAL_NOT_FOUND;
     }
     if ((readback & (uint16_t)~ADS1115_CFG_OS) != (written & (uint16_t)~ADS1115_CFG_OS)) {
-        LOG_E("ads1115", "config readback mismatch: 0x%04X", (unsigned)readback);
+        LOG_ERROR("ads1115", "config readback mismatch: 0x%04X", (unsigned)readback);
         return (int)HAL_NOT_FOUND;
     }
 
     handle->initialized = true;
-    LOG_I("ads1115", "init ok at 0x%02X", handle->i2c.address);
+    LOG_INFO("ads1115", "init ok at 0x%02X", handle->i2c.address);
     return HAL_OK;
 }
 
@@ -164,7 +164,7 @@ int ads1115_read_raw(ads1115_handle_t *handle, ads1115_mux_e mux, int16_t *raw)
             break;   /* 转换完成，OS 自动置 1 */
         }
         if ((uint32_t)(hal_tick_get() - start) > timeout_ms) {
-            LOG_E("ads1115", "conversion timeout");
+            LOG_ERROR("ads1115", "conversion timeout");
             return (int)HAL_TIMEOUT;
         }
         ros_sleep_ms(1U);

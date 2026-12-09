@@ -52,7 +52,7 @@ static int mpu9250_mag_init(mpu9250_handle_t *handle)
     uint8_t wia = 0U, asa[AK8963_ASA_COUNT], value, i;
     handle->mag_present = false;
     if (hal_i2c_dev_read_reg(&handle->mag, AK8963_REG_WIA, &wia, 1U) != HAL_OK || wia != AK8963_WIA_VALUE) {
-        LOG_W("mpu9250", "ak8963 not found, wia=0x%02X", wia);
+        LOG_WARN("mpu9250", "ak8963 not found, wia=0x%02X", wia);
         return HAL_OK;
     }
     value = AK8963_CNTL2_SOFT_RESET;
@@ -73,7 +73,7 @@ static int mpu9250_mag_init(mpu9250_handle_t *handle)
     if (hal_i2c_dev_write_reg(&handle->mag, AK8963_REG_CNTL1, &value, 1U) != HAL_OK) { return (int)HAL_IO_ERROR; }
     ros_sleep_ms(MPU9250_MAG_START_DELAY_MS);
     handle->mag_present = true;
-    LOG_I("mpu9250", "ak8963 ready");
+    LOG_INFO("mpu9250", "ak8963 ready");
     return HAL_OK;
 }
 
@@ -119,7 +119,7 @@ int mpu9250_init(mpu9250_handle_t *handle, hal_i2c_t *i2c, hal_spi_t *spi,
     /* WHO_AM_I 在位校验 */
     if (mpu9250_bus_read(handle, MPU9250_REG_WHO_AM_I, &id, 1U) != HAL_OK) { return (int)HAL_IO_ERROR; }
     if (id != MPU9250_WHO_AM_I_VALUE) {
-        LOG_E("mpu9250", "who_am_i 0x%02X mismatch", id);
+        LOG_ERROR("mpu9250", "who_am_i 0x%02X mismatch", id);
         return (int)HAL_NOT_FOUND;
     }
     if (handle->use_spi && mpu9250_write(handle, MPU9250_REG_USER_CTRL, MPU9250_USER_I2C_IF_DIS) != HAL_OK) {
@@ -142,7 +142,7 @@ int mpu9250_init(mpu9250_handle_t *handle, hal_i2c_t *i2c, hal_spi_t *spi,
         (check & MPU9250_GYRO_FS_MASK) != (uint8_t)((uint8_t)gyro_range << MPU9250_GYRO_FS_SHIFT) ||
         mpu9250_bus_read(handle, MPU9250_REG_ACCEL_CONFIG, &check, 1U) != HAL_OK ||
         (check & MPU9250_ACCEL_FS_MASK) != (uint8_t)((uint8_t)accel_range << MPU9250_ACCEL_FS_SHIFT)) {
-        LOG_E("mpu9250", "range readback failed");
+        LOG_ERROR("mpu9250", "range readback failed");
         return (int)HAL_HW_ERROR;
     }
     if (mpu9250_set_sample_rate(handle, 100U) != HAL_OK ||
@@ -153,10 +153,10 @@ int mpu9250_init(mpu9250_handle_t *handle, hal_i2c_t *i2c, hal_spi_t *spi,
         /* 旁路使能，使 AK8963 可直接被主机寻址 */
         if (mpu9250_write(handle, MPU9250_REG_INT_PIN_CFG, bypass) != HAL_OK) { return (int)HAL_IO_ERROR; }
         ros_sleep_ms(1U);
-        if (mpu9250_mag_init(handle) != HAL_OK) { LOG_W("mpu9250", "ak8963 init failed"); }
+        if (mpu9250_mag_init(handle) != HAL_OK) { LOG_WARN("mpu9250", "ak8963 init failed"); }
     }
     handle->initialized = true;
-    LOG_I("mpu9250", "init ok bus=%s mag=%d", handle->use_spi ? "spi" : "i2c", handle->mag_present ? 1 : 0);
+    LOG_INFO("mpu9250", "init ok bus=%s mag=%d", handle->use_spi ? "spi" : "i2c", handle->mag_present ? 1 : 0);
     return HAL_OK;
 }
 
@@ -195,7 +195,7 @@ int mpu9250_read_raw(mpu9250_handle_t *handle, int16_t accel[3], int16_t gyro[3]
     if (temperature_raw != NULL) { *temperature_raw = hal_be16(&d[6]); }
     /* 全 0 数据说明总线读回无效（器件掉电或悬空） */
     if (accel[0] == 0 && accel[1] == 0 && accel[2] == 0 && gyro[0] == 0 && gyro[1] == 0 && gyro[2] == 0) {
-        LOG_W("mpu9250", "all-zero data");
+        LOG_WARN("mpu9250", "all-zero data");
         return (int)HAL_HW_ERROR;
     }
     return HAL_OK;
@@ -217,7 +217,7 @@ int mpu9250_read_mag_raw(mpu9250_handle_t *handle, int16_t mag[3])
     if (hal_i2c_dev_read_reg(&handle->mag, AK8963_REG_ST1, d, sizeof(d)) != HAL_OK) { return (int)HAL_IO_ERROR; }
     /* ST2 bit3 HOFL：磁场溢出，数据不可信 */
     if ((d[7] & AK8963_ST2_HOFL) != 0U) {
-        LOG_W("mpu9250", "ak8963 overflow");
+        LOG_WARN("mpu9250", "ak8963 overflow");
         return (int)HAL_OVERFLOW;
     }
     mag[0] = hal_le16(&d[1]);

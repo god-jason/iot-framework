@@ -134,7 +134,7 @@ int tm1637_init(tm1637_handle_t *handle, const tm1637_config_t *config)
     if (tm1637_start(handle) != HAL_OK ||
         tm1637_write_byte(handle, TM1637_CMD_DATA_AUTO) != HAL_OK ||
         tm1637_stop(handle) != HAL_OK) {
-        LOG_E("tm1637", "init sequence failed");
+        LOG_ERROR("tm1637", "init sequence failed");
         return (int)HAL_IO_ERROR;
     }
     if (tm1637_start(handle) != HAL_OK ||
@@ -152,7 +152,7 @@ int tm1637_init(tm1637_handle_t *handle, const tm1637_config_t *config)
     }
 
     handle->initialized = true;
-    LOG_I("tm1637", "init ok, digits=%u", (unsigned)config->digits);
+    LOG_INFO("tm1637", "init ok, digits=%u", (unsigned)config->digits);
     return HAL_OK;
 }
 

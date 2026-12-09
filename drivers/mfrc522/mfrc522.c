@@ -258,7 +258,7 @@ int mfrc522_init(mfrc522_handle_t *handle, hal_spi_t *spi,
         return (int)HAL_IO_ERROR;
     }
     if (version == 0x00U || version == 0xFFU) {
-        LOG_E("mfrc522", "not found (version=0x%02X)", version);
+        LOG_ERROR("mfrc522", "not found (version=0x%02X)", version);
         return (int)HAL_NOT_FOUND;
     }
     handle->version = version;
@@ -274,7 +274,7 @@ int mfrc522_init(mfrc522_handle_t *handle, hal_spi_t *spi,
         handle->initialized = false;
         return (int)HAL_IO_ERROR;
     }
-    LOG_I("mfrc522", "init ok, version=0x%02X", version);
+    LOG_INFO("mfrc522", "init ok, version=0x%02X", version);
     return HAL_OK;
 }
 

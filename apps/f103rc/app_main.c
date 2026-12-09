@@ -93,7 +93,7 @@ static void app_modbus_init(void)
     modbus_reg_range_t range = {0};
 
     if (modbus_server_default_init() != 0) {
-        LOG_E("modbus", "rtu server init failed");
+        LOG_ERROR("modbus", "rtu server init failed");
         return;
     }
     srv = modbus_server_default_instance();
@@ -108,11 +108,11 @@ static void app_modbus_init(void)
     range.read_cb = config_modbus_read_regs;
     range.write_cb = config_modbus_write_regs;
     if (modbus_server_register_range(srv, &range) != 0) {
-        LOG_E("modbus", "register cfg range failed");
+        LOG_ERROR("modbus", "register cfg range failed");
         return;
     }
 
-    LOG_I("modbus", "rtu slave running (uart%u addr=%u)",
+    LOG_INFO("modbus", "rtu slave running (uart%u addr=%u)",
           (unsigned)modbus_server_default_config()->uart,
           (unsigned)modbus_server_address(srv));
 }
@@ -153,7 +153,7 @@ void app_main(void *arg)
     /* ML307：与 f407ve 相同的初始化方式（AT 引擎 + PDP），失败只跑本地功能 */
     ml307_set_uart(app_uart_ml307());
     if (ml307_ensure() != 0) {
-        LOG_W("master", "4G link not ready, platform disabled");
+        LOG_WARN("master", "4G link not ready, platform disabled");
     } else {
         (void)master_init(NULL);        /* 首连与重连都在 master_tick 内 */
     }

@@ -146,7 +146,7 @@ int bme280_init(bme280_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
         return (int)HAL_IO_ERROR;
     }
     if (chip_id != BME280_CHIP_ID) {
-        LOG_E("bme280", "chip id mismatch: 0x%02X", chip_id);
+        LOG_ERROR("bme280", "chip id mismatch: 0x%02X", chip_id);
         return (int)HAL_NOT_FOUND;
     }
 
@@ -155,11 +155,11 @@ int bme280_init(bme280_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     ros_sleep_ms(BME280_RESET_DELAY_MS);
 
     if (bme280_read_calib(handle) != HAL_OK) {
-        LOG_E("bme280", "read calibration failed");
+        LOG_ERROR("bme280", "read calibration failed");
         return (int)HAL_IO_ERROR;
     }
     if (handle->calib.t1 == 0U || handle->calib.p1 == 0U) {
-        LOG_E("bme280", "invalid calibration data");
+        LOG_ERROR("bme280", "invalid calibration data");
         return (int)HAL_INVALID_PARAM;
     }
 
@@ -178,7 +178,7 @@ int bme280_init(bme280_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     }
 
     handle->initialized = true;
-    LOG_I("bme280", "init ok at 0x%02X", handle->i2c.address);
+    LOG_INFO("bme280", "init ok at 0x%02X", handle->i2c.address);
     return HAL_OK;
 }
 
@@ -265,7 +265,7 @@ int bme280_read(bme280_handle_t *handle, bme280_data_t *data)
     humidity = bme280_compensate_humidity(handle, adc_h);
 
     if (pressure < BME280_PRESSURE_MIN_PA || pressure > BME280_PRESSURE_MAX_PA) {
-        LOG_W("bme280", "pressure out of range: %lu Pa", (unsigned long)pressure);
+        LOG_WARN("bme280", "pressure out of range: %lu Pa", (unsigned long)pressure);
         return (int)HAL_ERROR;
     }
 

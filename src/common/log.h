@@ -5,7 +5,8 @@
  * 轻量日志宏。
  *
  * 设计：
- *   - 对外只有 LOG_D/LOG_I/LOG_W/LOG_E/LOG_F/LOG_EF 与 LOG_HEXDUMP 宏；
+ *   - 对外只有 LOG_DEBUG/LOG_INFO/LOG_WARN/LOG_ERROR/LOG_FATAL
+ *     （短别名 LOG_D/LOG_I/LOG_W/LOG_E/LOG_F/LOG_EF）与 LOG_HEXDUMP 宏；
  *   - tag 必须是字符串字面量（或字符串宏），在编译期拼接到格式串；
  *   - 运行期等级保存在 g_log_level，默认 LOG_LEVEL_INFO，
  *     可用 log_set_level()/log_get_level() 宏读写；
@@ -48,37 +49,44 @@ void log_printf(const char *fmt, ...);
         log_printf("[" level "][" tag "] " __VA_ARGS__);   \
     } while (0)
 
-#define LOG_D(tag, ...)                                \
+#define LOG_DEBUG(tag, ...)                            \
     do {                                               \
         if (g_log_level <= LOG_LEVEL_DEBUG) {          \
             LOG_OUTPUT("D", tag, __VA_ARGS__);         \
         }                                              \
     } while (0)
-#define LOG_I(tag, ...)                                \
+#define LOG_INFO(tag, ...)                             \
     do {                                               \
         if (g_log_level <= LOG_LEVEL_INFO) {           \
             LOG_OUTPUT("I", tag, __VA_ARGS__);         \
         }                                              \
     } while (0)
-#define LOG_W(tag, ...)                                \
+#define LOG_WARN(tag, ...)                             \
     do {                                               \
         if (g_log_level <= LOG_LEVEL_WARN) {           \
             LOG_OUTPUT("W", tag, __VA_ARGS__);         \
         }                                              \
     } while (0)
-#define LOG_E(tag, ...)                                \
+#define LOG_ERROR(tag, ...)                            \
     do {                                               \
         if (g_log_level <= LOG_LEVEL_ERROR) {          \
             LOG_OUTPUT("E", tag, __VA_ARGS__);         \
         }                                              \
     } while (0)
-#define LOG_F(tag, ...)                                \
+#define LOG_FATAL(tag, ...)                            \
     do {                                               \
         if (g_log_level <= LOG_LEVEL_FATAL) {          \
             LOG_OUTPUT("F", tag, __VA_ARGS__);         \
         }                                              \
     } while (0)
-#define LOG_EF(tag, ...) LOG_F(tag, __VA_ARGS__)
+
+/* 短别名：LOG_D/LOG_I/LOG_W/LOG_E/LOG_F/LOG_EF → 全称宏 */
+#define LOG_D  LOG_DEBUG
+#define LOG_I  LOG_INFO
+#define LOG_W  LOG_WARN
+#define LOG_E  LOG_ERROR
+#define LOG_F  LOG_FATAL
+#define LOG_EF LOG_FATAL
 
 /* 运行期等级控制（宏形式，直接读写全局变量） */
 #define log_set_level(level) (g_log_level = (level))

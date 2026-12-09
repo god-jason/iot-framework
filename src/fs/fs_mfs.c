@@ -398,13 +398,13 @@ int fs_mfs_init(const fs_mfs_cfg_t *cfg)
     spi_cfg.data_bits = 8U;
     rc = hal_spi_init(&s_spi, &spi_cfg);
     if (rc != HAL_OK) {
-        LOG_E("fs", "spi init failed: %d", rc);
+        LOG_ERROR("fs", "spi init failed: %d", rc);
         return -1;
     }
 
     rc = w25qxx_init(&s_flash, &s_spi, (uint16_t)cs_pin);
     if (rc != HAL_OK) {
-        LOG_E("fs", "spi flash init failed: %d", rc);
+        LOG_ERROR("fs", "spi flash init failed: %d", rc);
         return -1;
     }
 
@@ -415,7 +415,7 @@ int fs_mfs_init(const fs_mfs_cfg_t *cfg)
     }
     part_size = (part_size / sector) * sector;
     if (part_size < 3u * sector) {
-        LOG_E("fs", "spi flash capacity invalid");
+        LOG_ERROR("fs", "spi flash capacity invalid");
         return -1;
     }
 
@@ -444,22 +444,22 @@ int fs_mfs_init(const fs_mfs_cfg_t *cfg)
 
     rc = (mfs_init(&s_mfs.fs, &s_mfs.dev, &s_mfs.cfg));
     if (rc != FS_OK) {
-        LOG_E("fs", "mfs init failed: %d", rc);
+        LOG_ERROR("fs", "mfs init failed: %d", rc);
         return -1;
     }
 
     rc = fs_mount(s_mfs.mount, &s_mfs_ops, &s_mfs);
     if (rc != FS_OK) {
-        LOG_E("fs", "mount '%s' failed: %d", s_mfs.mount, rc);
+        LOG_ERROR("fs", "mount '%s' failed: %d", s_mfs.mount, rc);
         return -1;
     }
 
     if (fs_statfs(s_mfs.mount, &stat) == FS_OK) {
-        LOG_I("fs", "%s mounted: %u KB free / %u KB", s_mfs.mount,
+        LOG_INFO("fs", "%s mounted: %u KB free / %u KB", s_mfs.mount,
               (unsigned)(stat.free_bytes / 1024U),
               (unsigned)(stat.total_bytes / 1024U));
     } else {
-        LOG_I("fs", "%s mounted", s_mfs.mount);
+        LOG_INFO("fs", "%s mounted", s_mfs.mount);
     }
 
     s_ready = 1u;

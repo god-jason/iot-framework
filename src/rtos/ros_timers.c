@@ -40,7 +40,7 @@ static int ros_timer_task_ensure(void)
     }
     if (ros_in_isr()) {
         /* 中断里无法构造任务上下文，要求定时器在任务上下文中启动 */
-        LOG_E(ROS_TAG, "timer_start: cannot create timer task in ISR");
+        LOG_ERROR(ROS_TAG, "timer_start: cannot create timer task in ISR");
         return ROS_FORBIDDEN_IN_ISR;
     }
 
@@ -137,7 +137,7 @@ int ros_timer_init(ros_timer_t *timer, const char *name,
                               uint32_t period_ms, bool periodic)
 {
     if (timer == NULL || cb == NULL || period_ms == 0U) {
-        LOG_E(ROS_TAG, "timer_init: invalid param");
+        LOG_ERROR(ROS_TAG, "timer_init: invalid param");
         return ROS_INVALID_PARAM;
     }
 
@@ -152,7 +152,7 @@ int ros_timer_init(ros_timer_t *timer, const char *name,
     list_node_init(&timer->node);
     list_node_init(&timer->pending_node);
 
-    LOG_D(ROS_TAG, "timer init: %s period=%u periodic=%d",
+    LOG_DEBUG(ROS_TAG, "timer init: %s period=%u periodic=%d",
               name != NULL ? name : "?", (unsigned)period_ms, (int)periodic);
     return ROS_OK;
 }
@@ -168,7 +168,7 @@ int ros_timer_start(ros_timer_t *timer, uint32_t period_ms)
 #endif
 
     if (!ROS_OBJ_VALID(timer) || period_ms == 0U) {
-        LOG_E(ROS_TAG, "timer_start: invalid param");
+        LOG_ERROR(ROS_TAG, "timer_start: invalid param");
         return ROS_INVALID_PARAM;
     }
 
@@ -198,7 +198,7 @@ int ros_timer_start(ros_timer_t *timer, uint32_t period_ms)
     timer->running = true;
     ros_port_critical_exit();
 
-    LOG_D(ROS_TAG, "timer start: %s period=%u",
+    LOG_DEBUG(ROS_TAG, "timer start: %s period=%u",
               timer->name != NULL ? timer->name : "?", (unsigned)period_ms);
     return ROS_OK;
 }
@@ -207,7 +207,7 @@ int ros_timer_start(ros_timer_t *timer, uint32_t period_ms)
 int ros_timer_stop(ros_timer_t *timer)
 {
     if (!ROS_OBJ_VALID(timer)) {
-        LOG_E(ROS_TAG, "timer_stop: invalid timer");
+        LOG_ERROR(ROS_TAG, "timer_stop: invalid timer");
         return ROS_INVALID_PARAM;
     }
 
@@ -225,7 +225,7 @@ int ros_timer_stop(ros_timer_t *timer)
 #endif
     ros_port_critical_exit();
 
-    LOG_D(ROS_TAG, "timer stop: %s",
+    LOG_DEBUG(ROS_TAG, "timer stop: %s",
               timer->name != NULL ? timer->name : "?");
     return ROS_OK;
 }
@@ -291,7 +291,7 @@ void ros_timer_tick(uint32_t now)
 
         ROS_TRACE_OBJ(ROS_EVT_TIMER_FIRE, (uint32_t)(uintptr_t)timer,
                       timer->periodic ? 1U : 0U);
-        LOG_D(ROS_TAG, "timer fire: %s deadline=%u",
+        LOG_DEBUG(ROS_TAG, "timer fire: %s deadline=%u",
                   timer->name != NULL ? timer->name : "?", (unsigned)now);
 
 #if !ROS_USE_TIMER_TASK
@@ -316,7 +316,7 @@ ros_timer_t *ros_timer_create(const char *name, ros_timer_cb_t cb, void *arg,
     ros_timer_t *timer = (ros_timer_t *)ros_mem_calloc(1U, sizeof(*timer));
 
     if (timer == NULL) {
-        LOG_E(ROS_TAG, "timer_create: no memory");
+        LOG_ERROR(ROS_TAG, "timer_create: no memory");
         return NULL;
     }
     if (ros_timer_init(timer, name, cb, arg, period_ms, periodic) != ROS_OK) {

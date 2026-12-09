@@ -23,7 +23,7 @@ int adxl345_init(adxl345_handle_t *handle, hal_i2c_t *i2c,
         return (int)HAL_IO_ERROR;
     }
     if (devid != ADXL345_DEVID_VALUE) {
-        LOG_E("adxl345", "devid mismatch: 0x%02X", devid);
+        LOG_ERROR("adxl345", "devid mismatch: 0x%02X", devid);
         return (int)HAL_NOT_FOUND;
     }
 
@@ -44,7 +44,7 @@ int adxl345_init(adxl345_handle_t *handle, hal_i2c_t *i2c,
     }
 
     handle->initialized = true;
-    LOG_I("adxl345", "init ok at 0x%02X, range=%d", handle->i2c.address, (int)range);
+    LOG_INFO("adxl345", "init ok at 0x%02X, range=%d", handle->i2c.address, (int)range);
     return HAL_OK;
 }
 

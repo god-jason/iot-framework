@@ -114,7 +114,7 @@ int ros_port_stack_init(ros_task_t *task)
                                   fiber_proc, (LPVOID)task);
 
         if (fiber == NULL) {
-            LOG_E(ROS_TAG, "CreateFiber failed, stack_size=%u",
+            LOG_ERROR(ROS_TAG, "CreateFiber failed, stack_size=%u",
                       (unsigned)task->stack_size);
             return ROS_NO_MEMORY;
         }
@@ -133,13 +133,13 @@ int ros_port_stack_init(ros_task_t *task)
             }
         }
         if (slot == NULL) {
-            LOG_E(ROS_TAG, "ucontext pool exhausted (max %d tasks)",
+            LOG_ERROR(ROS_TAG, "ucontext pool exhausted (max %d tasks)",
                       ROS_PC_MAX_CONTEXTS);
             return ROS_NO_MEMORY;
         }
 
         if (getcontext(&slot->ctx) != 0) {
-            LOG_E(ROS_TAG, "getcontext failed");
+            LOG_ERROR(ROS_TAG, "getcontext failed");
             return ROS_NO_MEMORY;
         }
 

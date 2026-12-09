@@ -76,21 +76,21 @@ int ina226_init(ina226_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     handle->initialized = false;
 
     if (hal_i2c_dev_probe(&handle->i2c) != HAL_OK) {
-        LOG_E(INA226_TAG, "probe failed at 0x%02X", handle->i2c.address);
+        LOG_ERROR(INA226_TAG, "probe failed at 0x%02X", handle->i2c.address);
         return (int)HAL_NOT_FOUND;
     }
     if (ina226_read_reg16(handle, INA226_REG_DIE_ID, &id) != HAL_OK) {
         return (int)HAL_IO_ERROR;
     }
     if (id != INA226_DIE_ID_VALUE) {
-        LOG_E(INA226_TAG, "die id mismatch: 0x%04X", (unsigned)id);
+        LOG_ERROR(INA226_TAG, "die id mismatch: 0x%04X", (unsigned)id);
         return (int)HAL_NOT_FOUND;
     }
     if (ina226_read_reg16(handle, INA226_REG_MANUFACTURER_ID, &manuf) != HAL_OK) {
         return (int)HAL_IO_ERROR;
     }
     if (manuf != INA226_MANUFACTURER_ID_VALUE) {
-        LOG_E(INA226_TAG, "manufacturer id mismatch: 0x%04X", (unsigned)manuf);
+        LOG_ERROR(INA226_TAG, "manufacturer id mismatch: 0x%04X", (unsigned)manuf);
         return (int)HAL_NOT_FOUND;
     }
 
@@ -104,7 +104,7 @@ int ina226_init(ina226_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     ros_sleep_ms(2U);
 
     handle->initialized = true;
-    LOG_I(INA226_TAG, "init ok at 0x%02X, cal=%u",
+    LOG_INFO(INA226_TAG, "init ok at 0x%02X, cal=%u",
           handle->i2c.address, (unsigned)handle->calibration);
     return HAL_OK;
 }

@@ -57,7 +57,7 @@ int w25qxx_wait_busy(w25qxx_handle_t *handle, uint32_t timeout_ms)
             return HAL_OK;
         }
         if ((uint32_t)(hal_tick_get() - start) > timeout_ms) {
-            LOG_E("w25qxx", "busy timeout");
+            LOG_ERROR("w25qxx", "busy timeout");
             return (int)HAL_TIMEOUT;
         }
         ros_sleep_ms(1U);
@@ -115,7 +115,7 @@ int w25qxx_init(w25qxx_handle_t *handle, hal_spi_t *spi, uint16_t cs)
         return (int)HAL_IO_ERROR;
     }
     if (handle->id.manufacturer != 0xEFU) {
-        LOG_E("w25qxx", "unknown manufacturer 0x%02X", handle->id.manufacturer);
+        LOG_ERROR("w25qxx", "unknown manufacturer 0x%02X", handle->id.manufacturer);
         return (int)HAL_NOT_FOUND;
     }
 
@@ -123,7 +123,7 @@ int w25qxx_init(w25qxx_handle_t *handle, hal_spi_t *spi, uint16_t cs)
      * 超过 16MB（capacity_id > 0x18）的器件需要 4 字节地址模式，
      * 否则高位地址会被截断、边界检查反而放行非法访问。 */
     if (handle->id.capacity_id > 0x18U) {
-        LOG_E("w25qxx", "capacity_id 0x%02X needs 4-byte addressing (unsupported)",
+        LOG_ERROR("w25qxx", "capacity_id 0x%02X needs 4-byte addressing (unsupported)",
               handle->id.capacity_id);
         return (int)HAL_NOT_SUPPORTED;
     }
@@ -134,7 +134,7 @@ int w25qxx_init(w25qxx_handle_t *handle, hal_spi_t *spi, uint16_t cs)
     handle->initialized = true;
 
     (void)w25qxx_read_status(handle, &status);
-    LOG_I("w25qxx", "init ok: %02X %02X %02X, %u KB",
+    LOG_INFO("w25qxx", "init ok: %02X %02X %02X, %u KB",
           handle->id.manufacturer, handle->id.memory_type, handle->id.capacity_id,
           (unsigned)(handle->capacity / 1024U));
     return HAL_OK;

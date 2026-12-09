@@ -87,7 +87,7 @@ typedef enum {
     MASTER_CMD_DATABASE_SYNC,      /* 数据库同步 */
     MASTER_CMD_DATABASE_LOAD,      /* 数据库读取 */
     MASTER_CMD_UNKNOWN
-} master_cmd_t;
+} master_cmd_e;
 
 /* 连接参数已由 master_config.h 的 master_cfg_t 管理，此处不再重复定义 */
 
@@ -101,7 +101,7 @@ typedef enum {
  * 已知命令自动回复 {"id":..,"ret":1,"message":"success"}，未知主题
  * （如 xxx/response）直接忽略。msg 及其中的指针仅在回调期间有效。
  */
-typedef void (*master_topic_cb)(master_cmd_t cmd, const char *topic,
+typedef void (*master_topic_cb)(master_cmd_e cmd, const char *topic,
                                 const var_t *msg, void *user);
 
 typedef struct {
@@ -116,8 +116,14 @@ typedef struct {
     void *user;                      /* 透传给所有回调 */
 } master_callbacks_t;
 
-/* 初始化：保存下行回调（cbs 可为 NULL）；配置类型由应用 CFG_REGISTER */
+/*
+ * 初始化：合并下行回调（cbs 可为 NULL，NULL 表示保留已注册回调）；
+ * 配置类型由应用 CFG_REGISTER。
+ */
 int  master_init(const master_callbacks_t *cbs);
+
+/* 合并注册下行回调（不重置连接）：仅覆盖 cbs 中非 NULL 的项 */
+void master_set_callbacks(const master_callbacks_t *cbs);
 
 /* 读取配置（无记录时用默认值），建立连接并订阅全部下行主题 */
 int  master_start(void);
@@ -160,12 +166,6 @@ int  master_publish_suffix(const char *suffix, const char *payload,
  * 返回 0 成功；未连接或参数非法返回 -1。
  */
 int  master_publish_topic(const char *topic, const char *payload, uint32_t len);
-
-/*
- * 兜底回调：应用自己的回调为 NULL 时，才把下行消息交给 cb。
- * 供网关这类"组件级"订阅者挂载（应用回调优先），可重复调用覆盖。
- */
-void master_set_fallback(master_topic_cb cb, void *user);
 
 /* 上报：params 为 var 对象，可为 NULL（空对象） */
 int  master_report_property(const var_t *params);

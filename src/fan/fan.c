@@ -77,7 +77,7 @@ int fan_on(fan_t *fan)
     if (fan == NULL) {
         return -1;
     }
-    LOG_I("fan", "on");
+    LOG_INFO("fan", "on");
     return fan_set_speed(fan, 1000);
 }
 

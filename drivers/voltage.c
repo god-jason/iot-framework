@@ -44,7 +44,7 @@ int voltage_read(voltage_t *s, uint16_t *mv)
     }
     /* timeout=0 的语义是"不等待"，单次转换必然取不到结果 */
     if (hal_adc_read(&s_adc, s->adc_channel, &raw, HAL_ADC_TIMEOUT_DEFAULT) != HAL_OK) {
-        LOG_E("volt", "adc read fail");   /* adc read failed */
+        LOG_ERROR("volt", "adc read fail");   /* adc read failed */
         return -1;
     }
     f = filter_mean_update(&s->filter, (float)raw);

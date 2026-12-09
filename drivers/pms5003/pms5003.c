@@ -14,7 +14,7 @@ int pms5003_init(pms5003_handle_t *handle)
         return (int)HAL_INVALID_PARAM;
     }
     handle->initialized = true;
-    LOG_I("pms5003", "init ok");
+    LOG_INFO("pms5003", "init ok");
     return HAL_OK;
 }
 
@@ -42,13 +42,13 @@ int pms5003_parse(pms5003_handle_t *handle, const uint8_t *buffer, size_t length
         return (int)HAL_INVALID_PARAM;
     }
     if (buffer[0] != PMS5003_HEAD0 || buffer[1] != PMS5003_HEAD1) {
-        LOG_D("pms5003", "bad header");
+        LOG_DEBUG("pms5003", "bad header");
         return (int)HAL_CRC_ERROR;
     }
 
     frame_len = pms5003_u16(&buffer[2]);
     if (frame_len != PMS5003_PAYLOAD_LEN) {
-        LOG_D("pms5003", "unexpected length %u", (unsigned)frame_len);
+        LOG_DEBUG("pms5003", "unexpected length %u", (unsigned)frame_len);
         return (int)HAL_INVALID_PARAM;
     }
 
@@ -57,7 +57,7 @@ int pms5003_parse(pms5003_handle_t *handle, const uint8_t *buffer, size_t length
     }
     checksum = pms5003_u16(&buffer[PMS5003_CHECKSUM_INDEX]);
     if (sum != checksum) {
-        LOG_D("pms5003", "checksum mismatch: %u != %u", (unsigned)sum, (unsigned)checksum);
+        LOG_DEBUG("pms5003", "checksum mismatch: %u != %u", (unsigned)sum, (unsigned)checksum);
         return (int)HAL_CRC_ERROR;
     }
 

@@ -34,12 +34,12 @@ void ut_log(void)
 
     tf_begin("log/宏展开");
 
-    LOG_D("TST", "debug %d", 1);
-    LOG_I("TST", "info %s", "msg");
-    LOG_W("TST", "warn");
-    LOG_E("TST", "error");
-    LOG_F("TST", "fatal");
-    LOG_EF("TST", "fatal alias");
+    LOG_DEBUG("TST", "debug %d", 1);
+    LOG_INFO("TST", "info %s", "msg");
+    LOG_WARN("TST", "warn");
+    LOG_ERROR("TST", "error");
+    LOG_FATAL("TST", "fatal");
+    LOG_FATAL("TST", "fatal alias");
     TF_CHECK(1);
 
     tf_end();

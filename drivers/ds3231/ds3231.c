@@ -28,12 +28,12 @@ int ds3231_init(ds3231_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     ros_sleep_ms(DS3231_POWER_ON_DELAY_MS);
 
     if (hal_i2c_dev_probe(&handle->i2c) != HAL_OK) {
-        LOG_E("ds3231", "probe failed, addr=0x%02X", handle->i2c.address);
+        LOG_ERROR("ds3231", "probe failed, addr=0x%02X", handle->i2c.address);
         return (int)HAL_NOT_FOUND;
     }
 
     handle->initialized = true;
-    LOG_I("ds3231", "init ok");
+    LOG_INFO("ds3231", "init ok");
     return HAL_OK;
 }
 
@@ -101,7 +101,7 @@ int ds3231_set_time(ds3231_handle_t *handle, const ds3231_time_t *time)
     buf[6] = ds3231_bin_to_bcd((uint8_t)(time->year % 100U));
 
     if (hal_i2c_dev_write_reg(&handle->i2c, DS3231_REG_SECONDS, buf, sizeof(buf)) != HAL_OK) {
-        LOG_E("ds3231", "write time failed");
+        LOG_ERROR("ds3231", "write time failed");
         return (int)HAL_IO_ERROR;
     }
 

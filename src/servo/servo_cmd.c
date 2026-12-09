@@ -49,7 +49,7 @@ static int servo_cmd_handler(cmd_ctx_t *ctx, const char *args)
     servo = s_servos[id];
 
     if (argc < 2 || !cmd_arg_uint(argv[1], &angle)) {
-        LOG_I("servo", "servo[%u] angle=%u range=%u..%u", (unsigned)id,
+        LOG_INFO("servo", "servo[%u] angle=%u range=%u..%u", (unsigned)id,
               (unsigned)servo->angle, (unsigned)servo->min_angle,
               (unsigned)servo->max_angle);
         return 0;

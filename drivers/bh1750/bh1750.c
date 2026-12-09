@@ -38,7 +38,7 @@ int bh1750_init(bh1750_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     handle->initialized = false;
 
     if (hal_i2c_dev_probe(&handle->i2c) != HAL_OK) {
-        LOG_E("bh1750", "probe failed at 0x%02X", handle->i2c.address);
+        LOG_ERROR("bh1750", "probe failed at 0x%02X", handle->i2c.address);
         return (int)HAL_NOT_FOUND;
     }
 
@@ -54,7 +54,7 @@ int bh1750_init(bh1750_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     ros_sleep_ms(BH1750_MEASURE_DELAY_MS);
 
     handle->initialized = true;
-    LOG_I("bh1750", "init ok at 0x%02X", handle->i2c.address);
+    LOG_INFO("bh1750", "init ok at 0x%02X", handle->i2c.address);
     return HAL_OK;
 }
 

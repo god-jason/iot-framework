@@ -30,7 +30,7 @@ int mq135_init(mq135_handle_t *handle, uint16_t vc_mv, uint16_t rl_ohm)
     handle->r0_ohm = 0U;
     handle->ppm_scale = 0.0f;
     handle->initialized = true;
-    LOG_I("mq135", "init ok, vc=%umV rl=%uohm",
+    LOG_INFO("mq135", "init ok, vc=%umV rl=%uohm",
           (unsigned)handle->vc_mv, (unsigned)handle->rl_ohm);
     return HAL_OK;
 }
@@ -65,7 +65,7 @@ int mq135_calibrate_r0(mq135_handle_t *handle, uint16_t adc_mv, float clean_air_
     if (handle->r0_ohm == 0U) {
         return (int)HAL_INVALID_PARAM;
     }
-    LOG_I("mq135", "R0 calibrated: %luohm", (unsigned long)handle->r0_ohm);
+    LOG_INFO("mq135", "R0 calibrated: %luohm", (unsigned long)handle->r0_ohm);
     return HAL_OK;
 }
 
@@ -97,7 +97,7 @@ int mq135_read(mq135_handle_t *handle, uint16_t adc_mv, mq135_data_t *data)
     data->ppm_valid = false;
 
     if (adc_mv < MQ135_MIN_VALID_MV || adc_mv >= handle->vc_mv) {
-        LOG_W("mq135", "adc %umV out of range", (unsigned)adc_mv);
+        LOG_WARN("mq135", "adc %umV out of range", (unsigned)adc_mv);
         return (int)HAL_INVALID_PARAM;
     }
     data->rs_ohm = mq135_rs_from_mv(adc_mv, handle->vc_mv, handle->rl_ohm);

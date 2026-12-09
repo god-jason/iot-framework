@@ -53,6 +53,6 @@ int led_toggle(led_t *led)
     if (led == NULL) {
         return -1;
     }
-    LOG_I("led", "toggle");   /* toggle led */
+    LOG_INFO("led", "toggle");   /* toggle led */
     return (led->state) ? led_off(led) : led_on(led);
 }
