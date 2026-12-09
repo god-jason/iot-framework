@@ -32,6 +32,10 @@ static int mem_write(stream_t *st, const void *p, uint32_t n)
 
 /* ============================== 用例 ============================== */
 
+/*
+ * 构造一份包含对象/数组/字符串转义/布尔/null/整型/浮点/嵌套的文档，
+ * 供输出用例复用；不检查返回值，错误由调用方通过 deinit 统一暴露。
+ */
 static void build_doc(json_out_t *o)
 {
     json_out_object_begin(o);
@@ -58,6 +62,10 @@ static void build_doc(json_out_t *o)
     json_out_object_end(o);
 }
 
+/*
+ * 完整文档输出：验证紧凑格式、逗号/冒号自动插入、字符串内引号转义、
+ * 浮点定点表示以及数组嵌套结构逐字节一致。
+ */
 static void test_out(void)
 {
     static const char expect[] =
@@ -80,6 +88,12 @@ static void test_out(void)
     tf_end();
 }
 
+/*
+ * 误用路径：重复根值、键写在非对象/数组内、对象漏键直接写值、
+ * 类型不匹配的闭合、空文档。
+ * 断言意图：非法调用序列必须返回 ERR_PARAM，而不是静默输出坏 JSON；
+ * 空文档 deinit 应视为合法。
+ */
 static void test_out_errors(void)
 {
     mem_out_t m;
@@ -123,6 +137,11 @@ static void test_out_errors(void)
     tf_end();
 }
 
+/*
+ * 字符串长度接口：put_string_len 按显式长度截取；put_string_n 以定长数组
+ * 为输入，只在 cap-1 内查找 '\0'，不得越界读出数组尾部。
+ * 断言意图：两种接口的边界语义不同，输出都应为完整合法字符串。
+ */
 static void test_out_string_apis(void)
 {
     mem_out_t m;
@@ -155,6 +174,11 @@ static void test_out_string_apis(void)
     tf_end();
 }
 
+/*
+ * 浮点边界：NaN、Inf、超出定点范围（1e20）统一输出 null；
+ * 1e18 仍在可表示范围内，必须输出非 null。
+ * 断言意图：保证输出始终是合法 JSON 数字或 null，不产生 "nan"/"inf"。
+ */
 static void test_out_float_edges(void)
 {
     mem_out_t m;
@@ -192,6 +216,11 @@ static void test_out_float_edges(void)
     tf_end();
 }
 
+/*
+ * 结构校验：容器未闭合时 deinit 报错；未写任何值时合法；
+ * 达到 JSON_OUT_MAX_DEPTH 后再开一层必须失败。
+ * 断言意图：锁定深度上限与完整性检查边界。
+ */
 static void test_out_structure(void)
 {
     mem_out_t m;
@@ -224,6 +253,7 @@ static void test_out_structure(void)
     tf_end();
 }
 
+/* json_out 测试入口：按顺序运行各用例。 */
 void ut_json_out(void)
 {
     test_out();

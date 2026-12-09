@@ -49,6 +49,10 @@ static const char S_MODEL2[] =
 static uint16_t       s_regs[32];
 static uint8_t        s_bits[8];
 
+/*
+ * fake 协议实例创建：无实际状态，返回非空哑指针
+ * （gateway_master_create 以 NULL 判断失败，故不能返回 NULL）。
+ */
 static void *fake_create(stream_t *io, var_t *config)
 {
     (void)io;
@@ -56,6 +60,12 @@ static void *fake_create(stream_t *io, var_t *config)
     return (void *)1;
 }
 
+/*
+ * fake 协议读：从全局 s_regs / s_bits 按地址拷贝数据，模拟 Modbus 响应。
+ *   线圈/离散输入：按位打包，读出 ceil(len/8) 字节，模拟协议层位压缩；
+ *   保持/输入寄存器：读出 len 个 16 位字，out_len 以字节计（len*2）。
+ * 越界返回 PROTOCOL_ERR_PARAM，用于验证上层错误与离线处理路径。
+ */
 static int fake_read(void *ctx, uint16_t address, uint16_t reg, uint16_t len,
                      void *out, uint16_t *out_len)
 {
@@ -82,6 +92,11 @@ static int fake_read(void *ctx, uint16_t address, uint16_t reg, uint16_t len,
     return PROTOCOL_OK;
 }
 
+/*
+ * fake 协议写：仅支持保持寄存器，按字节长度写回 s_regs。
+ * len 以字节计，写回前按 len/2 换算寄存器数做越界校验。
+ * 不支持的类型返回 PROTOCOL_ERR_NOTSUP，用于验证网关的只写保持寄存器约束。
+ */
 static int fake_write(void *ctx, uint16_t address, uint16_t reg, void *data,
                       uint16_t *len)
 {
@@ -97,12 +112,19 @@ static int fake_write(void *ctx, uint16_t address, uint16_t reg, void *data,
     return PROTOCOL_OK;
 }
 
+/* fake 协议实例销毁：无资源，直接返回成功。 */
 static int fake_destroy(void *ctx)
 {
     (void)ctx;
     return PROTOCOL_OK;
 }
 
+/*
+ * fake 协议物模型归一化：为每个属性生成一个独立 poller。
+ * poller 记录 reg/addr/len（寄存器按 format 换算长度，位类型固定 1 位），
+ * 并把属性回指 poller 下标。
+ * 为什么逐属性：测试聚焦值表与读写路径，不需要验证 poller 合并优化。
+ */
 static int fake_normalize(thing_model_t *model)
 {
     uint32_t i;
@@ -148,6 +170,13 @@ static thing_model_t s_model1;
 static thing_model_t s_model2;
 static gateway_master_t *s_master;
 
+/*
+ * 测试公共初始化：重置协议/物模型表 -> 注册 fake 协议 -> 解析并注册两份物模型
+ * -> 初始化网关并设置上报参数 -> 创建 fake 主站 -> 挂载 dev-1（模型 1）
+ * 与 dev-2（模型 2）。
+ * 断言：协议注册、物模型解析/注册、设备加载全部成功，为后续用例准备数据。
+ * 注意：devices 是临时 vec，挂载后即释放；设备实体由主站持有。
+ */
 static void load_all(void)
 {
     device_t d;
@@ -192,6 +221,7 @@ static void load_all(void)
     vec_deinit(&devices);
 }
 
+/* 测试清理：销毁主站、物模型池、静态模型与协议注册表，保证用例间互不影响。 */
 static void free_all(void)
 {
     gateway_master_reset();
@@ -203,6 +233,17 @@ static void free_all(void)
 
 /* ============================== 测试 ============================== */
 
+/*
+ * 网关整体用例，含四段子场景：
+ *   1) attach：断言主站数/设备数、设备字段（address/interval/product_id）回填、
+ *              物模型绑定、值表预建数量（4/3 个）、初始质量 NOT_INIT；
+ *   2) poll  ：预置寄存器/位数据后轮询，断言在线与质量 GOOD、dirty 置位，
+ *              并校验 rate=0.1、bit=2、float32 little_endian 的解码结果；
+ *   3) read-write：断言单属性读类型、位写入只改 bit2 且保留其它位、
+ *              写回后恢复原值、未知属性返回 NODEV；
+ *   4) report-json：force 标记后组包，断言 JSON 含 params 与各属性终值。
+ * 目的：在不依赖硬件/网络的环境中覆盖网关主数据通路。
+ */
 void ut_gateway(void)
 {
     gateway_dev_t *d1;

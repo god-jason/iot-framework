@@ -33,6 +33,7 @@ static int params_find(const param_store_t *store, const char *name)
     return -1;
 }
 
+/* 清零参数表：所有槽位标记为空、count 归零 */
 void params_init(param_store_t *store)
 {
     if (store == NULL) {
@@ -41,6 +42,13 @@ void params_init(param_store_t *store)
     memset(store, 0, sizeof(*store));
 }
 
+/*
+ * 注册一个参数。
+ * 约束：名称非空且长度 < PARAM_NAME_MAX（超长直接拒绝，避免截断后重名）、
+ *       名称不重复、且 min <= def <= max（用 !(a<=b) 的写法同时拒绝 NaN）。
+ * 写入第一个空槽并记录默认值/范围；返回 0 成功，
+ * -1 表示参数非法、重名或表已满。
+ */
 int params_add(param_store_t *store, const char *name,
                float def, float min, float max)
 {
@@ -77,6 +85,10 @@ int params_add(param_store_t *store, const char *name,
     return -1;
 }
 
+/*
+ * 设置参数值：名称必须已注册，且新值必须在 [min, max] 内。
+ * 越界返回 -1 且保持原值不变（避免把非法配置写入运行状态）。
+ */
 int params_set(param_store_t *store, const char *name, float value)
 {
     int idx;
@@ -92,6 +104,7 @@ int params_set(param_store_t *store, const char *name, float value)
     return 0;
 }
 
+/* 读取参数当前值；value 为空、参数不存在或表为空返回 -1 */
 int params_get(const param_store_t *store, const char *name, float *value)
 {
     int idx;
@@ -107,6 +120,7 @@ int params_get(const param_store_t *store, const char *name, float *value)
     return 0;
 }
 
+/* 单个参数恢复默认值；名称不存在返回 -1 */
 int params_reset(param_store_t *store, const char *name)
 {
     int idx;
@@ -119,6 +133,7 @@ int params_reset(param_store_t *store, const char *name)
     return 0;
 }
 
+/* 所有已注册参数恢复默认值；未使用的槽位跳过 */
 void params_reset_all(param_store_t *store)
 {
     uint16_t i;
@@ -133,7 +148,10 @@ void params_reset_all(param_store_t *store)
     }
 }
 
-/* 浮点转文本：约 6 位有效数字，去掉尾随 0（不依赖 libc 浮点格式化） */
+/* 浮点转文本：约 6 位有效数字，去掉尾随 0（不依赖 libc 浮点格式化）
+ * 按整数部分大小选择小数位，使整体有效位数约 6 位；
+ * 四舍五入后若进位到整数（fp >= 10^decimals）需同步 ip++；
+ * NaN/Inf/超大值统一写成 0，避免转 uint32 的未定义行为。 */
 static int params_fmt_value(char *buf, uint32_t size, float v)
 {
     static const uint32_t pow10[] = { 1U, 10U, 100U, 1000U,
@@ -195,6 +213,12 @@ static int params_fmt_value(char *buf, uint32_t size, float v)
     return n;
 }
 
+/*
+ * 序列化为 "name=value\n" 文本，value 使用约 6 位有效数字格式。
+ * 需要给结尾 '\0' 留出空间（off < size 时写入）。
+ * 返回写入字节数（不含 '\0'）；空间不足/参数非法/格式化失败返回 -1。
+ * 中途失败不保证 buf 内容完整，调用方应视为无效输出。
+ */
 int params_serialize(const param_store_t *store, char *buf, uint32_t size)
 {
     uint32_t off = 0U;
@@ -232,6 +256,15 @@ int params_serialize(const param_store_t *store, char *buf, uint32_t size)
     return (int)off;
 }
 
+/*
+ * 按行解析 "name=value" 文本并应用到已注册参数。
+ *
+ * 规则：跳过以 '#' 开头的注释行；不含 '=' 的行忽略；
+ *       未注册的名称或越界值通过 params_set 失败被静默跳过；
+ *       单行最多 63 字符，超长部分被截断（仍按一整行处理）。
+ * 返回成功应用的参数个数；一个都没应用或输入为空返回 -1。
+ * 只修改已有的参数项，不会因文本内容新增参数。
+ */
 int params_deserialize(param_store_t *store, const char *text)
 {
     char line[64];

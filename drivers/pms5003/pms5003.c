@@ -3,11 +3,15 @@
 #include "ros.h"
 #include "common.h"
 
+/* 从大端字节序取 16 位无符号数（PMS5003 全部数据项均为大端）。 */
 static uint16_t pms5003_u16(const uint8_t *p)
 {
     return (uint16_t)(((uint16_t)p[0] << 8) | (uint16_t)p[1]);
 }
 
+/* 初始化 PMS5003 驱动（仅置状态位，串口由调用方管理）。
+ * 返回 HAL_INVALID_PARAM/HAL_OK。
+ */
 int pms5003_init(pms5003_handle_t *handle)
 {
     if (handle == NULL) {
@@ -18,6 +22,7 @@ int pms5003_init(pms5003_handle_t *handle)
     return HAL_OK;
 }
 
+/* 反初始化：清除初始化标志。 */
 int pms5003_deinit(pms5003_handle_t *handle)
 {
     if (handle == NULL) {
@@ -27,6 +32,13 @@ int pms5003_deinit(pms5003_handle_t *handle)
     return HAL_OK;
 }
 
+/* 解析一帧 PMS5003 数据（帧长 32 字节，串口默认 9600 8N1）。
+ * 帧格式：0x42 0x4D、长度(28)、数据区、校验和；
+ * 校验和 = 前 30 字节累加和（大端）。
+ * 校验头/长度/校验和分别返回 HAL_CRC_ERROR 或 HAL_INVALID_PARAM；
+ * 成功填充大气环境浓度、CF=1 浓度、0.1L 粒子数与版本号。
+ * 返回 HAL_INVALID_PARAM/HAL_CRC_ERROR/HAL_OK。
+ */
 int pms5003_parse(pms5003_handle_t *handle, const uint8_t *buffer, size_t length,
                   pms5003_data_t *data)
 {

@@ -5,6 +5,11 @@
 
 #define INA226_TAG "ina226"
 
+/*
+ * 读取 16 位寄存器（大端：高字节在前）。
+ * handle：驱动句柄；reg：寄存器地址；value：输出值。
+ * 返回 HAL_OK；I2C 读失败 HAL_IO_ERROR。
+ */
 static int ina226_read_reg16(ina226_handle_t *handle, uint8_t reg, uint16_t *value)
 {
     uint8_t d[2];
@@ -16,6 +21,11 @@ static int ina226_read_reg16(ina226_handle_t *handle, uint8_t reg, uint16_t *val
     return HAL_OK;
 }
 
+/*
+ * 写 16 位寄存器（大端）。
+ * handle：驱动句柄；reg：寄存器地址；value：待写值。
+ * 返回 HAL_OK；I2C 写失败透传 HAL_IO_ERROR。
+ */
 static int ina226_write_reg16(ina226_handle_t *handle, uint8_t reg, uint16_t value)
 {
     uint8_t d[2];
@@ -56,6 +66,15 @@ static int ina226_apply_calibration(ina226_handle_t *handle, float shunt_ohm, fl
     return HAL_OK;
 }
 
+/*
+ * 初始化 INA226 电流/功率监测器（I2C 地址默认 0x40，可 0x40~0x4F）。
+ * 流程：探测 → 校验 DIE_ID(0x2260) 与制造商 ID(0x5449，"TI") →
+ * 写默认配置 → 按默认分流电阻与满量程电流计算并写入校准寄存器 → 等待 2ms。
+ * handle：驱动句柄；i2c：已初始化的 I2C 总线；address：器件地址，0 用默认值。
+ * 返回 HAL_OK；参数非法 HAL_INVALID_PARAM；无应答或 ID 不符 HAL_NOT_FOUND；
+ * 配置/校准写失败 HAL_IO_ERROR。
+ * 前置条件：i2c 总线已完成 HAL 层初始化。
+ */
 int ina226_init(ina226_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
 {
     uint16_t id = 0U;
@@ -109,6 +128,10 @@ int ina226_init(ina226_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     return HAL_OK;
 }
 
+/*
+ * 反初始化 INA226：写配置寄存器 0x0000 关机停止转换（失败忽略），再解除绑定。
+ * handle：驱动句柄。返回 HAL_OK；handle 为空 HAL_INVALID_PARAM。
+ */
 int ina226_deinit(ina226_handle_t *handle)
 {
     if (handle == NULL) {
@@ -123,6 +146,11 @@ int ina226_deinit(ina226_handle_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 重新设置分流电阻与满量程电流，并更新校准寄存器与 LSB 系数。
+ * handle：驱动句柄；shunt_ohm：分流电阻；max_current_a：满量程电流。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；写校准失败 HAL_IO_ERROR。
+ */
 int ina226_set_calibration(ina226_handle_t *handle, float shunt_ohm, float max_current_a)
 {
     if (handle == NULL || !handle->initialized) {
@@ -131,6 +159,11 @@ int ina226_set_calibration(ina226_handle_t *handle, float shunt_ohm, float max_c
     return ina226_apply_calibration(handle, shunt_ohm, max_current_a);
 }
 
+/*
+ * 连续读取 4 个结果寄存器（0x01~0x04，均大端）：分流电压、总线电压、功率、电流。
+ * handle：驱动句柄；shunt_raw/bus_raw/current_raw/power_raw：输出指针，可任一为 NULL。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；I2C 读失败 HAL_IO_ERROR。
+ */
 int ina226_read_raw(ina226_handle_t *handle, int16_t *shunt_raw, uint16_t *bus_raw,
                     int16_t *current_raw, uint16_t *power_raw)
 {
@@ -163,6 +196,11 @@ int ina226_read_raw(ina226_handle_t *handle, int16_t *shunt_raw, uint16_t *bus_r
     return HAL_OK;
 }
 
+/*
+ * 读取总线电压（V）：16 位全部有效，1 LSB = 1.25mV，无需移位。
+ * handle：驱动句柄；voltage：输出电压。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR。
+ */
 int ina226_read_bus_voltage(ina226_handle_t *handle, float *voltage)
 {
     uint16_t raw = 0U;
@@ -179,6 +217,11 @@ int ina226_read_bus_voltage(ina226_handle_t *handle, float *voltage)
     return HAL_OK;
 }
 
+/*
+ * 读取分流电压（V）：有符号 16 位，1 LSB = 2.5uV。
+ * handle：驱动句柄；voltage：输出电压。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR。
+ */
 int ina226_read_shunt_voltage(ina226_handle_t *handle, float *voltage)
 {
     uint16_t raw = 0U;
@@ -194,6 +237,11 @@ int ina226_read_shunt_voltage(ina226_handle_t *handle, float *voltage)
     return HAL_OK;
 }
 
+/*
+ * 读取电流（A）：有符号 16 位，current = raw * current_lsb。
+ * handle：驱动句柄；current：输出电流。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR。
+ */
 int ina226_read_current(ina226_handle_t *handle, float *current)
 {
     uint16_t raw = 0U;
@@ -209,6 +257,11 @@ int ina226_read_current(ina226_handle_t *handle, float *current)
     return HAL_OK;
 }
 
+/*
+ * 读取功率（W）：power = raw * power_lsb_w（power_lsb = 25 * current_lsb）。
+ * handle：驱动句柄；power：输出功率。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR。
+ */
 int ina226_read_power(ina226_handle_t *handle, float *power)
 {
     uint16_t raw = 0U;
@@ -224,6 +277,12 @@ int ina226_read_power(ina226_handle_t *handle, float *power)
     return HAL_OK;
 }
 
+/*
+ * 一次性读取并换算总线电压、分流电压、电流与功率（LSB 见各读取函数）。
+ * 使用一次连续读取，四个量来自同一采样点。
+ * handle：驱动句柄；data：输出结构体。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；其它错误透传。
+ */
 int ina226_read(ina226_handle_t *handle, ina226_data_t *data)
 {
     int16_t shunt_raw = 0;

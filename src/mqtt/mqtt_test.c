@@ -23,6 +23,11 @@ static char s_topic[64];
 static char s_payload[64];
 static int s_msgs;
 
+/*
+ * 客户端消息回调：记录最近一条 topic/payload 以及累计条数，供用例断言。
+ * topic 与 payload 都截断到 64 字节缓冲；payload 不保证是文本，
+ * 这里按二进制拷贝后补 '\0'，避免越界读取。
+ */
 static void msg_cb(const char *topic, const uint8_t *payload, uint32_t len,
                    void *user)
 {
@@ -38,6 +43,11 @@ static void msg_cb(const char *topic, const uint8_t *payload, uint32_t len,
     s_msgs++;
 }
 
+/*
+ * 测试服务端：读一个 MQTT 报文（固定头字节 + 变长长度 + 报文体）。
+ * 只用于本用例的最小实现，remaining 超过 cap 视为协议错误。
+ * 返回 0 成功；-1 表示连接关闭或报文非法。
+ */
 static int srv_read_packet(intptr_t fd, uint8_t *type, uint8_t *body,
                            uint32_t cap, uint32_t *len)
 {
@@ -71,6 +81,11 @@ static int srv_read_packet(intptr_t fd, uint8_t *type, uint8_t *body,
     return 0;
 }
 
+/*
+ * 向客户端下发一条 QoS0 PUBLISH（固定头 0x30）。
+ * 长度字段这里只写 1 字节，因此 body 必须 < 128 字节（缓冲 128 已够用）；
+ * 报文仅用于验证客户端的收包解析与回调。
+ */
 static void srv_publish(intptr_t fd, const char *topic, const char *payload)
 {
     uint8_t body[128];
@@ -92,6 +107,15 @@ static void srv_publish(intptr_t fd, const char *topic, const char *payload)
     (void)ntu_send_all(fd, body, n);
 }
 
+/*
+ * 测试服务端主循环：按报文类型做最小应答，验证客户端握手/订阅/发布/心跳。
+ *   0x10 CONNECT   -> 回 CONNACK 成功
+ *   0x80 SUBSCRIBE -> 回 SUBACK 并主动下发一条 PUBLISH
+ *   0x30 PUBLISH   -> 记录 topic/payload，QoS1 时回 PUBACK
+ *   0xC0 PINGREQ   -> 回 PINGRESP
+ *   0xE0 DISCONNECT-> 结束循环
+ * 报文类型按高 4 位判断，低 4 位（QoS/retain）单独解析。
+ */
 static void mqtt_server(intptr_t fd, void *user)
 {
     mqtt_srv_ctx_t *ctx = (mqtt_srv_ctx_t *)user;
@@ -171,6 +195,15 @@ static void mqtt_server(intptr_t fd, void *user)
     }
 }
 
+/*
+ * 用例：连接 -> 订阅（服务端随后下发一条 PUBLISH）-> 轮询收消息 ->
+ *       空闲轮询超时 -> QoS0/QoS1 发布 -> 心跳 -> 断开。
+ * 关键断言：
+ *   - 客户端回调收到的 topic/payload 与下行报文一致，且只收到一条；
+ *   - 无数据时 poll 返回 NET_ERR_TIMEOUT 而不是连接错误；
+ *   - 服务端侧记录到两条发布（QoS1 那条由服务端回 PUBACK），顺序与内容正确；
+ *   - 心跳计数为 1，断开后 connected 清零。
+ */
 void ut_mqtt(void)
 {
     mqtt_client_t cli;

@@ -4,9 +4,11 @@
 #include "common.h"
 #define NRF_REG_MASK   0x1FU
 #define NRF_IRQ_CLEAR  0x70U
+/* 句柄有效性检查宏：空指针或未初始化时直接返回 HAL_INVALID_PARAM。 */
 #define NRF_CHECK(h) \
     do { if ((h) == NULL || !(h)->initialized) { return (int)HAL_INVALID_PARAM; } } while (0)
 
+/* 写寄存器：先发 W_REGISTER|reg（reg 取低 5 位），同一次片选内紧跟数据。 */
 static int nrf24l01_write_reg(nrf24l01_handle_t *h, uint8_t reg,
                               const uint8_t *data, size_t len)
 {
@@ -21,11 +23,13 @@ static int nrf24l01_write_reg(nrf24l01_handle_t *h, uint8_t reg,
     return (ret == HAL_OK) ? HAL_OK : (int)HAL_IO_ERROR;
 }
 
+/* 写单字节寄存器的便捷封装。 */
 static int nrf24l01_write_reg8(nrf24l01_handle_t *h, uint8_t reg, uint8_t value)
 {
     return nrf24l01_write_reg(h, reg, &value, 1U);
 }
 
+/* 读寄存器：先发 R_REGISTER|reg，再连续读 len 字节。 */
 static int nrf24l01_read_reg(nrf24l01_handle_t *h, uint8_t reg, uint8_t *data, size_t len)
 {
     uint8_t cmd = (uint8_t)(NRF24L01_CMD_R_REGISTER | (reg & NRF_REG_MASK));
@@ -39,6 +43,7 @@ static int nrf24l01_read_reg(nrf24l01_handle_t *h, uint8_t reg, uint8_t *data, s
     return HAL_OK;
 }
 
+/* 发送单字节命令；status 非空时带回命令期间移出的 STATUS 字节。 */
 static int nrf24l01_cmd(nrf24l01_handle_t *h, uint8_t cmd, uint8_t *status)
 {
     uint8_t rx = 0U;
@@ -55,6 +60,11 @@ static int nrf24l01_cmd(nrf24l01_handle_t *h, uint8_t cmd, uint8_t *status)
     return HAL_OK;
 }
 
+/* 切换工作模式：通过 CONFIG 的 PWR_UP/PRIM_RX 位控制。
+ * POWER_DOWN：清 PWR_UP 并拉低 CE；RX：置 PWR_UP+PRIM_RX，稳定 1ms 后拉高 CE；
+ * STANDBY/TX：置 PWR_UP、清 PRIM_RX 并拉低 CE。
+ * 返回 HAL_INVALID_PARAM/HAL_IO_ERROR/HAL_OK。
+ */
 int nrf24l01_set_mode(nrf24l01_handle_t *handle, nrf24l01_mode_e mode)
 {
     uint8_t config = 0U;
@@ -83,6 +93,10 @@ int nrf24l01_set_mode(nrf24l01_handle_t *handle, nrf24l01_mode_e mode)
     return HAL_OK;
 }
 
+/* 设置射频频率：RF_CH = (frequency_khz - 2400MHz) / 1MHz，
+ * 有效范围 NRF24L01_FREQ_BASE_KHZ..NRF24L01_FREQ_MAX_KHZ。
+ * 返回 HAL_INVALID_PARAM/HAL_IO_ERROR/HAL_OK。
+ */
 int nrf24l01_set_frequency(nrf24l01_handle_t *handle, uint32_t frequency_khz)
 {
     uint8_t channel;
@@ -99,6 +113,10 @@ int nrf24l01_set_frequency(nrf24l01_handle_t *handle, uint32_t frequency_khz)
     return HAL_OK;
 }
 
+/* 设置收发地址：SETUP_AW 写 width-2（支持 3..5 字节），
+ * 同时写入 TX_ADDR 与 RX_ADDR_P0 以支持自动应答。
+ * 返回 HAL_INVALID_PARAM/HAL_IO_ERROR/HAL_OK。
+ */
 int nrf24l01_set_address(nrf24l01_handle_t *handle, const uint8_t *address, uint8_t width)
 {
     NRF_CHECK(handle);
@@ -114,6 +132,11 @@ int nrf24l01_set_address(nrf24l01_handle_t *handle, const uint8_t *address, uint
     return HAL_OK;
 }
 
+/* 发送一包数据（len 不超过 payload_size）。
+ * 流程：待机 -> 清 TX FIFO 与中断 -> 写 TX_PAYLOAD -> CE 拉高 1ms 触发发射
+ * -> 轮询 STATUS：TX_DS 成功、MAX_RT 重传超限失败；轮询超过 timeout_ms 返回 HAL_TIMEOUT。
+ * 返回 HAL_INVALID_PARAM/HAL_IO_ERROR/HAL_TIMEOUT/HAL_OK。
+ */
 int nrf24l01_send(nrf24l01_handle_t *handle, const uint8_t *data, size_t len)
 {
     uint8_t cmd = NRF24L01_CMD_W_TX_PAYLOAD;
@@ -165,6 +188,10 @@ int nrf24l01_send(nrf24l01_handle_t *handle, const uint8_t *data, size_t len)
     }
 }
 
+/* 非阻塞收包：NOP 读取 STATUS，无 RX_DR 或接收管道为空返回 HAL_NOT_READY。
+ * 调用方缓冲不足时丢弃整包（清 RX FIFO）并返回 HAL_OVERFLOW；
+ * 成功读到 payload_size 字节后清 RX_DR，received 非空时回填长度。
+ */
 int nrf24l01_poll(nrf24l01_handle_t *handle, uint8_t *data, size_t len, size_t *received)
 {
     uint8_t status = 0U;
@@ -202,6 +229,9 @@ int nrf24l01_poll(nrf24l01_handle_t *handle, uint8_t *data, size_t len, size_t *
     return HAL_OK;
 }
 
+/* 阻塞收包：先切到 RX 模式，然后轮询 poll，直到收到数据或超过 timeout_ms。
+ * 返回 poll 的结果；超时返回 HAL_TIMEOUT。
+ */
 int nrf24l01_recv(nrf24l01_handle_t *handle, uint8_t *data, size_t len,
                   size_t *received, uint32_t timeout_ms)
 {
@@ -228,6 +258,14 @@ int nrf24l01_recv(nrf24l01_handle_t *handle, uint8_t *data, size_t len,
     }
 }
 
+/* 初始化 nRF24L01（SPI 接口）。
+ * spi：SPI 设备；cs：片选 GPIO（0 由 SPI 外设管理）；ce：发射/接收使能脚（必须提供）；
+ * irq：中断脚（0 表示未接，仅配置为可选项）。
+ * 上电等待 Tpor 100ms 后写 SETUP_AW 并回读做在位探测；
+ * 随后写入默认配置（自动应答、通道 0、重传、0dBm、固定负载长度），
+ * 清中断与 FIFO，最后使能 CRC（2 字节）。
+ * 返回 HAL_INVALID_PARAM/HAL_NOT_FOUND/HAL_IO_ERROR/HAL_OK。
+ */
 int nrf24l01_init(nrf24l01_handle_t *handle, hal_spi_t *spi,
                   uint16_t cs, uint16_t ce, uint16_t irq)
 {
@@ -284,6 +322,7 @@ int nrf24l01_init(nrf24l01_handle_t *handle, hal_spi_t *spi,
     return HAL_OK;
 }
 
+/* 进入掉电模式并释放 CE 引脚，清除初始化标志。 */
 int nrf24l01_deinit(nrf24l01_handle_t *handle)
 {
     if (handle == NULL) {

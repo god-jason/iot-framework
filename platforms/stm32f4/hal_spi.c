@@ -39,6 +39,12 @@ static SPI_TypeDef *const s_spi_inst[STM32_SPI_COUNT] = {
 #endif
 };
 
+/*
+ * 取指定编号的 SPI 静态句柄并填好 Instance。
+ * 参数：instance 为 0..5，依次对应 SPI1..SPI6。
+ * 返回：句柄指针；编号越界或该 SPI 在芯片上不存在时返回 NULL。
+ * 注意：每次调用都会 memset 句柄，会丢掉此前的 Init（含分频）配置。
+ */
 static SPI_HandleTypeDef *stm32_spi_instance(uint8_t instance)
 {
     SPI_HandleTypeDef *hspi;
@@ -52,6 +58,15 @@ static SPI_HandleTypeDef *stm32_spi_instance(uint8_t instance)
     return hspi;
 }
 
+/*
+ * 由目标波特率选最小可满足的 2 的幂次分频（2..256）。
+ * 参数：baudrate 为期望 SCK 频率，0 时按最大速率（分频 2）处理。
+ * 返回：SPI_BAUDRATEPRESCALER_x。
+ * 说明：先算 divider = ceil(pclk/baudrate)，再向上取到硬件支持的档位，
+ *       因此实际速率只会 <= 期望值；分频不足 2 或超 256 时取边界档。
+ * 注意：这里只按 SPI1 取 APB2，其余实例取 APB1；而 F4 的 SPI4/5/6 也挂在
+ *       APB2，使用这三个实例时实际速率与期望值不符，需另行核对。
+ */
 static uint32_t stm32_spi_prescaler(SPI_TypeDef *instance, uint32_t baudrate)
 {
     uint32_t pclk;
@@ -88,6 +103,17 @@ static uint32_t stm32_spi_prescaler(SPI_TypeDef *instance, uint32_t baudrate)
     return SPI_BAUDRATEPRESCALER_256;
 }
 
+/*
+ * 初始化一路 SPI（主机或从机）。
+ * 参数：config->id 选 SPI1..6；data_bits 只支持 8/16；cpol/cpha 决定
+ *       SPI 模式 0..3；bit_order 决定 MSB/LSB 优先；baudrate 为期望 SCK。
+ * 返回：HAL_OK；位宽非法返回 HAL_INVALID_PARAM；已初始化返回
+ *       HAL_ALREADY_INIT；Cube 初始化失败返回 HAL_ERROR。
+ * 前提：需先使能 SPIx 时钟并把 SCK/MISO/MOSI 配成 AF5（SPI2/3 为 AF5，
+ *       具体复用号按芯片数据手册），CS 由软件 GPIO 控制。
+ * 说明：NSS 固定软件管理（SPI_NSS_SOFT），多从机需各自片选；
+ *       CRC 多项式写 7 但未开启 CRC 计算，实际传输不带 CRC 字节。
+ */
 int hal_spi_init(hal_spi_t *handle,
                             const hal_spi_config_t *config)
 {
@@ -146,6 +172,12 @@ int hal_spi_init(hal_spi_t *handle,
     return HAL_OK;
 }
 
+/*
+ * 关闭 SPI 并把状态复位为 RESET。
+ * 返回：HAL_OK；handle 为 NULL 返回 HAL_INVALID_PARAM。
+ * 注意：DeInit 只关外设，不会改动此前配置的片选 GPIO 电平，
+ *       若 CS 为低电平，从机可能仍被选中，需在调用前拉高。
+ */
 int hal_spi_deinit(hal_spi_t *handle)
 {
     SPI_HandleTypeDef *hspi;
@@ -162,6 +194,13 @@ int hal_spi_deinit(hal_spi_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 阻塞发送，长度单位为“数据项”而非字节。
+ * 参数：8 位模式下 length 即字节数，16 位模式下为半字数；上限 0xFFFF。
+ * 返回：Cube 状态映射后的结果；未初始化返回 HAL_NOT_READY。
+ * 说明：发送的同时接收寄存器会不断产生数据（被丢弃），主机模式下
+ *       必须保证时钟持续输出，因此不能用它读取从机数据，请用 transfer。
+ */
 int hal_spi_transmit(hal_spi_t *handle, const void *data,
                                 size_t length, uint32_t timeout)
 {
@@ -186,6 +225,12 @@ int hal_spi_transmit(hal_spi_t *handle, const void *data,
     return ros_cube_status(status);
 }
 
+/*
+ * 阻塞接收，长度单位为“数据项”。
+ * 返回：Cube 状态映射后的结果；未初始化返回 HAL_NOT_READY。
+ * 说明：主机接收时会自动发送哑元（默认 0xFF 或上次数据）来产生时钟；
+ *       若从机要求特定命令字节，应改用 transfer 传入真实发送缓冲。
+ */
 int hal_spi_receive(hal_spi_t *handle, void *data,
                                size_t length, uint32_t timeout)
 {
@@ -210,6 +255,13 @@ int hal_spi_receive(hal_spi_t *handle, void *data,
     return ros_cube_status(status);
 }
 
+/*
+ * 全双工阻塞传输：边发边收，收发各 length 个数据项。
+ * 参数：tx_data/rx_data 均不能为空，length 单位为数据项（<=0xFFFF）。
+ * 返回：Cube 状态映射后的结果；参数非法返回 HAL_INVALID_PARAM。
+ * 说明：这是 SPI 的标准用法（如读 Flash 时发命令收数据），
+ *       两个缓冲区不能重叠；超时后状态置 ERROR，需 abort 才能恢复。
+ */
 int hal_spi_transfer(hal_spi_t *handle, const void *tx_data,
                                 void *rx_data, size_t length, uint32_t timeout)
 {
@@ -236,6 +288,13 @@ int hal_spi_transfer(hal_spi_t *handle, const void *tx_data,
     return ros_cube_status(status);
 }
 
+/*
+ * 以 DMA 方式发送。
+ * 参数：length 为数据项数（<=0xFFFF）。
+ * 返回：Cube 状态映射后的结果；未初始化返回 HAL_NOT_READY。
+ * 前提：必须把 DMA 流挂到 hspi->hdmatx 并使能 DMA 中断；
+ *       返回 HAL_OK 仅表示已启动，缓冲区在传输完成前不可修改。
+ */
 int hal_spi_transmit_dma(hal_spi_t *handle,
                                     const void *data, size_t length)
 {
@@ -261,6 +320,12 @@ int hal_spi_transmit_dma(hal_spi_t *handle,
     return ros_cube_status(status);
 }
 
+/*
+ * 以 DMA 方式接收。
+ * 返回：Cube 状态映射后的结果；未初始化返回 HAL_NOT_READY。
+ * 前提：hspi->hdmarx 必须已关联 DMA 流并使能中断；
+ *       若为单线只读模式还需在 Cube 中打开 BIDIMODE/BIDIOE。
+ */
 int hal_spi_receive_dma(hal_spi_t *handle, void *data,
                                    size_t length)
 {
@@ -286,6 +351,13 @@ int hal_spi_receive_dma(hal_spi_t *handle, void *data,
     return ros_cube_status(status);
 }
 
+/*
+ * 以 DMA 方式全双工传输。
+ * 参数：tx_data/rx_data 均不能为空，length 为数据项数。
+ * 返回：Cube 状态映射后的结果；未初始化返回 HAL_NOT_READY。
+ * 前提：hspi->hdmatx 与 hdmarx 都必须已关联；F4 的 SPI 全双工 DMA 需要
+ *       两个独立 DMA 流同时工作，任意一路出错都会让状态停在 BUSY。
+ */
 int hal_spi_transfer_dma(hal_spi_t *handle,
                                     const void *tx_data, void *rx_data,
                                     size_t length)
@@ -314,6 +386,13 @@ int hal_spi_transfer_dma(hal_spi_t *handle,
     return ros_cube_status(status);
 }
 
+/*
+ * 运行中修改 SCK 频率。
+ * 返回：HAL_OK；busy 状态返回 HAL_BUSY；参数非法返回 HAL_INVALID_PARAM；
+ *       未初始化返回 HAL_NOT_READY。
+ * 约束：只能改分频并重新调用 HAL_SPI_Init，因此必须保证当前没有传输在进行，
+ *       否则会破坏正在进行的数据帧；修改后配置里的 baudrate 同步更新。
+ */
 int hal_spi_set_speed(hal_spi_t *handle, uint32_t baudrate)
 {
     SPI_HandleTypeDef *hspi;
@@ -342,6 +421,11 @@ int hal_spi_set_speed(hal_spi_t *handle, uint32_t baudrate)
     return HAL_OK;
 }
 
+/*
+ * 通过 DeInit + Init 强制复位 SPI。
+ * 返回：Cube 状态映射后的结果；未初始化返回 HAL_NOT_READY。
+ * 用途：清除 OVR/MODF 等错误标志导致的卡死；会中断当前传输。
+ */
 int hal_spi_abort(hal_spi_t *handle)
 {
     SPI_HandleTypeDef *hspi;
@@ -359,6 +443,10 @@ int hal_spi_abort(hal_spi_t *handle)
     return ros_cube_status(HAL_SPI_Init(hspi));
 }
 
+/*
+ * 查询当前公共状态（RESET/READY/BUSY_TX/BUSY_RX/BUSY_TX_RX/ERROR）。
+ * 返回：状态枚举；handle 为空按 RESET 处理。
+ */
 hal_state_e hal_spi_get_state(hal_spi_t *handle)
 {
     return (handle != NULL) ? handle->base.state : HAL_STATE_RESET;

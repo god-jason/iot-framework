@@ -12,17 +12,29 @@ typedef struct {
     int update_result;
 } exec_ctx_t;
 
+/* 动作启动回调：直接成功，测试只关心状态推进。 */
 static int step_start(action_t *a)
 {
     (void)a;
     return 0;
 }
 
+/*
+ * 动作更新回调：返回 ctx 预设结果。
+ * 返回：>0 完成、0 继续、<0 失败，用于驱动执行器状态机。
+ */
 static int step_update(action_t *a)
 {
     return ((exec_ctx_t *)a->ctx)->update_result;
 }
 
+/*
+ * 执行器用例。
+ * 覆盖：初始化/启动参数校验、顺序推进与完成统计、暂停/恢复、失败、停止。
+ * 关键断言：启动后 current_action 指向首个动作；动作 update 返回正数才推进；
+ *           暂停时 process 不推进；失败累加 failed_count 并置计划 FAILED；
+ *           stop 将计划恢复为 PENDING；NULL 入参统一返回 -1。
+ */
 void ut_robot_executor(void)
 {
     exec_ctx_t c1;

@@ -62,6 +62,12 @@ static int s_net_ref;
 
 /* ---------------- 基础工具 ---------------- */
 
+/*
+ * net_set_nonblock - 设置/清除 socket 非阻塞模式
+ * 参数 @on: true 设为非阻塞，false 恢复阻塞
+ * 返回: NET_OK / NET_ERR_IO
+ * 注意: 返回后 socket 的阻塞状态与请求一致，连接建立后本文件会主动恢复阻塞。
+ */
 static int net_set_nonblock(net_fd_t fd, bool on)
 {
 #if defined(_WIN32)
@@ -83,6 +89,11 @@ static int net_set_nonblock(net_fd_t fd, bool on)
 #endif
 }
 
+/*
+ * net_last_error - 获取最近一次 socket 错误码
+ * 返回: Windows 为 WSAGetLastError()，其余为 errno。
+ * 说明: 屏蔽平台差异，供上层与 NET_WOULD_BLOCK / NET_IN_PROGRESS 比较。
+ */
 static int net_last_error(void)
 {
 #if defined(_WIN32)
@@ -97,6 +108,16 @@ static int net_last_error(void)
  * 等待按 NET_WAIT_SLICE_MS 分片进行，每片之间让出 CPU：
  * PC 侧是单线程协作式调度，阻塞在 select() 里会让其它任务（例如同进程内的
  * Modbus 服务端任务）无法推进，客户端与服务端同进程时就会互相饿死。
+ */
+/*
+ * net_wait - 分段等待 socket 可读或可写
+ * 参数 @fd:        socket
+ *      @for_write: true 等待可写，false 等待可读
+ *      @timeout_ms: 总超时（毫秒）
+ * 返回: 1 就绪，0 总超时，-1 错误
+ * 说明: 按 NET_WAIT_SLICE_MS 切片轮询，片间 ros_sleep_ms(1) 让出 CPU。
+ *       这样单线程协作式调度下，同进程内的服务端任务才不会被客户端的阻塞
+ *       等待饿死（例如 Modbus 客户端与服务端同进程时）。
  */
 static int net_wait(net_fd_t fd, bool for_write, uint32_t timeout_ms)
 {
@@ -130,6 +151,12 @@ static int net_wait(net_fd_t fd, bool for_write, uint32_t timeout_ms)
 
 /* ---------------- 生命周期 ---------------- */
 
+/*
+ * net_init - 网络栈初始化（引用计数）
+ * 返回: NET_OK / NET_ERR_IO（Windows WSAStartup 失败）
+ * 说明: 首次调用时完成平台初始化（Windows WSAStartup，POSIX 忽略 SIGPIPE）；
+ *       可多次调用，需与 net_deinit 配对。
+ */
 int net_init(void)
 {
     if (s_net_ref == 0) {
@@ -148,6 +175,11 @@ int net_init(void)
     return NET_OK;
 }
 
+/*
+ * net_deinit - 网络栈反初始化（引用计数）
+ * 返回: 恒为 NET_OK。
+ * 说明: 计数归零时在 Windows 上调用 WSACleanup；计数不会减到负数。
+ */
 int net_deinit(void)
 {
     if (s_net_ref > 0) {
@@ -163,6 +195,18 @@ int net_deinit(void)
 
 /* ---------------- 原始接口 ---------------- */
 
+/*
+ * net_open - 建立 TCP/UDP 客户端连接
+ * 参数 @sock:       输出 socket 句柄，成功后可被其它 net_* 使用
+ *      @type:       NET_TCP 或 NET_UDP
+ *      @host:       主机名或 IP（非空）
+ *      @port:       端口
+ *      @timeout_ms: 连接超时；0 使用 NET_DEFAULT_TIMEOUT
+ * 返回: NET_OK / NET_ERR_PARAM / NET_ERR_IO / NET_ERR_TIMEOUT
+ * 说明: 先非阻塞 connect，未立即完成则用 net_wait 等待可写，再用 SO_ERROR
+ *       判断真实连接结果；TCP 额外启用 TCP_NODELAY。成功前会按地址列表重试。
+ * 注意: 成功后 socket 恢复阻塞模式；失败不返回半初始化句柄。
+ */
 int net_open(net_sock_t *sock, net_type_t type, const char *host,
              uint16_t port, uint32_t timeout_ms)
 {
@@ -240,12 +284,23 @@ int net_open(net_sock_t *sock, net_type_t type, const char *host,
     return NET_OK;
 }
 
+/*
+ * net_is_open - 判断 socket 是否处于有效打开状态
+ * 返回: true 有效，false 无效（空指针/未使用/fd 非法）。
+ */
 bool net_is_open(const net_sock_t *sock)
 {
     return (sock != NULL && sock->used &&
             (net_fd_t)sock->fd != NET_INVALID_FD);
 }
 
+/*
+ * net_send - 发送完整数据块
+ * 参数 @data/@len: 待发送缓冲区（len 为 0 时允许 data 为 NULL）
+ * 返回: 实际发送字节数（等于 len）或 NET_ERR_PARAM / NET_ERR_TIMEOUT / NET_ERR_IO
+ * 说明: 循环处理短写；遇到 WOULD_BLOCK 时等待可写，等待超时返回 TIMEOUT。
+ * 注意: 返回值在 C 中是 int，len 超过 INT_MAX 会被截断。
+ */
 int net_send(net_sock_t *sock, const void *data, uint32_t len)
 {
     const uint8_t *p = (const uint8_t *)data;
@@ -273,6 +328,13 @@ int net_send(net_sock_t *sock, const void *data, uint32_t len)
     return (int)sent;
 }
 
+/*
+ * net_recv - 在超时内接收一次数据
+ * 参数 @timeout_ms: 等待可读的超时
+ * 返回: >0 实际字节数；0 超时或 WOULD_BLOCK（暂无数据）；
+ *       NET_ERR_CLOSED 对端关闭；NET_ERR_PARAM / NET_ERR_IO 错误
+ * 注意: 0 同时表示“超时”和“暂时无数据”，调用者需结合业务判断。
+ */
 int net_recv(net_sock_t *sock, void *data, uint32_t len, uint32_t timeout_ms)
 {
     int ready;
@@ -301,6 +363,12 @@ int net_recv(net_sock_t *sock, void *data, uint32_t len, uint32_t timeout_ms)
     return NET_ERR_IO;
 }
 
+/*
+ * net_close - 关闭 socket 并复位句柄
+ * 返回: NET_OK / NET_ERR_PARAM（sock 为 NULL）
+ * 说明: 已打开时关闭底层 fd；无论成功与否都置 fd 无效、used=false、user=NULL，
+ *       避免句柄被重复关闭。
+ */
 int net_close(net_sock_t *sock)
 {
     if (sock == NULL) {
@@ -318,6 +386,14 @@ int net_close(net_sock_t *sock)
 
 /* ---------------- TCP 服务端 ---------------- */
 
+/*
+ * net_listen - 创建 TCP 监听 socket
+ * 参数 @port:    监听端口（不能为 0）
+ *      @backlog: 连接队列长度；0 使用默认 4
+ * 返回: NET_OK / NET_ERR_PARAM / NET_ERR_IO
+ * 说明: 绑定 INADDR_ANY 并 listen，成功后设为非阻塞，便于 net_accept 轮询。
+ * 注意: 监听 socket 的 type 固定为 NET_TCP。
+ */
 int net_listen(net_sock_t *sock, uint16_t port, uint32_t backlog)
 {
     struct sockaddr_in addr;
@@ -357,6 +433,13 @@ int net_listen(net_sock_t *sock, uint16_t port, uint32_t backlog)
     return NET_OK;
 }
 
+/*
+ * net_accept - 接受一个 TCP 连接
+ * 参数 @listen_sock: 已打开的监听 socket
+ *      @client_sock: 输出客户端 socket（会被清零）
+ * 返回: NET_OK / NET_ERR_PARAM / NET_ERR_TIMEOUT（暂无连接）/ NET_ERR_IO
+ * 说明: 监听 socket 为非阻塞，无连接时返回 TIMEOUT，调用者可稍后再试。
+ */
 int net_accept(net_sock_t *listen_sock, net_sock_t *client_sock)
 {
     net_fd_t fd;
@@ -379,6 +462,16 @@ int net_accept(net_sock_t *listen_sock, net_sock_t *client_sock)
     return NET_OK;
 }
 
+/*
+ * net_select - 在多个 socket 上等待可读事件
+ * 参数 @socks:    socket 指针数组
+ *      @count:    数量，范围 (0, NET_SELECT_MAX]
+ *      @timeout_ms: 总超时
+ *      @readable: 输出数组，与 socks 一一对应
+ * 返回: 就绪个数（>=0）或 NET_ERR_PARAM / NET_ERR_IO
+ * 说明: 与 net_wait 一样按 NET_WAIT_SLICE_MS 切片，片间让出 CPU，避免饿死同进程
+ *       的其它任务；无任何打开 socket 时直接返回 0。
+ */
 int net_select(net_sock_t *const *socks, uint32_t count, uint32_t timeout_ms,
                bool *readable)
 {
@@ -460,6 +553,15 @@ int net_select(net_sock_t *const *socks, uint32_t count, uint32_t timeout_ms,
 /* ---------------- DNS ---------------- */
 
 
+/*
+ * net_dns_resolve - 解析主机名为 IPv4 点分十进制字符串
+ * 参数 @host: 主机名或 IP 字面量
+ *      @ip:   输出缓冲区
+ *      @size: 缓冲区容量
+ * 返回: NET_OK / NET_ERR_PARAM / NET_ERR_IO
+ * 说明: 只取 AF_INET 结果；使用 inet_ntoa，非线程安全（结果指向静态缓冲，
+ *       但这里立即拷贝到 ip）。
+ */
 int net_dns_resolve(const char *host, char *ip, uint32_t size)
 {
     struct addrinfo hints;
@@ -503,6 +605,10 @@ int net_dns_resolve(const char *host, char *ip, uint32_t size)
 
 #if defined(_WIN32) || (!defined(NET_USE_LWIP) && !defined(ROS_USE_LWIP))
 
+/*
+ * net_delay_ms - 毫秒级延时
+ * 说明: Windows 用 Sleep，POSIX 用 nanosleep；不可用于 ISR 或需要高精度定时的场景。
+ */
 static void net_delay_ms(uint32_t ms)
 {
 #if defined(_WIN32)
@@ -516,6 +622,15 @@ static void net_delay_ms(uint32_t ms)
 #endif
 }
 
+/*
+ * net_ping_once - 发送一次 ICMP Echo（Windows 实现，使用 IcmpSendEcho）
+ * 参数 @ip:         目标 IPv4 文本
+ *      @seq:        序列号，同时用于生成 payload 填充
+ *      @timeout_ms: 单包超时
+ *      @rtt_ms:     输出往返时延（毫秒）
+ * 返回: 0 成功，-1 失败/超时/地址非法
+ * 注意: IcmpSendEcho 需要管理员权限；payload 用 0x5A^seq 填充便于区分。
+ */
 #if defined(_WIN32)
 
 static int net_ping_once(const char *ip, uint32_t seq, uint32_t timeout_ms,
@@ -552,6 +667,11 @@ static int net_ping_once(const char *ip, uint32_t seq, uint32_t timeout_ms,
 
 #else /* !_WIN32 */
 
+/*
+ * net_now_ms - 读取单调时钟毫秒数
+ * 返回: 自任意起点以来的毫秒数，仅用于计算时间差。
+ * 说明: 使用 CLOCK_MONOTONIC，避免系统时间跳变影响 RTT 统计。
+ */
 static uint64_t net_now_ms(void)
 {
     struct timespec ts;
@@ -560,6 +680,13 @@ static uint64_t net_now_ms(void)
     return (uint64_t)ts.tv_sec * 1000U + (uint64_t)(ts.tv_nsec / 1000000L);
 }
 
+/*
+ * net_icmp_sum - 计算 ICMP 头校验和
+ * 参数 @data: 待校验数据（调用前 checksum 字段应为 0）
+ *      @len:  字节数
+ * 返回: 16 位反码和
+ * 说明: 按主机字节序累加 16 位字，奇数长度时补一个字节，最后折叠进位取反。
+ */
 static uint16_t net_icmp_sum(const void *data, uint32_t len)
 {
     const uint16_t *p = (const uint16_t *)data;
@@ -578,6 +705,16 @@ static uint16_t net_icmp_sum(const void *data, uint32_t len)
     return (uint16_t)(~sum);
 }
 
+/*
+ * net_ping_once - 发送一次 ICMP Echo（POSIX 实现）
+ * 参数 @ip:         目标 IPv4 文本
+ *      @seq:        序列号，用于匹配回包
+ *      @timeout_ms: 单包总超时
+ *      @rtt_ms:     输出往返时延（毫秒）
+ * 返回: 0 成功，-1 失败/超时/地址非法
+ * 说明: 先尝试无特权 ICMP socket（SOCK_DGRAM），失败再退回 SOCK_RAW（通常需 root）。
+ *       raw 模式下回包带 IP 头，需按 ihl 跳过；用 ident+seq 过滤非本进程回包。
+ */
 static int net_ping_once(const char *ip, uint32_t seq, uint32_t timeout_ms,
                          uint32_t *rtt_ms)
 {
@@ -668,6 +805,18 @@ static int net_ping_once(const char *ip, uint32_t seq, uint32_t timeout_ms,
 
 #endif /* _WIN32 */
 
+/*
+ * net_ping - 连续 ICMP 探测并统计（有 ICMP 实现的平台）
+ * 参数 @host:        目标主机名或 IP
+ *      @count:       发送包数（>0）
+ *      @interval_ms: 包间隔；0 使用 NET_PING_DEFAULT_MS
+ *      @timeout_ms:  单包超时；0 使用 NET_PING_DEFAULT_MS
+ *      @cb:          每包回调（可为 NULL）
+ *      @user:        回调透传参数
+ *      @stat:        输出统计（可为 NULL）
+ * 返回: NET_OK / NET_ERR_PARAM / NET_ERR_IO（域名解析失败）
+ * 注意: 超时参数与间隔共用默认值；平均 RTT 仅在收到包时计算，避免除零。
+ */
 int net_ping(const char *host, uint32_t count, uint32_t interval_ms,
              uint32_t timeout_ms, net_ping_cb cb, void *user,
              net_ping_stat_t *stat)
@@ -725,6 +874,11 @@ int net_ping(const char *host, uint32_t count, uint32_t interval_ms,
 
 #else /* lwIP：无 ICMP socket */
 
+/*
+ * net_ping - lwIP 平台桩实现
+ * 返回: 恒为 NET_ERR_NOT_SUPPORTED（lwIP 通常未启用 ICMP socket）。
+ * 说明: 所有参数被显式忽略，保持与有 ICMP 实现平台相同的函数签名。
+ */
 int net_ping(const char *host, uint32_t count, uint32_t interval_ms,
              uint32_t timeout_ms, net_ping_cb cb, void *user,
              net_ping_stat_t *stat)

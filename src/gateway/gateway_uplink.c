@@ -17,6 +17,11 @@
 
 /* ============================== 组包 ============================== */
 
+/*
+ * 生成上报消息 id："gw-" + tick(8 位十六进制) + 自增序号(4 位十六进制)，
+ * 固定 15 字符 + NUL，输出受 cap 限制。
+ * seq 为函数内静态变量，非线程安全：仅在上报路径（持锁或单任务）中使用。
+ */
 static void make_msg_id(char *buf, uint32_t cap)
 {
     static uint32_t seq;
@@ -26,6 +31,16 @@ static void make_msg_id(char *buf, uint32_t cap)
 }
 
 /* 组包：id + params + time（只构造 var_t，JSON 文本由调用方用 var_json 生成） */
+/*
+ * 参数：keys/vals 为并行数组（长度 count），vals 指向设备值表中的 value_t；
+ *       root 为输出对象。
+ * 返回：GATEWAY_OK / GATEWAY_ERR_PARAM（root 为空）/ GATEWAY_ERR_IO（分配或写入失败）。
+ * 所有权：成功后 root 归调用方，需 var_free；失败路径内部已释放。
+ * 注意：var_object_put_var 会深拷贝，故 params 写入 root 后仍需 var_free(&params)；
+ *       time 为占位时间（tick + 固定基准 1700000000000），不是真实 Unix 时间。
+ * 易错点：id 使用栈上缓冲，而 var_set_string 是借用语义，
+ *         返回后若该栈帧被覆盖，序列化时 id 可能损坏。
+ */
 static int build_payload(const char *const *keys, value_t *const *vals,
                          uint16_t count, var_t *root)
 {
@@ -70,6 +85,13 @@ static int build_payload(const char *const *keys, value_t *const *vals,
     return GATEWAY_OK;
 }
 
+/*
+ * 收集待上报值到并行数组，最多 max 个。
+ * 过滤规则：仅上报质量 GOOD 的值；force=false 时还要求 dirty。
+ * 返回收集数量（可能为 0）。
+ * 注意：keys 指向值表内部的 key 字符串、vals 指向值表节点，
+ *       只在本次持锁区间内有效；调用方必须持 gateway_lock。
+ */
 static uint16_t collect_values(gateway_dev_t *dev, bool force,
                                const char **keys, value_t **vals,
                                uint16_t max)
@@ -95,6 +117,14 @@ static uint16_t collect_values(gateway_dev_t *dev, bool force,
     return n;
 }
 
+/*
+ * 组包实现：收集单台设备的值 -> 构造 var_t -> 序列化到 buf。
+ * 参数：dev 设备；force 是否忽略 dirty；buf/cap JSON 输出缓冲。
+ * 返回：写入字节数 / 0（没有可上报值）/ 负错误码（PARAM 或 IO）。
+ * 并发：收集与 build_payload 在 gateway_lock 内完成（值表可能被采集任务修改），
+ *       序列化在锁外执行，缩短临界区。
+ * 所有权：root 在本函数内构造并释放，调用方只拿到文本。
+ */
 static int gateway_uplink_build_json_impl(const gateway_dev_t *dev, bool force, char *buf,
                          uint32_t cap)
 {
@@ -130,12 +160,22 @@ static int gateway_uplink_build_json_impl(const gateway_dev_t *dev, bool force, 
     return (len < 0) ? GATEWAY_ERR_IO : len;
 }
 
+/* gateway_uplink_build_json_impl 的公开入口（便于测试直接调用）。 */
 int gateway_uplink_build_json(const gateway_dev_t *dev, bool force, char *buf,
                          uint32_t cap)
 {
     return gateway_uplink_build_json_impl(dev, force, buf, cap);
 }
 
+/*
+ * 上报实现：遍历全部主站/设备，把待上报值按 max_points 分批组包发布。
+ * 返回：已上报设备数；负数错误码（无主站 = PARAM）。
+ * 主题格式："$thing/<device_id>/property/report"，payload 为 JSON 文本。
+ * 数据流：值表 -> collect（持锁）-> build_payload（持锁）-> 序列化（锁外）->
+ *         master_publish_topic；发布成功后才清 dirty，失败保留以便重试。
+ * 边界：平台离线时直接返回 0 且保留 dirty；单设备分多帧时逐帧推进 off。
+ * 注意：任一次发布失败立即返回已发送设备数（可能为 0），剩余值保持 dirty。
+ */
 static int gateway_uplink_report_impl(bool force)
 {
     char topic[96];
@@ -222,6 +262,7 @@ static int gateway_uplink_report_impl(bool force)
     return sent;
 }
 
+/* gateway_uplink_report_impl 的公开入口。 */
 int gateway_uplink_report(bool force)
 {
     return gateway_uplink_report_impl(force);
@@ -230,6 +271,11 @@ int gateway_uplink_report(bool force)
 /* ============================== 下行 ============================== */
 
 /* property/get 应答：返回全部有效属性（键为 "设备.属性"） */
+/*
+ * 键名拼接为 "<dev_id>.<key>"，长度取 ID_MAX + KEY_MAX + 2（'.' 与 NUL）。
+ * 只收录质量 GOOD 的值；数据对象在锁内构造，回复（可能阻塞）在锁外执行。
+ * 所有权：data 在本函数内释放，master_reply 只读取。
+ */
 static void reply_status(const char *topic, const var_t *req)
 {
     var_t data;
@@ -276,6 +322,11 @@ static void reply_status(const char *topic, const var_t *req)
     var_free(&data);
 }
 
+/*
+ * 处理 service 调用：支持 "poll"/"gw.poll"（立即采集一次）与
+ * "report"/"gw.report"（强制上报），未知服务返回错误应答。
+ * 返回 void；应答通过 master_reply 发出（成功标志由结果决定）。
+ */
 static void on_service(const char *topic, const var_t *req)
 {
     const char *svc = var_object_get_str(req, "service");
@@ -300,6 +351,11 @@ static void on_service(const char *topic, const var_t *req)
 
 /* 在全部设备中定位属性：
  *   "dev_id.key" 指定设备；否则按属性名在各设备值表中全局匹配。 */
+/*
+ * 返回 true 且写出 dev_out/key_out；找不到或同名属性跨设备（歧义）返回 false。
+ * key_out 指向 name 内部（".key" 之后），故 name 的生命周期需覆盖本次调用。
+ * 边界：点号在首字符或末尾时不视为设备前缀（如 ".a"/"dev."）。
+ */
 static bool find_property(const char *name, gateway_dev_t **dev_out,
                           const char **key_out)
 {
@@ -360,6 +416,15 @@ static bool find_property(const char *name, gateway_dev_t **dev_out,
     return true;
 }
 
+/*
+ * 单个属性的下行写入（var_object_foreach 回调）。
+ * 参数：name 属性名（可带 "dev." 前缀）；value 目标值；
+ *       ctx 指向调用方的成功标志 int（任一失败置 0）。
+ * 返回 true 继续遍历（即使失败也不中断，尽量写入更多属性）。
+ * 注意：BOOL 先转 int32 再写（网关值表只存数值）；
+ *       tmp 为栈上临时 var，仅本次调用有效。
+ * 并发：调用方（on_property_set）已持 gateway_lock。
+ */
 static bool set_property_one(const char *name, const var_t *value, void *ctx)
 {
     gateway_dev_t *dev;
@@ -383,6 +448,12 @@ static bool set_property_one(const char *name, const var_t *value, void *ctx)
     return true;
 }
 
+/*
+ * property/set 下行处理：解析 params 对象 -> 逐个属性写入设备 -> 统一应答。
+ * params 非对象时返回 "invalid params"；部分属性失败时整体应答 ok=0，
+ * 但已成功写入的属性不会回滚（写操作本身不可撤销）。
+ * 并发：遍历写入期间持 gateway_lock，避免与采集任务并发修改值表。
+ */
 static void on_property_set(master_cmd_e cmd, const char *topic,
                             const var_t *msg, void *user)
 {
@@ -404,6 +475,7 @@ static void on_property_set(master_cmd_e cmd, const char *topic,
                        NULL);
 }
 
+/* property/get 回调：msg 有效时构造全量状态应答（见 reply_status）。 */
 static void on_property_get(master_cmd_e cmd, const char *topic,
                             const var_t *msg, void *user)
 {
@@ -415,6 +487,7 @@ static void on_property_get(master_cmd_e cmd, const char *topic,
     }
 }
 
+/* service/call 回调：转交 on_service 分派具体服务。 */
 static void on_service_call(master_cmd_e cmd, const char *topic,
                             const var_t *msg, void *user)
 {
@@ -426,6 +499,12 @@ static void on_service_call(master_cmd_e cmd, const char *topic,
     }
 }
 
+/*
+ * setting/set 下行：读取 config.report.interval（秒）与 max_points 并应用。
+ * interval 会转换为毫秒；上限按 0x7FFFFFFF/1000 校验，防止 32 位乘法溢出。
+ * 非法 interval 直接应答错误并返回，不再处理 max_points。
+ * 参数越界（非正、过大）时保持原值（set_report_* 内部还会二次过滤）。
+ */
 static void on_setting_set(master_cmd_e cmd, const char *topic,
                            const var_t *msg, void *user)
 {
@@ -457,6 +536,11 @@ static void on_setting_set(master_cmd_e cmd, const char *topic,
     (void)master_reply(topic, msg, 1, "success", NULL);
 }
 
+/*
+ * setting/get 上行：返回 config.report 的当前值（interval 以秒计）。
+ * 分配失败时静默返回（不回复），避免在内存紧张时继续占用堆。
+ * 所有权：data/report 均在本函数内释放。
+ */
 static void on_setting_get(master_cmd_e cmd, const char *topic,
                            const var_t *msg, void *user)
 {
@@ -491,6 +575,7 @@ static void on_database_sync(master_cmd_e cmd, const char *topic,
     (void)master_reply(topic, msg, 0, "not supported", NULL);
 }
 
+/* database 加载请求：网关无本地库，仍回复 ACK 但标记不支持。 */
 static void on_database_load(master_cmd_e cmd, const char *topic,
                              const var_t *msg, void *user)
 {
@@ -500,6 +585,9 @@ static void on_database_load(master_cmd_e cmd, const char *topic,
 }
 
 /* 未知主题（主要是各类上报的 response）：不回复，避免 ACK 循环 */
+/*
+ * 空实现是刻意的：若对平台应答再回 ACK，会形成无限往返。
+ */
 static void on_unknown(master_cmd_e cmd, const char *topic,
                        const var_t *msg, void *user)
 {
@@ -509,6 +597,10 @@ static void on_unknown(master_cmd_e cmd, const char *topic,
     (void)user;
 }
 
+/*
+ * 挂接网关的全部下行回调到 master 模块（一次性设置）。
+ * 未注册的字段保持 NULL，由 master 侧按无回调处理。
+ */
 void gateway_uplink_attach(void)
 {
     master_callbacks_t cbs;

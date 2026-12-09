@@ -9,11 +9,13 @@ static void tm1637_delay(void)
     hal_delay_us(5);
 }
 
+/* 写 DIO 电平，返回 HAL 层错误码。 */
 static int tm1637_dio(tm1637_handle_t *handle, hal_gpio_level_e level)
 {
     return hal_gpio_write(handle->config.dio, level);
 }
 
+/* 写 CLK 电平，返回 HAL 层错误码。 */
 static int tm1637_clk(tm1637_handle_t *handle, hal_gpio_level_e level)
 {
     return hal_gpio_write(handle->config.clk, level);
@@ -86,6 +88,7 @@ static int tm1637_write_byte(tm1637_handle_t *handle, uint8_t value)
     return tm1637_clk(handle, HAL_GPIO_LOW);
 }
 
+/* 下发显示开关命令：开启时带上亮度档位（0..7），关闭时不带亮度。 */
 static int tm1637_update_display(tm1637_handle_t *handle, bool on)
 {
     uint8_t cmd = on
@@ -100,6 +103,11 @@ static int tm1637_update_display(tm1637_handle_t *handle, bool on)
     return HAL_OK;
 }
 
+/* 初始化 TM1637：配置 CLK/DIO 为输出并置高，校验位数、显存与亮度，
+ * 清空显存后以自动地址递增模式写入全 0，并打开显示。
+ * 前置条件：config->gram 长度不少于 digits。
+ * 返回 HAL_INVALID_PARAM/HAL_IO_ERROR/HAL_OK。
+ */
 int tm1637_init(tm1637_handle_t *handle, const tm1637_config_t *config)
 {
     uint8_t i;
@@ -156,6 +164,7 @@ int tm1637_init(tm1637_handle_t *handle, const tm1637_config_t *config)
     return HAL_OK;
 }
 
+/* 反初始化：关闭显示并清除初始化标志。 */
 int tm1637_deinit(tm1637_handle_t *handle)
 {
     if (handle == NULL) {
@@ -168,6 +177,7 @@ int tm1637_deinit(tm1637_handle_t *handle)
     return HAL_OK;
 }
 
+/* 清空显存并立即刷新到数码管。 */
 int tm1637_clear(tm1637_handle_t *handle)
 {
     uint8_t i;
@@ -181,6 +191,7 @@ int tm1637_clear(tm1637_handle_t *handle)
     return tm1637_show(handle);
 }
 
+/* 将显存按自动地址递增方式写入所有位（从地址 0 开始），完成后打开显示。 */
 int tm1637_show(tm1637_handle_t *handle)
 {
     uint8_t i;
@@ -211,6 +222,9 @@ int tm1637_show(tm1637_handle_t *handle)
     return tm1637_update_display(handle, true);
 }
 
+/* 修改显存中的单个段：x 为位索引（0..digits-1），y 为段索引 0..7，
+ * 掩码 = 1<<y。仅改显存，需调用 show 才刷新。越界返回 HAL_INVALID_PARAM。
+ */
 int tm1637_draw_pixel(tm1637_handle_t *handle, uint8_t x, uint8_t y, bool on)
 {
     uint8_t mask;
@@ -231,6 +245,7 @@ int tm1637_draw_pixel(tm1637_handle_t *handle, uint8_t x, uint8_t y, bool on)
     return HAL_OK;
 }
 
+/* 设置亮度档位 0..7 并立即生效；越界返回 HAL_INVALID_PARAM。 */
 int tm1637_set_brightness(tm1637_handle_t *handle, uint8_t brightness)
 {
     if (handle == NULL || !handle->initialized) {
@@ -243,6 +258,7 @@ int tm1637_set_brightness(tm1637_handle_t *handle, uint8_t brightness)
     return tm1637_update_display(handle, true);
 }
 
+/* 打开/关闭数码管显示（关闭时显存内容保留）。 */
 int tm1637_set_display(tm1637_handle_t *handle, bool on)
 {
     if (handle == NULL || !handle->initialized) {

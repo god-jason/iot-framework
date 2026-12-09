@@ -22,23 +22,27 @@ static volatile uint32_t s_slow_count;
 static char s_order[8];
 static int s_order_len;
 
+/* 通用计数回调：把 arg 指向的 volatile 计数加一 */
 static void count_cb(void *arg)
 {
     (*(volatile uint32_t *)arg)++;
 }
 
+/* 快速周期定时器回调：统计 5ms 触发次数 */
 static void fast_cb(void *arg)
 {
     (void)arg;
     s_fast_count++;
 }
 
+/* 慢速周期定时器回调：统计 7ms 触发次数 */
 static void slow_cb(void *arg)
 {
     (void)arg;
     s_slow_count++;
 }
 
+/* 顺序记录回调：把 arg 编码的字符按触发顺序写入 s_order */
 static void order_cb(void *arg)
 {
     char c = (char)(intptr_t)arg;
@@ -51,6 +55,8 @@ static void order_cb(void *arg)
 #if ROS_USE_TIMER_TASK
 static const char *s_cb_task_name;
 
+/* 回调上下文探测：记录回调执行时 ros_current() 的任务名
+ * 说明：在 ROS_USE_TIMER_TASK 下，回调应在专用 "timer" 任务中执行。 */
 static void context_cb(void *arg)
 {
     ros_task_t *cur;
@@ -61,6 +67,9 @@ static void context_cb(void *arg)
 }
 #endif
 
+/* 用例：初始化与启动/停止参数校验
+ * 断言意图：NULL 定时器/回调、周期 0 被拒；合法初始化后 running 为 false、
+ *   period/name 正确；start(NULL)/start(周期 0)/stop(NULL) 均返回非法参数。 */
 static void test_timer_init(void)
 {
     ros_timer_t t;
@@ -85,6 +94,9 @@ static void test_timer_init(void)
     tf_end();
 }
 
+/* 用例：单次触发后自动停止
+ * 断言意图：10ms 单次定时器在 15ms 后计数为 1 且 running 变 false；再等 20ms
+ *   计数仍为 1，证明不会重复触发。 */
 static void test_timer_once(void)
 {
     ros_timer_t one;
@@ -107,6 +119,9 @@ static void test_timer_once(void)
     tf_end();
 }
 
+/* 用例：周期触发与停止
+ * 断言意图：10ms 周期定时器运行 35ms 后至少触发 3 次；stop 后 running=false，
+ *   再等 30ms 计数保持不变，证明停止后不再产生回调。 */
 static void test_timer_periodic(void)
 {
     ros_timer_t period;
@@ -131,6 +146,9 @@ static void test_timer_periodic(void)
     tf_end();
 }
 
+/* 用例：多个周期定时器并行
+ * 断言意图：5ms 与 7ms 两个周期定时器同时运行 35ms，分别触发 7 次与 5 次，
+ *   验证互不干扰；多睡 1ms 以确保到期回调在任务模式下已清空队列再停止。 */
 static void test_timer_multi(void)
 {
     tf_begin("ros/定时器-多周期并行");
@@ -161,6 +179,9 @@ static void test_timer_multi(void)
     tf_end();
 }
 
+/* 用例：运行中重启定时器
+ * 断言意图：10ms 周期触发 1 次后以 20ms 重启，应从当前时刻重新计时（25ms 内
+ *   只再触发 1 次）且 period 更新为 20；停止后再等不应触发。 */
 static void test_timer_restart(void)
 {
     tf_begin("ros/定时器-运行中重启");
@@ -185,6 +206,9 @@ static void test_timer_restart(void)
     tf_end();
 }
 
+/* 用例：同一时刻到期的回调顺序
+ * 断言意图：两个均为 10ms 的定时器按启动顺序触发，记录应为 "AB"，验证同刻
+ *   回调按启动先后排序。 */
 static void test_timer_order(void)
 {
     tf_begin("ros/定时器-同刻顺序");
@@ -207,6 +231,9 @@ static void test_timer_order(void)
     tf_end();
 }
 
+/* 用例：回调在定时器任务上下文中执行
+ * 断言意图：仅在 ROS_USE_TIMER_TASK 下编译；回调内 ros_current() 应为非空且
+ *   任务名恰为 "timer"，证明回调不直接在中断或调用者上下文运行。 */
 static void test_timer_context(void)
 {
 #if ROS_USE_TIMER_TASK
@@ -229,6 +256,7 @@ static void test_timer_context(void)
 #endif
 }
 
+/* 软件定时器测试入口：依次运行全部用例 */
 void ros_test_timer(void)
 {
     test_timer_init();

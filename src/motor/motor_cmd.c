@@ -18,6 +18,13 @@ static motor_t *s_motors[MOTOR_CMD_MAX];
 static uint8_t s_motor_count;
 static bool s_motor_cmd_ready;
 
+/*
+ * 按对象指针查找已登记的下标。
+ * 参数：motor 电机对象。
+ * 返回：命中返回下标（>=0）；未登记返回 -1。
+ * 说明：按指针同一性比较，用于 add 去重与命令按 id 定位实例；
+ *       只遍历前 s_motor_count 项，未初始化部分不参与。
+ */
 static int motor_cmd_index(const motor_t *motor)
 {
     uint8_t i;
@@ -30,6 +37,14 @@ static int motor_cmd_index(const motor_t *motor)
     return -1;
 }
 
+/*
+ * motor 命令处理入口。
+ * 参数：ctx 命令输出上下文；args 形如 "<id> <action> [value]"。
+ * 返回：0 成功；参数非法、id 不存在、动作未知或底层调用失败返回 -1。
+ * 说明：先解析 argc 与 id 并校验实例存在，再按动作分发：speed 为带符号值，
+ *       dir 限定在 MOTOR_STOPPED..MOTOR_BRAKING 区间，stop/info 无附加参数。
+ *       value 仅在 argc>=3 时有效，避免越界访问 argv[2]。
+ */
 static int motor_cmd_handler(cmd_ctx_t *ctx, const char *args)
 {
     char buf[96];
@@ -86,10 +101,18 @@ static int motor_cmd_handler(cmd_ctx_t *ctx, const char *args)
     return 0;
 }
 
+/* roshell 命令描述符：绑定名称/帮助/处理函数，其余可选回调置空。 */
 static const cmd_t s_motor_def = {
     "motor", "motor control", motor_cmd_handler, NULL, NULL, NULL, NULL
 };
 
+/*
+ * 向 roshell 注册 motor 命令（幂等）。
+ * 参数：无。
+ * 返回：无。
+ * 说明：借助 s_motor_cmd_ready 保证全局命令表只注册一次；注册结果被忽略，
+ *       命令不可用不应影响组件本身运行。
+ */
 void motor_cmd_register(void)
 {
     if (s_motor_cmd_ready) {
@@ -99,6 +122,13 @@ void motor_cmd_register(void)
     (void)cmd_register(&s_motor_def);
 }
 
+/*
+ * 登记电机实例，供 motor 命令按 id 访问。
+ * 参数：motor 电机对象。
+ * 返回：无。
+ * 说明：重复登记或表满（MOTOR_CMD_MAX）时静默返回；登记成功后兜底调用
+ *       register，避免应用忘记显式注册导致命令缺失。
+ */
 void motor_cmd_add(motor_t *motor)
 {
     if (motor_cmd_index(motor) >= 0 || s_motor_count >= MOTOR_CMD_MAX) {

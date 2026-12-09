@@ -11,6 +11,12 @@
 #include "endian.h"
 #include "hex.h"
 
+/*
+ * 字节基础工具用例。
+ * 覆盖：compare 的字典序与 NULL 语义、equal、copy/fill/reverse 及安全空操作。
+ * 关键断言：NULL 比较按“空值更小”返回 ±1；copy 任一入参为 NULL 时不写坏内存；
+ *           reverse 在 len<2 时保持原样。
+ */
 void ut_bytes(void)
 {
     uint8_t a[4] = { 1, 2, 3, 4 };
@@ -56,6 +62,12 @@ void ut_bytes(void)
     tf_end();
 }
 
+/*
+ * BCD 编解码用例。
+ * 覆盖：多字节/单字节编码、低位对齐、解码回算、容量不足、非法半字节、NULL。
+ * 关键断言：编码按右对齐（1 位数字落在低半字节）；解码遇 >9 的半字节返回 -1；
+ *           is_valid 对空数据视为合法、对 NULL+非零长度视为非法。
+ */
 void ut_bcd(void)
 {
     uint8_t buf[2];
@@ -101,6 +113,11 @@ void ut_bcd(void)
     tf_end();
 }
 
+/*
+ * 端序工具用例。
+ * 覆盖：16/32/64 位翻转、LE/BE 读写往返、NULL 指针安全。
+ * 关键断言：写入后字节排列符合目标端序；NULL 读返回 0、NULL 写为空操作。
+ */
 void ut_endian(void)
 {
     uint8_t buf[8];
@@ -146,6 +163,12 @@ void ut_endian(void)
     tf_end();
 }
 
+/*
+ * 十六进制编解码用例。
+ * 覆盖：大小写编码、空间不足、解码长度/字符合法性、输出容量与 NULL。
+ * 关键断言：编码需 len*2+1 字节且写入 NUL；奇数长度或非十六进制字符解码失败；
+ *           解码 written 仅在成功时反映真实字节数。
+ */
 void ut_hex(void)
 {
     char out[16];

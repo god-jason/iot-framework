@@ -22,6 +22,8 @@ typedef struct {
 
 static stm32_exti_slot_t s_stm32_exti[16];
 
+/* 选择 EXTI 线 index 对应的 GPIO 端口（写 AFIO->EXTICR）。
+ * EXTICR 每 4 条线一组、每条占 4 位；port 0..6 对应 PA..PG。 */
 static void stm32_exti_port_select(uint32_t index, uint32_t port)
 {
     uint32_t reg = index / 4U;
@@ -31,6 +33,8 @@ static void stm32_exti_port_select(uint32_t index, uint32_t port)
                         ((port & 0x0FUL) << shift);
 }
 
+/* 由 EXTI 线号映射到 NVIC 中断号。
+ * 0..4 各自独立入口，5..9 共用 EXTI9_5，10..15 共用 EXTI15_10。 */
 static IRQn_Type stm32_exti_irqn(uint32_t index)
 {
     if (index <= 4U) {
@@ -42,6 +46,12 @@ static IRQn_Type stm32_exti_irqn(uint32_t index)
     return EXTI15_10_IRQn;
 }
 
+/* 初始化一路 EXTI 外部中断。
+ * 参数 pin：HAL 引脚编码（含端口与线号）；config：触发边沿、回调、优先级。
+ * 前提：内部会自动开启 AFIO 与对应 GPIO 端口时钟。
+ * 步骤：GPIO 配输入 -> 清 EXTI 使能/边沿 -> 设 RTSR/FTSR -> 选端口 ->
+ * 清挂起 -> 记录回调 -> 设 NVIC 优先级并开中断。
+ * 返回 HAL_OK/HAL_INVALID_PARAM。 */
 int hal_exti_init(uint16_t pin, const hal_exti_config_t *config)
 {
     hal_gpio_config_t gpio;
@@ -101,6 +111,8 @@ int hal_exti_init(uint16_t pin, const hal_exti_config_t *config)
     return HAL_OK;
 }
 
+/* 使能已初始化 EXTI 线的中断（置 IMR 并使能 NVIC）。
+ * 未初始化或线号非法返回 HAL_NOT_READY。 */
 int hal_exti_enable(uint16_t pin)
 {
     uint32_t index = HAL_PIN_GET_INDEX(pin);
@@ -113,6 +125,8 @@ int hal_exti_enable(uint16_t pin)
     return HAL_OK;
 }
 
+/* 关闭 EXTI 线中断（清 IMR 并禁用 NVIC），保留线号与端口配置。
+ * 线号非法返回 HAL_INVALID_PARAM。 */
 int hal_exti_disable(uint16_t pin)
 {
     uint32_t index = HAL_PIN_GET_INDEX(pin);
@@ -125,6 +139,8 @@ int hal_exti_disable(uint16_t pin)
     return HAL_OK;
 }
 
+/* 清除 EXTI 挂起标志与 NVIC 挂起，用于中断处理前后消除误触发。
+ * 线号非法返回 HAL_INVALID_PARAM。 */
 int hal_exti_clear(uint16_t pin)
 {
     uint32_t index = HAL_PIN_GET_INDEX(pin);
@@ -137,6 +153,8 @@ int hal_exti_clear(uint16_t pin)
     return HAL_OK;
 }
 
+/* 反初始化 EXTI 线：关中断、清挂起、端口选择归零并清除回调。
+ * 线号非法返回 HAL_INVALID_PARAM。 */
 int hal_exti_deinit(uint16_t pin)
 {
     uint32_t index = HAL_PIN_GET_INDEX(pin);
@@ -153,6 +171,8 @@ int hal_exti_deinit(uint16_t pin)
     return HAL_OK;
 }
 
+/* 公共中断派发：扫描 [first,last] 线，逐条写 1 清 PR 并调用已注册回调。
+ * 在中断上下文执行；回调参数为原始 pin 与 user_data。 */
 static void stm32_exti_dispatch(uint32_t first, uint32_t last)
 {
     uint32_t pending = EXTI->PR;
@@ -172,36 +192,43 @@ static void stm32_exti_dispatch(uint32_t first, uint32_t last)
     }
 }
 
+/* EXTI0 中断入口：派发线 0。 */
 void EXTI0_IRQHandler(void)
 {
     stm32_exti_dispatch(0U, 0U);
 }
 
+/* EXTI1 中断入口：派发线 1。 */
 void EXTI1_IRQHandler(void)
 {
     stm32_exti_dispatch(1U, 1U);
 }
 
+/* EXTI2 中断入口：派发线 2。 */
 void EXTI2_IRQHandler(void)
 {
     stm32_exti_dispatch(2U, 2U);
 }
 
+/* EXTI3 中断入口：派发线 3。 */
 void EXTI3_IRQHandler(void)
 {
     stm32_exti_dispatch(3U, 3U);
 }
 
+/* EXTI4 中断入口：派发线 4。 */
 void EXTI4_IRQHandler(void)
 {
     stm32_exti_dispatch(4U, 4U);
 }
 
+/* EXTI9_5 中断入口：派发线 5..9。 */
 void EXTI9_5_IRQHandler(void)
 {
     stm32_exti_dispatch(5U, 9U);
 }
 
+/* EXTI15_10 中断入口：派发线 10..15。 */
 void EXTI15_10_IRQHandler(void)
 {
     stm32_exti_dispatch(10U, 15U);

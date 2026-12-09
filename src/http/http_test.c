@@ -16,6 +16,11 @@
 static char g_body[512];
 static uint32_t g_body_len;
 
+/*
+ * body_cb - 接收响应体的测试回调：累积到全局缓冲 g_body
+ * 返回: 恒为 0（不中止传输）。
+ * 说明: 缓冲区将满时截断本次拷贝并留 1 字节给 '\0'，保证字符串断言安全。
+ */
 static int body_cb(const uint8_t *data, uint32_t len, void *user)
 {
     (void)user;
@@ -28,6 +33,17 @@ static int body_cb(const uint8_t *data, uint32_t len, void *user)
     return 0;
 }
 
+/*
+ * http_server - 测试用回环 HTTP 服务端连接处理函数
+ * 参数 @fd:   已接受的连接；@user: 未使用
+ * 说明: 逐字节读到空行以解析请求头，按 Content-Length 读取请求体，然后按路径
+ *       返回固定响应：
+ *         GET  /hello -> 200 "hello"（5 字节）
+ *         POST /echo  -> 200 回显请求体（长度按实际收到字节）
+ *         GET  /hdr   -> 200 "ok"/"no"，用于验证自定义头 X-Test: 42 是否送达
+ *         其它        -> 404 "nope"
+ * 注意: 响应均带 Connection: close 与 Content-Length，便于客户端校验截断。
+ */
 static void http_server(intptr_t fd, void *user)
 {
     char req[1024];
@@ -110,12 +126,29 @@ static void http_server(intptr_t fd, void *user)
     }
 }
 
+/*
+ * body_reset - 清空响应体累积缓冲，供每个用例开始前调用
+ */
 static void body_reset(void)
 {
     g_body_len = 0U;
     g_body[0] = '\0';
 }
 
+/*
+ * ut_http - http 组件回归测试入口
+ * 覆盖场景与断言意图：
+ *   - URL 解析：验证 host/port/path 拆分，缺省端口 80、缺省路径 "/"，拒绝 ftp://，
+ *     识别 https:// 并置 https 标志。
+ *   - GET：请求 /hello，断言状态码 200、Content-Length=5、Content-Type 正确，
+ *     且回调收到的 body 恰为 "hello"（检验头部与 body 边界处理）。
+ *   - 自定义请求头：发送 X-Test: 42，服务端回 "ok" 证明头被正确写入。
+ *   - 非法请求头：名称含 ':' 时在发包前直接返回 NET_ERR_PARAM（注入防护）。
+ *   - POST：向 /echo 发送 "ping123"，断言状态码与回显内容一致。
+ *   - 文件下载：/hello 下载到临时文件，断言文件大小与前/后字节，随后清理。
+ *   - 404：断言状态码原样返回 404（不当作传输错误）。
+ *   - HTTPS 与非法 URL：分别返回 NET_ERR_NOT_SUPPORTED / NET_ERR_PARAM。
+ */
 void ut_http(void)
 {
     ntu_server_t srv;

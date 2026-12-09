@@ -17,6 +17,7 @@
 
 #define STM32_IWDG_LSI_HZ       40000U
 
+/* 由 RCC_CFGR.PPRE1(bit10:8) 计算 APB1 时钟（WWDG 计数时钟源为 PCLK1）。 */
 static uint32_t stm32_pclk1(void)
 {
     uint32_t pre = (RCC->CFGR >> 8) & 0x7U;
@@ -31,6 +32,8 @@ static uint32_t stm32_pclk1(void)
 }
 
 /* IWDG：返回 PR 编码，reload 由输出参数带回。 */
+/* LSI≈40kHz，total = timeout_ms*40；遍历 PR 0..6（分频 4<<pr），
+ * 取使 RLR<=0xFFF 的最小分频；都超出时用最大分频与 0xFFF。 */
 static uint32_t stm32_iwdg_calc(uint32_t timeout_ms, uint32_t *reload)
 {
     uint32_t total = timeout_ms * (STM32_IWDG_LSI_HZ / 1000U);
@@ -52,6 +55,11 @@ static uint32_t stm32_iwdg_calc(uint32_t timeout_ms, uint32_t *reload)
     return 6U;
 }
 
+/* 计算 WWDG 超时对应的计数器与预分频编码。
+ * 计数时钟 = PCLK1/4096/2^WDGTB，计数器只有 7 位（每步约 1 个计数周期）。
+ * 选取使超时步数不超过 64 的最小 WDGTB；window_ms 用于计算下窗口值
+ * （CFR.W[6:0]，必须小于计数器上限）。
+ * 输出 *window，返回 WDGTB(0..3)。 */
 static uint32_t stm32_wwdg_calc(uint32_t timeout_ms, uint32_t window_ms,
                                 uint32_t *window)
 {
@@ -94,6 +102,10 @@ static uint32_t stm32_wwdg_calc(uint32_t timeout_ms, uint32_t window_ms,
     return wdgtb;
 }
 
+/* 初始化独立看门狗或窗口看门狗。
+ * IWDG：写 KR=0x5555 解锁 PR/RLR，等 SR 更新完成再 KR=0xAAAA 重装。
+ * WWDG：CFR 配置窗口与 WDGTB，CR 写入计数值；此时 WDGA 未置位，尚未启动。
+ * 超时为 0 或类型非法返回 HAL_INVALID_PARAM；成功返回 HAL_OK。 */
 int hal_wdg_init(hal_wdg_t *handle, const hal_wdg_config_t *config)
 {
     uint32_t reload;
@@ -130,6 +142,9 @@ int hal_wdg_init(hal_wdg_t *handle, const hal_wdg_config_t *config)
     return HAL_OK;
 }
 
+/* 启动看门狗。
+ * IWDG 写 KR=0xCCCC 启动；WWDG 置 CR.WDGA。
+ * 未初始化返回 HAL_NOT_READY；启动后 F1 上不可再停止。 */
 int hal_wdg_start(hal_wdg_t *handle)
 {
     if (handle == NULL) {
@@ -147,6 +162,10 @@ int hal_wdg_start(hal_wdg_t *handle)
     return HAL_OK;
 }
 
+/* 刷新（喂狗）。
+ * IWDG 写 KR=0xAAAA；WWDG 需在窗口内：过早喂狗返回 HAL_PERMISSION，
+ * 合法时把计数重装到 0x7F 并保留 WDGA。
+ * 返回 HAL_OK/HAL_INVALID_PARAM/HAL_NOT_READY/HAL_PERMISSION。 */
 int hal_wdg_refresh(hal_wdg_t *handle)
 {
     if (handle == NULL) {
@@ -172,6 +191,8 @@ int hal_wdg_refresh(hal_wdg_t *handle)
     return HAL_OK;
 }
 
+/* 停止看门狗：F1 的 IWDG 一旦启动无法停止，WWDG 也只能靠复位清除，
+ * 故恒返回 HAL_NOT_SUPPORTED。 */
 int hal_wdg_stop(hal_wdg_t *handle)
 {
     HAL_UNUSED(handle);
@@ -179,12 +200,14 @@ int hal_wdg_stop(hal_wdg_t *handle)
     return HAL_NOT_SUPPORTED;
 }
 
+/* 查询本次复位是否由 IWDG/WWDG 触发（读 RCC_CSR 对应标志）。 */
 bool hal_wdg_is_reset(void)
 {
     return ((RCC->CSR & (STM32_RCC_CSR_IWDGRSTF |
                          STM32_RCC_CSR_WWDGRSTF)) != 0U);
 }
 
+/* 清除 RCC 复位标志（写 CSR.RMVF）。 */
 void hal_wdg_clear_reset_flag(void)
 {
     RCC->CSR |= STM32_RCC_CSR_RMVF;

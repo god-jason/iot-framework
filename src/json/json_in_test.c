@@ -154,6 +154,11 @@ static void ctx_reset(in_ctx_t *c)
 
 /* ============================== 用例 ============================== */
 
+/*
+ * 基础文档：对象 + 数组 + 嵌套对象，覆盖全部回调序列。
+ * 断言意图：回调调用顺序（log 串）、键收集顺序、最后字符串/数字的原样
+ * 文本与数值、数组元素计数；用于锁定状态机与回调协议不被回归破坏。
+ */
 static void test_in_basic(void)
 {
     static const char doc[] = "{\"a\":1,\"b\":[true,null,\"x\"],"
@@ -185,6 +190,11 @@ static void test_in_basic(void)
     tf_end();
 }
 
+/*
+ * 增量读取：流先只暴露半个文档，read 应返回 MORE/NONE 而非错误。
+ * 断言意图：分片边界不会破坏解析状态；补全后一次 read 能收敛到 DONE，
+ * 且数字在真正遇到分隔符时才收尾。
+ */
 static void test_in_incremental(void)
 {
     static const char doc[] = "{\"a\":123}";
@@ -214,6 +224,10 @@ static void test_in_incremental(void)
     tf_end();
 }
 
+/*
+ * 转义与 Unicode：\u4e2d\u6587 应解码为 UTF-8 字节序列，\n 应为换行。
+ * 断言意图：验证 \uXXXX 解码与简单转义的组合正确性（含多字节编码）。
+ */
 static void test_in_unicode(void)
 {
     static const char doc[] = "{\"u\":\"\\u4e2d\\u6587\\n\"}";
@@ -239,6 +253,12 @@ static void test_in_unicode(void)
     tf_end();
 }
 
+/*
+ * 错误路径：缺值（{"a":}）、尾逗号（[1,]）、键超长、嵌套超深、
+ * 以及 NULL 解析器参数。
+ * 断言意图：这些都必须返回 JSON_IN_ERROR / JSON_IN_ERR_PARAM，
+ * 尤其键截断绝不能因选项而放行。
+ */
 static void test_in_errors(void)
 {
     static const char bad1[] = "{\"a\":}";
@@ -296,6 +316,11 @@ static void test_in_errors(void)
     tf_end();
 }
 
+/*
+ * reset 复用与 EOF 收尾：同一流上先解析 "{}"，reset 后继续解析后续对象；
+ * 顶层裸数字在流关闭（EOF）时应自动收尾。
+ * 断言意图：reset 不清空流剩余字节；数字收尾不会误报截断错误。
+ */
 static void test_in_reset_and_eof(void)
 {
     static const char docs[] = "{} {\"n\":42}";
@@ -358,6 +383,10 @@ static int in_parse_text(const char *doc, const json_in_cb_t *cb,
                : JSON_IN_ERROR;
 }
 
+/*
+ * 顶层标量：字符串、整数、true、null、带指数小数。
+ * 断言意图：根位置不是容器时也应被接受，且各自回调正确触发。
+ */
 static void test_in_scalars(void)
 {
     in_ctx_t ctx;
@@ -393,6 +422,11 @@ static void test_in_scalars(void)
     tf_end();
 }
 
+/*
+ * 数字文法：拒绝前导零、裸小数点、空指数、单独负号、显式正号等；
+ * 接受 0、-0、1E+5、10.5e-3。
+ * 断言意图：防止宽松解析放过非法数字文本。
+ */
 static void test_in_number_strict(void)
 {
     static const char *bad[] = {
@@ -420,6 +454,10 @@ static void test_in_number_strict(void)
     tf_end();
 }
 
+/*
+ * \u0000 必须被拒绝（会截断 C 字符串），普通转义 \t 应正常解码。
+ * 断言意图：确认控制字符语义边界与转义表处理。
+ */
 static void test_in_control_escape(void)
 {
     in_ctx_t ctx;
@@ -436,6 +474,10 @@ static void test_in_control_escape(void)
     tf_end();
 }
 
+/*
+ * 截断选项：JSON_IN_TRUNCATE_STR 下超长值被截到 strcap-1；键超长仍报错。
+ * 断言意图：区分“值可截断、键不可截断”的所有权/安全策略。
+ */
 static void test_in_truncate(void)
 {
     str_in_t m;
@@ -471,6 +513,10 @@ static void test_in_truncate(void)
     tf_end();
 }
 
+/*
+ * 内存喂入：分两段 feed，第二段含文档结束后的多余字节。
+ * 断言意图：consumed 精确停在根值结束处，多余数据不被吞掉，便于上层接力。
+ */
 static void test_in_feed(void)
 {
     stream_t io;
@@ -493,12 +539,16 @@ static void test_in_feed(void)
     tf_end();
 }
 
+/* 回调返回 false 时解析必须立即中止并报错（这里是 on_object 拒绝）。 */
 static bool abort_on_object(void *ctx)
 {
     (void)ctx;
     return false;
 }
 
+/*
+ * 回调中止：on_object 返回 false，解析应立即失败而非继续消费输入。
+ */
 static void test_in_abort(void)
 {
     static const json_in_cb_t abort_cb = {
@@ -515,6 +565,7 @@ static void test_in_abort(void)
     tf_end();
 }
 
+/* json_in 测试入口：按顺序运行各用例。 */
 void ut_json_in(void)
 {
     test_in_basic();

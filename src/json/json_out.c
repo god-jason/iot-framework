@@ -24,6 +24,10 @@ enum {
     OUT_ARR = 1U
 };
 
+/*
+ * 底层写出口：一旦出错进入粘滞错误态，后续写入全部短路返回 false。
+ * 期望一次写入恰好 n 字节，短写按 IO 错误处理（流不保证重试语义）。
+ */
 static bool out_raw(json_out_t *s, const char *p, uint32_t n)
 {
     if (s->err) {
@@ -36,11 +40,16 @@ static bool out_raw(json_out_t *s, const char *p, uint32_t n)
     return true;
 }
 
+/* 写单个字符的便捷封装。 */
 static inline bool out_putc(json_out_t *s, char c)
 {
     return out_raw(s, &c, 1U);
 }
 
+/*
+ * 追加一段原始字节（不转义、不加引号），供调用方嵌入已序列化片段。
+ * 返回 JSON_OUT_ERR_PARAM（参数非法）或 JSON_OUT_ERR_IO（含粘滞错误）。
+ */
 int json_out_put_raw(json_out_t *s, const char *p, uint32_t n)
 {
     if (s == NULL || (p == NULL && n > 0U)) {
@@ -49,6 +58,7 @@ int json_out_put_raw(json_out_t *s, const char *p, uint32_t n)
     return out_raw(s, p, n) ? JSON_OUT_OK : JSON_OUT_ERR_IO;
 }
 
+/* 追加单个原始字符（不转义）。 */
 int json_out_putc(json_out_t *s, char c)
 {
     if (s == NULL) {
@@ -57,6 +67,7 @@ int json_out_putc(json_out_t *s, char c)
     return out_putc(s, c) ? JSON_OUT_OK : JSON_OUT_ERR_IO;
 }
 
+/* 无符号整数输出：21 字节足以容纳 uint64 十进制最长形式。 */
 static inline bool out_u64(json_out_t *s, uint64_t v)
 {
     char tmp[21];
@@ -65,6 +76,7 @@ static inline bool out_u64(json_out_t *s, uint64_t v)
     return (n > 0) ? out_raw(s, tmp, (uint32_t)n) : false;
 }
 
+/* 有符号整数输出：22 字节容纳符号位 + 最长 20 位数字。 */
 static inline bool out_i64(json_out_t *s, int64_t v)
 {
     char tmp[22];
@@ -191,6 +203,7 @@ static bool out_value_start(json_out_t *s)
     }
 }
 
+/* 值结束时：仅当处于根层（depth==0）才标记整份文档完成。 */
 static inline void out_value_done(json_out_t *s)
 {
     if (s->depth == 0U) {
@@ -198,6 +211,11 @@ static inline void out_value_done(json_out_t *s)
     }
 }
 
+/*
+ * 把内部 bool 结果映射为公共错误码：
+ *   - 失败时若有粘滞 IO 错误则报 ERR_IO，否则是调用顺序误用 ERR_PARAM；
+ *   - 成功一律 OK。
+ */
 static inline int out_result(json_out_t *s, bool ok)
 {
     if (!ok) {
@@ -206,6 +224,10 @@ static inline int out_result(json_out_t *s, bool ok)
     return JSON_OUT_OK;
 }
 
+/*
+ * 初始化输出器：清零全部状态（depth/first/key_pending/done/err）并绑定流。
+ * 输出器不持有任何堆内存，无需 deinit 释放；deinit 只做完整性检查。
+ */
 int json_out_init(json_out_t *s, stream_t *io)
 {
     if (s == NULL || io == NULL) {
@@ -216,6 +238,11 @@ int json_out_init(json_out_t *s, stream_t *io)
     return JSON_OUT_OK;
 }
 
+/*
+ * 结束输出并校验文档完整性：此前不应有 IO 错误，所有容器需闭合，
+ * 且已开始根值时必须已结束。未写入任何值时也视为合法（空文档）。
+ * 返回 JSON_OUT_ERR_PARAM 表示调用方少写了闭合符或漏写值。
+ */
 int json_out_deinit(json_out_t *s)
 {
     if (s == NULL) {
@@ -232,6 +259,12 @@ int json_out_deinit(json_out_t *s)
 }
 
 /* 容器进入/结束的公共实现 */
+/*
+ * 容器进入/结束的公共实现。
+ * 先走 out_value_start（处理根值唯一性、对象键、数组逗号），再写开括号，
+ * 然后把新 frame 压栈（first=true，首个元素前不输出逗号）。
+ * 已 done 或超过 JSON_OUT_MAX_DEPTH 时按参数错误拒绝。
+ */
 static int out_begin(json_out_t *s, uint8_t type, char open)
 {
     if (s == NULL) {
@@ -249,6 +282,10 @@ static int out_begin(json_out_t *s, uint8_t type, char open)
     return JSON_OUT_OK;
 }
 
+/*
+ * 容器闭合：栈顶类型必须匹配；对象还要求没有“键已写、值未写”的挂起键，
+ * 否则会产出 "{"a":}" 这类非法 JSON。闭合后视为一个完整值。
+ */
 static int out_end(json_out_t *s, uint8_t type, char close, bool check_key)
 {
     if (s == NULL) {
@@ -268,26 +305,35 @@ static int out_end(json_out_t *s, uint8_t type, char close, bool check_key)
     return JSON_OUT_OK;
 }
 
+/* 开始一个对象容器。 */
 int json_out_object_begin(json_out_t *s)
 {
     return out_begin(s, OUT_OBJ, '{');
 }
 
+/* 开始一个数组容器。 */
 int json_out_array_begin(json_out_t *s)
 {
     return out_begin(s, OUT_ARR, '[');
 }
 
+/* 闭合对象；挂起键未赋值会报错，防止输出非法结构。 */
 int json_out_object_end(json_out_t *s)
 {
     return out_end(s, OUT_OBJ, '}', true);
 }
 
+/* 闭合数组。 */
 int json_out_array_end(json_out_t *s)
 {
     return out_end(s, OUT_ARR, ']', false);
 }
 
+/*
+ * 写对象键：自动处理前置逗号，输出 "key": 并把 key_pending 置位。
+ * 仅允许在对象帧内、且当前没有挂起键时调用；随后必须紧跟一个值，
+ * 否则 out_end/set_key 会因挂起键报错。
+ */
 int json_out_put_key(json_out_t *s, const char *key)
 {
     json_out_frame_t *f;
@@ -318,6 +364,7 @@ int json_out_put_key(json_out_t *s, const char *key)
     return JSON_OUT_OK;
 }
 
+/* 输出 NUL 结尾字符串值（长度由 strlen 决定）。 */
 int json_out_put_string(json_out_t *s, const char *str)
 {
     if (s == NULL || str == NULL) {
@@ -330,6 +377,10 @@ int json_out_put_string(json_out_t *s, const char *str)
     return JSON_OUT_OK;
 }
 
+/*
+ * 输出定长字符数组：最多读取 cap-1 字节，遇 '\0' 提前停止。
+ * 与 out_string_cap 一致，避免定长字段把数组尾部未初始化字节写出。
+ */
 int json_out_put_string_n(json_out_t *s, const char *str, uint32_t cap)
 {
     if (s == NULL || str == NULL) {
@@ -342,6 +393,7 @@ int json_out_put_string_n(json_out_t *s, const char *str, uint32_t cap)
     return JSON_OUT_OK;
 }
 
+/* 输出指定长度的字符串（可含内嵌 '\0'，按给定 len 精确转义写出）。 */
 int json_out_put_string_len(json_out_t *s, const char *str, uint32_t len)
 {
     if (s == NULL || (str == NULL && len > 0U)) {
@@ -354,6 +406,7 @@ int json_out_put_string_len(json_out_t *s, const char *str, uint32_t len)
     return JSON_OUT_OK;
 }
 
+/* 输出浮点数；NaN/Inf/超出定点范围时由 out_double 降级为 null。 */
 int json_out_put_number(json_out_t *s, double v)
 {
     if (s == NULL) {
@@ -366,6 +419,7 @@ int json_out_put_number(json_out_t *s, double v)
     return JSON_OUT_OK;
 }
 
+/* 输出有符号 64 位整数。 */
 int json_out_put_int(json_out_t *s, int64_t v)
 {
     if (s == NULL) {
@@ -378,6 +432,7 @@ int json_out_put_int(json_out_t *s, int64_t v)
     return JSON_OUT_OK;
 }
 
+/* 输出无符号 64 位整数。 */
 int json_out_put_uint(json_out_t *s, uint64_t v)
 {
     if (s == NULL) {
@@ -390,6 +445,7 @@ int json_out_put_uint(json_out_t *s, uint64_t v)
     return JSON_OUT_OK;
 }
 
+/* 输出布尔字面量 true/false。 */
 int json_out_put_boolean(json_out_t *s, bool v)
 {
     if (s == NULL) {
@@ -403,6 +459,7 @@ int json_out_put_boolean(json_out_t *s, bool v)
     return JSON_OUT_OK;
 }
 
+/* 输出 null 字面量。 */
 int json_out_put_null(json_out_t *s)
 {
     if (s == NULL) {

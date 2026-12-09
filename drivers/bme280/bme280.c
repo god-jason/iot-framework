@@ -12,6 +12,13 @@ static int16_t bme280_sign12(uint16_t value)
     return (int16_t)value;
 }
 
+/*
+ * 读取 BME280 出厂校准系数。
+ * 0x88 起连续 26 字节：T1/T2/T3、P1..P9、H1；0xE1 起连续 7 字节：H2..H6。
+ * H4/H5 在寄存器中只有 12 位，需调用 bme280_sign12() 做符号扩展。
+ * handle：驱动句柄，结果写入 handle->calib。
+ * 返回 HAL_OK；I2C 读失败 HAL_IO_ERROR。
+ */
 static int bme280_read_calib(bme280_handle_t *handle)
 {
     uint8_t tp[BME280_CALIB_DATA_SIZE];
@@ -127,6 +134,15 @@ static float bme280_compensate_humidity(bme280_handle_t *handle, int32_t adc_h)
     return var_h;
 }
 
+/*
+ * 初始化 BME280（I2C 地址默认 0x76，SDO 接高为 0x77）。
+ * 流程：校验 CHIP_ID(0x60) → 软复位 0xB6 等待 5ms → 读校准系数并检查有效性 →
+ * 依次写 ctrl_hum、config、ctrl_meas（ctrl_hum 必须先写，ctrl_meas 才生效）。
+ * handle：驱动句柄；i2c：已初始化的 I2C 总线；address：器件地址，0 用默认值。
+ * 返回 HAL_OK；参数非法或校准数据无效 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR；
+ * 器件 ID 不符 HAL_NOT_FOUND。
+ * 前置条件：i2c 总线已完成 HAL 层初始化。
+ */
 int bme280_init(bme280_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
 {
     uint8_t chip_id = 0U;
@@ -182,6 +198,10 @@ int bme280_init(bme280_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     return HAL_OK;
 }
 
+/*
+ * 反初始化 BME280：写 ctrl_meas 进入 sleep 模式（失败忽略），再解除绑定。
+ * handle：驱动句柄。返回 HAL_OK；handle 为空返回 HAL_INVALID_PARAM。
+ */
 int bme280_deinit(bme280_handle_t *handle)
 {
     uint8_t value = BME280_MODE_SLEEP;
@@ -197,6 +217,11 @@ int bme280_deinit(bme280_handle_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 读取芯片 ID 寄存器（0xD0），BME280 固定为 0x60。
+ * handle：驱动句柄；chip_id：输出 ID。
+ * 返回 HAL_OK；参数非法或未绑定 I2C HAL_INVALID_PARAM；I2C 错误透传。
+ */
 int bme280_get_chip_id(bme280_handle_t *handle, uint8_t *chip_id)
 {
     if (handle == NULL || chip_id == NULL || handle->i2c.handle == NULL) {
@@ -205,6 +230,12 @@ int bme280_get_chip_id(bme280_handle_t *handle, uint8_t *chip_id)
     return hal_i2c_dev_read_reg(&handle->i2c, BME280_REG_CHIP_ID, chip_id, 1U);
 }
 
+/*
+ * 读取压力和温度的 20 位原始 ADC 值以及湿度的 16 位原始值。
+ * 数据寄存器 0xF7 起 8 字节：压力(3) + 温度(3) + 湿度(2)，均为 20/16 位左对齐。
+ * handle：驱动句柄；raw_temperature/raw_pressure/raw_humidity：输出指针，可任一为 NULL。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR。
+ */
 int bme280_read_raw(bme280_handle_t *handle, int32_t *raw_temperature,
                     int32_t *raw_pressure, int32_t *raw_humidity)
 {
@@ -240,6 +271,14 @@ int bme280_read_raw(bme280_handle_t *handle, int32_t *raw_temperature,
     return HAL_OK;
 }
 
+/*
+ * 读取并补偿温湿度与气压。
+ * 温度必须先算以得到 t_fine，压力和湿度补偿都依赖它；
+ * 温度输出 = temp01 / 100 ℃，气压输出 Pa，湿度输出 %RH（已限幅 0~100）。
+ * 气压超出 30000~110000Pa 视为异常并返回 HAL_ERROR。
+ * handle：驱动句柄；data：输出结构体。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；其它错误透传。
+ */
 int bme280_read(bme280_handle_t *handle, bme280_data_t *data)
 {
     int32_t adc_t = 0;

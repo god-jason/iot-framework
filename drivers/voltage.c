@@ -7,6 +7,11 @@
 static hal_adc_t s_adc;
 static bool s_adc_ready;
 
+/* 初始化电压采样：保存通道、满量程与参考电压，并初始化 8 点均值滤波。
+ * 所有实例共用 ADC 外设 0（12 位右对齐、软件触发），仅首次调用时初始化。
+ * adc_max 为 ADC 满量程码值（如 4095），vref_mv 为参考电压（mV）。
+ * 返回 -1 表示参数错误或 ADC 初始化失败，HAL_OK 表示成功。
+ */
 int voltage_init(voltage_t *s, uint8_t channel,
                             uint16_t adc_max, uint16_t vref_mv)
 {
@@ -34,6 +39,10 @@ int voltage_init(voltage_t *s, uint8_t channel,
     return HAL_OK;
 }
 
+/* 读取一次电压（mV）：ADC 原始值经 8 点均值滤波后换算
+ * mv = filtered_raw / adc_max * vref_mv。
+ * 前提：voltage_init 已成功；返回 -1 表示参数错误或 ADC 读失败，HAL_OK 成功。
+ */
 int voltage_read(voltage_t *s, uint16_t *mv)
 {
     uint32_t raw;

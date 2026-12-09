@@ -30,11 +30,17 @@ uint32_t SystemCoreClock = BOOT_SYSCLK_HZ;
 
 static volatile uint32_t s_ms;
 
+/* SysTick 中断：每 1ms 递增毫秒计数。
+ * 无参、无返回值；由 SysTick_Config 配置为 1kHz 触发。
+ * 中断上下文仅做自增，保持执行极短，供延时与超时使用。 */
 void SysTick_Handler(void)
 {
     s_ms++;
 }
 
+/* 阻塞延时 ms 毫秒。
+ * 依赖 SysTick 每毫秒递增的 s_ms，用无符号差值比较，可自然跨越 32 位回绕。
+ * 忙等实现、不进入低功耗，仅用于 bootloader 启动阶段。 */
 void boot_delay_ms(uint32_t ms)
 {
     uint32_t start = s_ms;
@@ -43,6 +49,10 @@ void boot_delay_ms(uint32_t ms)
     }
 }
 
+/* 初始化 USART1 为 115200 8N1，并配置 PA9/PA10。
+ * 前提：系统运行在 HSI（F1 8MHz / F4 16MHz），BRR 已按此预先算好。
+ * 使能 GPIO 与 USART1 时钟；PA9 复用推挽输出，PA10 上拉输入接收。
+ * 无返回值；配置错误不会在此报告。 */
 void boot_uart_init(void)
 {
     (void)SysTick_Config(BOOT_SYSCLK_HZ / 1000U);
@@ -74,6 +84,9 @@ void boot_uart_init(void)
     USART1->CR1 = BOOT_USART_CR1_RE | BOOT_USART_CR1_TE | BOOT_USART_CR1_UE;
 }
 
+/* 从 USART1 阻塞读取 1 字节。
+ * timeout_ms 为 0 表示一直等待；否则超时返回 -1。
+ * 轮询 RXNE，读 DR 低 8 位；超时基于 s_ms 的毫秒计数。 */
 int boot_uart_getc(uint32_t timeout_ms)
 {
     uint32_t start = s_ms;
@@ -88,6 +101,8 @@ int boot_uart_getc(uint32_t timeout_ms)
     }
 }
 
+/* 阻塞发送 1 字节。
+ * 先等待 TXE（发送数据寄存器空）再写 DR；不等待移位完成，必要时配合 flush。 */
 void boot_uart_putc(uint8_t c)
 {
     while ((USART1->SR & BOOT_USART_SR_TXE) == 0U) {
@@ -95,12 +110,16 @@ void boot_uart_putc(uint8_t c)
     USART1->DR = c;
 }
 
+/* 等待发送移位完成（TC 置位）。
+ * 用于复位或切换波特率前，确保最后一个字节已真正从引脚发出。 */
 void boot_uart_flush(void)
 {
     while ((USART1->SR & BOOT_USART_SR_TC) == 0U) {
     }
 }
 
+/* 发送以 '\0' 结尾的字符串，逐字节阻塞输出。
+ * 不发送结尾 '\0'；指针非空由调用者保证。 */
 void boot_uart_puts(const char *s)
 {
     while (*s != '\0') {
@@ -108,6 +127,8 @@ void boot_uart_puts(const char *s)
     }
 }
 
+/* 以 "0x" + 8 位大写十六进制打印 32 位整数。
+ * 从最高半字节到最低半字节依次输出，固定 8 位、含前导零。 */
 void boot_uart_put_hex32(uint32_t v)
 {
     int shift;
@@ -120,6 +141,8 @@ void boot_uart_put_hex32(uint32_t v)
     }
 }
 
+/* 以十进制打印无符号 32 位整数（无前导零）。
+ * 栈上 buf 最多 10 位，倒序生成后正序输出；0 直接输出 '0'。 */
 void boot_uart_put_dec(uint32_t v)
 {
     char buf[10];
@@ -138,6 +161,8 @@ void boot_uart_put_dec(uint32_t v)
     }
 }
 
+/* 在 ms 毫秒内等待收到 'R'/'r' 请求字符。
+ * 命中返回 true，超时返回 false；每次按剩余时间调用 getc，避免总超时被拉长。 */
 bool boot_uart_wait_req(uint32_t ms)
 {
     uint32_t start = s_ms;
@@ -155,6 +180,8 @@ bool boot_uart_wait_req(uint32_t ms)
     return false;
 }
 
+/* 读取 4 字节并按小端拼成 32 位值写入 *out。
+ * 成功返回 0，任一字节超时返回 -1；每次 getc 均以 timeout_ms 作为字节超时。 */
 int boot_uart_read_u32(uint32_t timeout_ms, uint32_t *out)
 {
     uint32_t v = 0U;

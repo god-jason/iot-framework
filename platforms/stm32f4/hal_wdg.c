@@ -13,6 +13,11 @@
 
 #include <string.h>
 
+/*
+ * 把分频系数映射为 IWDG_PRESCALER_x。
+ * 说明：IWDG 由独立 LSI（约 32kHz，个体差异大）驱动，分频只支持 4/8/.../256；
+ *       非法值按最小分频 4 处理（超时最短，偏安全）。
+ */
 static uint32_t stm32_iwdg_prescaler(uint32_t divider)
 {
     switch (divider) {
@@ -34,6 +39,11 @@ static uint32_t stm32_iwdg_prescaler(uint32_t divider)
     }
 }
 
+/*
+ * 把分频系数映射为 WWDG_PRESCALER_x。
+ * 说明：WWDG 由 PCLK1 驱动，分频只支持 1/2/4/8；
+ *       分频越小计数越快，相同计数器值对应的超时越短。
+ */
 static uint32_t stm32_wwdg_prescaler(uint32_t divider)
 {
     switch (divider) {
@@ -49,6 +59,19 @@ static uint32_t stm32_wwdg_prescaler(uint32_t divider)
     }
 }
 
+/*
+ * 初始化独立看门狗或窗口看门狗，并按超时时间反算计数器。
+ * 参数：type 选择 IWDG/WWDG；timeout_ms 为目标超时；
+ *       window_ms 仅对 WWDG 有效，为允许喂狗的窗口下限（0 表示不限制）。
+ * 返回：HAL_OK；已初始化返回 HAL_ALREADY_INIT；句柄无效返回
+ *       HAL_NOT_READY；Cube 初始化失败返回 HAL_ERROR。
+ * 硬件：IWDG 时钟按 LSI≈40kHz 估算（取偏大的典型值以覆盖个体差异），
+ *       超时 = 4*2^presc*(reload+1)/LSI，reload 为 12 位（0..4095）；
+ *       init 时即启动，之后无法关闭（只能复位停止）。
+ *       WWDG 计数 = PCLK1/(4096*2^presc) 递减，计数器高 6 位有效（0x40..0x7F），
+ *       窗口必须 >= 0x40 且不超过计数器初值；超时会先触发 EWI（此处关闭）。
+ * 注意：WWDG 的 window_ms 换算依赖 PCLK1，时钟变更后需重新 init。
+ */
 int hal_wdg_init(hal_wdg_t *handle,
                             const hal_wdg_config_t *config)
 {
@@ -155,6 +178,12 @@ int hal_wdg_init(hal_wdg_t *handle,
     return HAL_OK;
 }
 
+/*
+ * 启动看门狗（占位）。
+ * 返回：未初始化返回 HAL_NOT_READY，否则恒返回 HAL_OK。
+ * 说明：IWDG 在 HAL_IWDG_Init() 写 KR 后已自动运行，WWDG 也在 Init 中使能，
+ *       不存在独立的“启动”步骤，故这里只做状态检查。
+ */
 int hal_wdg_start(hal_wdg_t *handle)
 {
     if ((handle == NULL) || (handle->base.state == HAL_STATE_RESET)) {
@@ -164,6 +193,13 @@ int hal_wdg_start(hal_wdg_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 喂狗（重装计数器）。
+ * 返回：Cube 状态映射后的结果；未初始化/句柄为空返回 HAL_NOT_READY。
+ * 约束：IWDG 写入 0xAAAA 到 KR；WWDG 写 CR 的 T6 位。
+ *       WWDG 必须在计数器 <= 窗口值之后喂狗，过早喂狗会立即触发复位，
+ *       窗口模式下的喂狗时机需由任务周期严格保证。
+ */
 int hal_wdg_refresh(hal_wdg_t *handle)
 {
     if ((handle == NULL) || (handle->base.state == HAL_STATE_RESET)) {
@@ -187,6 +223,12 @@ int hal_wdg_refresh(hal_wdg_t *handle)
     }
 }
 
+/*
+ * 停止看门狗（占位）。
+ * 返回：恒为 HAL_NOT_SUPPORTED。
+ * 说明：IWDG 一旦启动就无法软件关闭；WWDG 也只能靠复位或时钟停止失效，
+ *       这是硬件设计上的安全特性，避免程序错误地关掉看门狗。
+ */
 int hal_wdg_stop(hal_wdg_t *handle)
 {
     HAL_UNUSED(handle);
@@ -194,12 +236,24 @@ int hal_wdg_stop(hal_wdg_t *handle)
     return HAL_NOT_SUPPORTED;
 }
 
+/*
+ * 判断本次复位是否由看门狗触发。
+ * 返回：IWDG 或 WWDG 复位标志任一置位时为 true。
+ * 说明：标志位于 RCC_CSR，需在启动早期读取；hal_wdg_clear_reset_flag
+ *       或任何复位标志清除操作都会让其失效。
+ */
 bool hal_wdg_is_reset(void)
 {
     return (__HAL_RCC_GET_FLAG(RCC_FLAG_IWDGRST) != RESET) ||
            (__HAL_RCC_GET_FLAG(RCC_FLAG_WWDGRST) != RESET);
 }
 
+/*
+ * 清除 RCC_CSR 中的全部复位标志（含看门狗标志）。
+ * 返回：无。
+ * 注意：该宏会一次性清掉引脚/上电/软件等所有复位源标志，
+ *       若还需区分其它复位原因，必须先读走再清。
+ */
 void hal_wdg_clear_reset_flag(void)
 {
     __HAL_RCC_CLEAR_RESET_FLAGS();

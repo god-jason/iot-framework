@@ -13,6 +13,12 @@
 
 #include <string.h>
 
+/*
+ * 把平台数据宽度映射为 DMA 的存储/外设对齐枚举。
+ * 说明：DMA_PDATAALIGN_x 与 DMA_MDATAALIGN_x 在 Cube 中数值相同，
+ *       这里统一返回存储侧枚举，赋值给任一字段都等价；
+ *       宽度不匹配会导致打包/拆包，传输项数按最窄宽度计算。
+ */
 static uint32_t stm32_dma_width(hal_dma_width_e width)
 {
     switch (width) {
@@ -26,6 +32,11 @@ static uint32_t stm32_dma_width(hal_dma_width_e width)
     }
 }
 
+/*
+ * 把优先级枚举映射为 DMA_PRIORITY_x。
+ * 说明：优先级只在多个流同时请求同一 AHB 总线时仲裁，不是抢占中断；
+ *       高优先级流会推迟低优先级流的传输，但不改变其数据正确性。
+ */
 static uint32_t stm32_dma_priority(hal_dma_priority_e priority)
 {
     switch (priority) {
@@ -41,6 +52,16 @@ static uint32_t stm32_dma_priority(hal_dma_priority_e priority)
     }
 }
 
+/*
+ * 初始化一个 DMA 流。
+ * 参数：direction 决定源/目的方向；src_width/dst_width 分别描述“源侧/目的侧”
+ *       的数据宽度；src_increment/dst_increment 控制地址自增；mode 为单次/循环。
+ * 返回：HAL_OK；方向非法返回 HAL_INVALID_PARAM；句柄未填 Instance 或
+ *       Cube 初始化失败返回 HAL_NOT_READY / HAL_ERROR。
+ * 前提：handle->base.instance 必须指向已填好 Instance（DMAx_Streamy）的句柄，
+ *       且 DMA 控制器时钟已使能；外设请求号（Channel/Sel）需由用户在此前配置。
+ * 约束：内存到内存模式只有 DMA2 支持；循环模式会持续重装 NDTR，需软件停止。
+ */
 int hal_dma_init(hal_dma_t *handle,
                             const hal_dma_config_t *config)
 {
@@ -117,6 +138,11 @@ int hal_dma_init(hal_dma_t *handle,
     return HAL_OK;
 }
 
+/*
+ * 关闭 DMA 流并把状态复位。
+ * 返回：HAL_OK；handle 为 NULL 返回 HAL_INVALID_PARAM。
+ * 注意：若传输正在进行，DeInit 会关闭流并使能位清零，不会等待当前项完成。
+ */
 int hal_dma_deinit(hal_dma_t *handle)
 {
     DMA_HandleTypeDef *hdma;
@@ -135,6 +161,16 @@ int hal_dma_deinit(hal_dma_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 启动一次 DMA 传输。
+ * 参数：src/dst 为源/目的地址，length 为传输项数（按 Init 中配置的宽度解释）。
+ * 返回：HAL_OK；参数非法返回 HAL_INVALID_PARAM；非内存到内存方向返回
+ *       HAL_NOT_SUPPORTED；启动失败返回 Cube 状态映射值。
+ * 约束：只支持 MEMORY_TO_MEMORY；外设方向需要具体的 DMA 请求号，
+ *       公共 API 无法安全推导，故由具体外设驱动自行调用 HAL_DMA_Start_IT。
+ * 状态：启动后置 BUSY，本适配无完成回调，需调用 hal_dma_stop 或
+ *       在 DMA 中断里自行恢复。
+ */
 int hal_dma_start(hal_dma_t *handle, uintptr_t src,
                              uintptr_t dst, size_t length)
 {
@@ -171,6 +207,12 @@ int hal_dma_start(hal_dma_t *handle, uintptr_t src,
     return HAL_OK;
 }
 
+/*
+ * 中止当前 DMA 传输。
+ * 返回：Cube 状态映射后的结果；未初始化返回 HAL_NOT_READY。
+ * 注意：Abort 会关闭流并等待 EN 位清零（F4 需若干 AHB 周期），
+ *       在极高频率中断中调用可能阻塞。
+ */
 int hal_dma_stop(hal_dma_t *handle)
 {
     DMA_HandleTypeDef *hdma;
@@ -190,18 +232,34 @@ int hal_dma_stop(hal_dma_t *handle)
     return ros_cube_status(status);
 }
 
+/*
+ * 暂停 DMA 传输（占位）。
+ * 返回：恒为 HAL_NOT_SUPPORTED。
+ * 说明：F4 的 DMA 流没有硬件暂停位，只能 Abort 后重新配置，
+ *       无法保证“暂停再续传”的数据连续性。
+ */
 int hal_dma_suspend(hal_dma_t *handle)
 {
     HAL_UNUSED(handle);
     return HAL_NOT_SUPPORTED;
 }
 
+/*
+ * 恢复 DMA 传输（占位）。
+ * 返回：恒为 HAL_NOT_SUPPORTED；原因同 hal_dma_suspend。
+ */
 int hal_dma_resume(hal_dma_t *handle)
 {
     HAL_UNUSED(handle);
     return HAL_NOT_SUPPORTED;
 }
 
+/*
+ * 查询剩余待传输项数（读 NDTR）。
+ * 返回：剩余项数；句柄无效返回 0。
+ * 说明：若传输已关闭，NDTR 保持上次写入值，不能据此判断传输完成；
+ *       循环模式下 NDTR 会周期性重装。
+ */
 size_t hal_dma_get_remaining(hal_dma_t *handle)
 {
     DMA_HandleTypeDef *hdma;

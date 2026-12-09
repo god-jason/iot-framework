@@ -176,20 +176,11 @@ typedef struct st_field {
 
 /* 解析选项：未知枚举名写该宽度最大值（默认返回 ST_ERR_RANGE） */
 #define ST_F_ENUM_MAX      0x0002U
-/*
- * 解析选项：先解析到临时对象，成功后再提交（失败时不修改目标）。
- * 仅对带 defaults_fn/free_fn 的生成类型生效（STRUCT_DEFINE）；
- * 手工 ST_DESC 表无清理回调，会退化为直接解析。
- */
-#define ST_F_ROLLBACK      0x0004U
 
 typedef struct st_desc {
     const st_field_t *fields;
     uint32_t          count;
     uint32_t          size;         /* sizeof(struct) */
-    /* 可选：生成类型提供，供解析器初始化动态元素/回滚清理；手工表为 NULL */
-    void            (*defaults_fn)(void *obj);
-    void            (*free_fn)(void *obj);
 } st_desc_t;
 
 /* ============================== 直连 API ============================== */
@@ -307,8 +298,7 @@ int struct_json_from_stream(const st_desc_t *desc, void *obj, stream_t *in,
               (const struct st_desc *)(et), NULL)
 
 #define ST_DESC(T, f) \
-    { (f), (uint32_t)(sizeof(f) / sizeof((f)[0])), (uint32_t)sizeof(T), \
-      NULL, NULL }
+    { (f), (uint32_t)(sizeof(f) / sizeof((f)[0])), (uint32_t)sizeof(T) }
 
 /* ============================== STRUCT_DEFINE X 宏 ============================== */
 
@@ -601,7 +591,8 @@ int struct_json_from_stream(const st_desc_t *desc, void *obj, stream_t *in,
     const vec_t *_vec = &(s)->m; \
     var_t _a = { VAR_NONE }; \
     uint32_t _i; \
-    if (_vec->elem_size != (uint32_t)sizeof(ST_CTYPE_##T)) return false; \
+    if (_vec->elem_size != 0U && \
+        _vec->elem_size != (uint32_t)sizeof(ST_CTYPE_##T)) return false; \
     if (var_array_new(&_a) == NULL) return false; \
     for (_i = 0U; _i < vec_size(_vec); _i++) { \
         const ST_CTYPE_##T *_e = (const ST_CTYPE_##T *)vec_at(_vec, _i); \
@@ -618,7 +609,7 @@ int struct_json_from_stream(const st_desc_t *desc, void *obj, stream_t *in,
     const vec_t *_vec = &(s)->m; \
     var_t _a = { VAR_NONE }; \
     uint32_t _i; \
-    if (_vec->elem_size != (uint32_t)sizeof(T)) return false; \
+    if (_vec->elem_size != 0U && _vec->elem_size != (uint32_t)sizeof(T)) return false; \
     if (var_array_new(&_a) == NULL) return false; \
     for (_i = 0U; _i < vec_size(_vec); _i++) { \
         const T *_e = (const T *)vec_at(_vec, _i); \
@@ -1029,9 +1020,7 @@ int struct_json_from_stream(const st_desc_t *desc, void *obj, stream_t *in,
         static const st_desc_t name##_d = { \
             name##_fields, \
             (uint32_t)(sizeof(name##_fields) / sizeof((name##_fields)[0])), \
-            (uint32_t)sizeof(name), \
-            (void (*)(void *))name##_defaults, \
-            (void (*)(void *))name##_free \
+            (uint32_t)sizeof(name) \
         }; \
         return &name##_d; \
     } \

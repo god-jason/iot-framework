@@ -8,6 +8,13 @@
 #include "test.h"
 #include "trajectory.h"
 
+/*
+ * 轨迹规划综合用例。
+ * 覆盖：梯形曲线满速/短行程降速、采样端点与越界时刻、单调性与速度上界、
+ *       S 曲线的端点/单调性/速度上界/短行程、多轴直线插补与参数校验。
+ * 关键断言：短行程自动降低 vpeak 且无巡航段；采样在 t>=t_total 时钳到终点；
+ *           全区间位置单调不减、速度不超过 vpeak；插补首尾等于起止点。
+ */
 void ut_trajectory(void)
 {
     trajectory_trap_t trap;

@@ -50,6 +50,11 @@ static void list_collect_cb(list_node_t *node, void *ctx)
     walk->count++;
 }
 
+/* 用例组：list 容器
+ * 覆盖：基本增删/头插尾插/弹出、摘除与移动、按 sort_key 有序插入（同键 FIFO）、
+ *   空表与 NULL 安全、按谓词/键查找、排序与遍历（含稳定性）。
+ * 断言意图：验证哨兵双向闭合、节点顺序与相对稳定性，以及所有空指针路径
+ *   不崩溃且返回约定的空/0。 */
 void ut_list(void)
 {
     list_t list;
@@ -258,6 +263,9 @@ void ut_list(void)
 
 /* ============================== queue ============================== */
 
+/* 用例组：queue 定长队列
+ * 覆盖：初始化校验、FIFO 进出、满时 push 失败、环形复用、清空、NULL 安全。
+ * 断言意图：满/空判与 size 一致，出队顺序严格 FIFO，非法参数返回 -1。 */
 void ut_queue(void)
 {
     queue_t q;
@@ -317,6 +325,11 @@ void ut_queue(void)
 
 /* ============================== ringbuf ============================== */
 
+/* 用例组：ringbuf 环形缓冲
+ * 覆盖：初始化校验、读写/窥视、可用量/剩余量、写满部分写入、skip、reset、
+ *   NULL 安全。
+ * 断言意图：peek 不移除数据、read 按请求与实际可用量返回、写入受剩余空间
+ *   限制，空指针调用统一返回 0。 */
 void ut_ringbuf(void)
 {
     ringbuf_t rb;
@@ -390,6 +403,7 @@ static int s_action_count;
 static uint32_t s_last_event;
 static bool s_guard_allow;
 
+/* 状态进入回调：统计进入次数 */
 static void fsm_entry_cb(fsm_t *fsm, void *ctx)
 {
     (void)fsm;
@@ -397,6 +411,7 @@ static void fsm_entry_cb(fsm_t *fsm, void *ctx)
     s_entry_count++;
 }
 
+/* 状态退出回调：统计退出次数 */
 static void fsm_exit_cb(fsm_t *fsm, void *ctx)
 {
     (void)fsm;
@@ -404,6 +419,7 @@ static void fsm_exit_cb(fsm_t *fsm, void *ctx)
     s_exit_count++;
 }
 
+/* 状态内动作回调：统计动作次数并记录最后事件 */
 static void fsm_action_cb(fsm_t *fsm, void *ctx, uint32_t event, void *data)
 {
     (void)fsm;
@@ -413,6 +429,7 @@ static void fsm_action_cb(fsm_t *fsm, void *ctx, uint32_t event, void *data)
     s_last_event = event;
 }
 
+/* 转换守卫：返回 s_guard_allow 决定是否放行 */
 static bool fsm_guard_cb(fsm_t *fsm, void *ctx, uint32_t event, void *data)
 {
     (void)fsm;
@@ -422,6 +439,11 @@ static bool fsm_guard_cb(fsm_t *fsm, void *ctx, uint32_t event, void *data)
     return s_guard_allow;
 }
 
+/* 用例组：fsm 状态机
+ * 覆盖：初始化校验、启动（进入回调）、事件派发/转换（含守卫拒绝与放行）、
+ *   无匹配事件、暂停/恢复、强制切换、停止、NULL 安全。
+ * 断言意图：状态迁移与 entry/exit/action 回调计数正确；守卫拒绝时状态不变
+ *   但 action 已执行；暂停期间派发返回 -1。 */
 void ut_fsm(void)
 {
     static const fsm_state_t states[] = {

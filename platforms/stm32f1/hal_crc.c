@@ -9,6 +9,8 @@
 
 #include "hal.h"
 
+/* 按位宽生成掩码：8/16 位分别取低 8/16 位，其余按 32 位全 1。
+ * 用于在逐位运算中裁剪多项式、初值与最终结果。 */
 static uint32_t stm32_crc_mask(uint32_t width)
 {
     if (width == 8U) {
@@ -20,6 +22,8 @@ static uint32_t stm32_crc_mask(uint32_t width)
     return 0xFFFFFFFFU;
 }
 
+/* 将 value 的低 bits 位做逐位反转（LSB<->MSB）。
+ * 供每字节输入反转与最终输出反转复用；bits 一般为 8 或位宽。 */
 static uint32_t stm32_crc_reflect(uint32_t value, uint32_t bits)
 {
     uint32_t result = 0U;
@@ -33,6 +37,9 @@ static uint32_t stm32_crc_reflect(uint32_t value, uint32_t bits)
     return result;
 }
 
+/* 初始化 CRC 句柄并保存参数。
+ * 支持 8/16/32 位宽；其它位宽返回 HAL_INVALID_PARAM，重复初始化返回
+ * HAL_ALREADY_INIT。纯软件实现，无硬件时钟/引脚前提。 */
 int hal_crc_init(hal_crc_t *handle, const hal_crc_config_t *config)
 {
     if ((handle == NULL) || (config == NULL)) {
@@ -53,6 +60,8 @@ int hal_crc_init(hal_crc_t *handle, const hal_crc_config_t *config)
     return HAL_OK;
 }
 
+/* 复位 CRC 运行状态（不改动配置参数）。
+ * 未初始化返回 HAL_NOT_READY；本实现每次 calculate 都从初值重算，故仅重置状态。 */
 int hal_crc_reset(hal_crc_t *handle)
 {
     if ((handle == NULL) || (handle->base.state == HAL_STATE_RESET)) {
@@ -63,6 +72,10 @@ int hal_crc_reset(hal_crc_t *handle)
     return HAL_OK;
 }
 
+/* 计算 data/length 的 CRC（逐位算法，可按多项式/初值/反转/异或输出参数化）。
+ * 参数：handle 须已初始化；data 仅当 length=0 时可为 NULL；result 输出校验值。
+ * 返回 HAL_OK/HAL_INVALID_PARAM/HAL_NOT_READY。
+ * 每字节按 input_reverse 决定是否反转，最后按 output_reverse 反转并异或 xor_output。 */
 int hal_crc_calculate(hal_crc_t *handle, const void *data,
                       size_t length, uint32_t *result)
 {
@@ -134,6 +147,8 @@ int hal_crc_calculate(hal_crc_t *handle, const void *data,
     return HAL_OK;
 }
 
+/* 反初始化 CRC 句柄，状态置 RESET。
+ * 无硬件资源需释放；返回 HAL_OK/HAL_INVALID_PARAM。 */
 int hal_crc_deinit(hal_crc_t *handle)
 {
     if (handle == NULL) {

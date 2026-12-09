@@ -18,6 +18,10 @@ static uint8_t s_work[128];
 
 /* ============================== RAM Flash ============================== */
 
+/*
+ * 模拟 Flash 读取。
+ * 返回：0 成功；越界返回 -1。
+ */
 static int t_read(void *ctx, uint32_t addr, void *buf, uint32_t size)
 {
     (void)ctx;
@@ -28,6 +32,11 @@ static int t_read(void *ctx, uint32_t addr, void *buf, uint32_t size)
     return 0;
 }
 
+/*
+ * 模拟 Flash 编程：按位与实现“只能 1→0”。
+ * 返回：0 成功；越界返回 -1。
+ * 说明：故意不先擦除，若上层重复写同一区域会得到错误数据，从而暴露逻辑问题。
+ */
 static int t_program(void *ctx, uint32_t addr, const void *buf, uint32_t size)
 {
     const uint8_t *src = (const uint8_t *)buf;
@@ -43,6 +52,10 @@ static int t_program(void *ctx, uint32_t addr, const void *buf, uint32_t size)
     return 0;
 }
 
+/*
+ * 模拟按扇区擦除：地址/长度必须扇区对齐，擦除后填 0xFF。
+ * 返回：0 成功；未对齐或越界返回 -1；同时累计擦除次数供轮转断言。
+ */
 static int t_erase(void *ctx, uint32_t addr, uint32_t size)
 {
     (void)ctx;
@@ -76,6 +89,7 @@ static const fkv_config_t s_cfg = {
     .readonly = 0U
 };
 
+/* 重置模拟介质与 fkv 对象，模拟掉电后重新上电。 */
 static void kv_reset(void)
 {
     memset(s_flash, 0xFF, sizeof(s_flash));
@@ -83,6 +97,12 @@ static void kv_reset(void)
     memset(&s_kv, 0, sizeof(s_kv));
 }
 
+/*
+ * 以指定只读标志初始化 fkv。
+ * 参数：readonly 非 0 表示只读挂载。
+ * 返回：fkv_init 的结果。
+ * 说明：每次初始化前清零 s_kv，模拟重新打开设备。
+ */
 static int kv_open(uint8_t readonly)
 {
     fkv_config_t cfg = s_cfg;
@@ -92,6 +112,10 @@ static int kv_open(uint8_t readonly)
     return fkv_init(&s_kv, &s_dev, &cfg);
 }
 
+/*
+ * 打开设备后格式化并挂载，得到可读写的新卷。
+ * 返回：任一步失败返回对应错误码，全部成功返回 FKV_OK。
+ */
 static int kv_format_open(void)
 {
     int rc = kv_open(0U);
@@ -127,6 +151,11 @@ typedef struct {
     uint8_t saw_b;
 } visit_ctx_t;
 
+/*
+ * foreach 遍历回调：统计存活键数量与总字节数，
+ * 并标记是否看到期望的 k10/k30。
+ * 返回：0 继续遍历。
+ */
 static int visit_cb(void *ctx, const char *key, const void *value, uint32_t len)
 {
     visit_ctx_t *v = (visit_ctx_t *)ctx;
@@ -145,6 +174,14 @@ static int visit_cb(void *ctx, const char *key, const void *value, uint32_t len)
 
 /* ============================== 测试 ============================== */
 
+/*
+ * 双区 KV 综合用例。
+ * 覆盖：未格式化、格式化、读写覆盖、缓冲不足/超长、墓碑删除、掉电半条记录、
+ *       写满轮转、手动 GC 与遍历、只读挂载。
+ * 关键断言：未挂载时写入返回 FKV_ERR_STATE；掉电半条记录不可见且该区标记待压缩；
+ *           轮转后 generation 增长且每个 key 读到最后一次写入；只读写/删/格式化
+ *           统一返回 FKV_ERR_READONLY。
+ */
 void ut_fkv(void)
 {
     uint8_t val[16];

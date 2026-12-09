@@ -16,10 +16,15 @@
 
 #include <string.h>
 
+/* H7 最多集成 ADC1/ADC2/ADC3 三路，句柄表按该上限静态分配。 */
 #define STM32_ADC_COUNT    3U
 
+/* 每路 ADC 的 Cube 句柄。必须常驻静态区：HAL 内部保存其指针，
+ * 中断/回调路径会再次访问，放在栈上会导致悬空。 */
 static ADC_HandleTypeDef s_hadc[STM32_ADC_COUNT];
 
+/* 编号到 ADC 外设基址的映射。芯片未集成的 ADC 由 #ifdef 裁掉并保持 NULL，
+ * 取实例时统一按“编号越界或实例为空”判非法。 */
 static ADC_TypeDef *const s_adc_inst[STM32_ADC_COUNT] = {
     [0] = ADC1,
 #ifdef ADC2
@@ -30,6 +35,9 @@ static ADC_TypeDef *const s_adc_inst[STM32_ADC_COUNT] = {
 #endif
 };
 
+/* 按 0 基编号取静态 ADC 句柄，并重置为仅含 Instance 的初态。
+ * 每次 memset 可清除上一轮 HAL_ADC_Init 遗留的状态字段，避免重复初始化
+ * 时的状态冲突；编号越界或该编号对应 ADC 不存在时返回 NULL。 */
 static ADC_HandleTypeDef *stm32_adc_instance(uint8_t instance)
 {
     ADC_HandleTypeDef *hadc;
@@ -43,6 +51,15 @@ static ADC_HandleTypeDef *stm32_adc_instance(uint8_t instance)
     return hadc;
 }
 
+/* 初始化一路 ADC：按 config->id 取静态句柄，配置时钟分频、分辨率、数据对齐、
+ * 扫描模式与转换个数，最后调用 HAL_ADC_Init()。
+ * 前提：对应 ADC 外设时钟以及所用引脚已由板级初始化为模拟模式。
+ * 时钟：ADC 内核时钟取 AHB/4（ClockPrescaler = ADC_CLOCK_SYNC_PCLK_DIV4），
+ * 选 16 位分辨率时须确认该频率不超过器件数据手册给的 ADC 时钟上限。
+ * 采样默认按 64.5 周期处理以适配较高源阻抗；软件触发、单次转换、溢出覆盖
+ * （OVR_DATA_OVERWRITTEN）可保证超时读取时拿到最新值而非旧值。
+ * 返回 HAL_OK / HAL_INVALID_PARAM / HAL_ALREADY_INIT / HAL_NOT_SUPPORTED /
+ *      HAL_ERROR（Cube 初始化失败），句柄状态同步置 ERROR。 */
 int hal_adc_init(hal_adc_t *handle,
                             const hal_adc_config_t *config)
 {
@@ -106,6 +123,9 @@ int hal_adc_init(hal_adc_t *handle,
     return HAL_OK;
 }
 
+/* 关闭并复位 ADC，句柄状态回到 RESET 以便再次 init。
+ * 只清理 ADC 外设本身，不会恢复 GPIO 的模拟/复用配置，引脚模式由板级负责。
+ * 返回 HAL_OK / HAL_INVALID_PARAM。 */
 int hal_adc_deinit(hal_adc_t *handle)
 {
     ADC_HandleTypeDef *hadc;
@@ -122,6 +142,12 @@ int hal_adc_deinit(hal_adc_t *handle)
     return HAL_OK;
 }
 
+/* 配置某规则通道的转换顺序（rank）与采样时间。
+ * rank 从 1 开始且不超过 16：H7 规则组序列最多 16 个转换，rank 决定结果
+ * 在 DMA 缓冲中的下标；sample_time 为 0 时按 64.5 周期处理。
+ * 时序约束：须在 ADC 未启动转换时调用，转换过程中改写 SQR/采样寄存器
+ * 会导致当前序列不可预期。
+ * 返回 HAL_OK / HAL_INVALID_PARAM / HAL_NOT_READY / ros_cube_status() 映射码。 */
 int hal_adc_config_channel(hal_adc_t *handle,
                                       const hal_adc_channel_config_t *config)
 {
@@ -151,6 +177,9 @@ int hal_adc_config_channel(hal_adc_t *handle,
     return ros_cube_status(HAL_ADC_ConfigChannel(hadc, &channel_config));
 }
 
+/* 使能 ADC 并按已配置的规则序列启动一次转换（软件触发、非阻塞）。
+ * 前提：至少配置过一个 rank 通道，否则启动后不会产生 EOC。
+ * 返回 HAL_OK / HAL_NOT_READY / ros_cube_status() 映射码。 */
 int hal_adc_start(hal_adc_t *handle)
 {
     ADC_HandleTypeDef *hadc;
@@ -165,6 +194,8 @@ int hal_adc_start(hal_adc_t *handle)
     return ros_cube_status(HAL_ADC_Start(hadc));
 }
 
+/* 停止规则组转换并关闭 ADC（不会清除通道配置，可再次 start）。
+ * 返回 HAL_OK / HAL_NOT_READY / ros_cube_status() 映射码。 */
 int hal_adc_stop(hal_adc_t *handle)
 {
     ADC_HandleTypeDef *hadc;
@@ -179,6 +210,12 @@ int hal_adc_stop(hal_adc_t *handle)
     return ros_cube_status(HAL_ADC_Stop(hadc));
 }
 
+/* 单次阻塞采样：把指定通道临时配成 rank1，启动转换后轮询 EOC。
+ * timeout 为 HAL 毫秒时基下的轮询上限；超时返回映射错误码且不写 *value，
+ * 调用方可据此区分“读到 0”和“没读到”。
+ * 无论成功与否都会停止 ADC，避免转换状态残留影响下一次调用。
+ * 该函数会覆盖调用者此前配置的 rank 序列，仅适合单通道轮询场景。
+ * 返回 HAL_OK / HAL_INVALID_PARAM / HAL_NOT_READY / HAL_TIMEOUT / HAL_ERROR。 */
 int hal_adc_read(hal_adc_t *handle, uint8_t channel,
                             uint32_t *value, uint32_t timeout)
 {
@@ -220,6 +257,10 @@ int hal_adc_read(hal_adc_t *handle, uint8_t channel,
     return ros_cube_status(status);
 }
 
+/* 以中断方式启动规则组转换，每次 EOC 触发 ADC 中断。
+ * 前提：Cube 工程已把 ADCx_IRQHandler 转发到 HAL_ADC_IRQHandler()，并且
+ * 板级已使能对应 NVIC 通道；否则转换完成不会产生回调。
+ * 返回 HAL_OK / HAL_NOT_READY / ros_cube_status() 映射码。 */
 int hal_adc_start_it(hal_adc_t *handle)
 {
     ADC_HandleTypeDef *hadc;
@@ -234,6 +275,11 @@ int hal_adc_start_it(hal_adc_t *handle)
     return ros_cube_status(HAL_ADC_Start_IT(hadc));
 }
 
+/* 以 DMA 方式启动规则组转换，结果按 rank 顺序写入 buffer。
+ * 前提：DMA 流已在 Cube 层绑定到该 ADC 的请求，且 buffer 容量覆盖全部
+ * 转换项；H7 的 ADC DMA 结果固定为 32 位宽，每项占一个 uint32_t。
+ * length 按“转换次数”解释（非字节数），上限受 DMA 流的数据项计数限制。
+ * 返回 HAL_OK / HAL_INVALID_PARAM / HAL_NOT_READY / ros_cube_status() 映射码。 */
 int hal_adc_start_dma(hal_adc_t *handle,
                                  uint32_t *buffer, size_t length)
 {
@@ -252,6 +298,10 @@ int hal_adc_start_dma(hal_adc_t *handle,
     return ros_cube_status(HAL_ADC_Start_DMA(hadc, buffer, (uint32_t)length));
 }
 
+/* 执行 ADC 偏移自校准。H7 的 ADC 上电后必须校准一次，否则转换结果存在
+ * 固定偏差；必须在 ADC 已初始化但尚未启动转换时调用。
+ * 本函数只做单端偏移校准（ADC_CALIB_OFFSET），差分输入需改用线性校准。
+ * 返回 HAL_OK / HAL_NOT_READY / ros_cube_status() 映射码。 */
 int hal_adc_calibrate(hal_adc_t *handle)
 {
     ADC_HandleTypeDef *hadc;
@@ -268,6 +318,9 @@ int hal_adc_calibrate(hal_adc_t *handle)
         hadc, ADC_CALIB_OFFSET, ADC_SINGLE_ENDED));
 }
 
+/* 返回当前分辨率对应的满量程码值（2^bits - 1），用于把原始码换算成电压。
+ * 句柄未就绪返回 0；分辨率字段异常（0 或 >=32，左移会溢出）时返回
+ * 0xFFFFFFFF 表示不可用，调用方需自行判定。 */
 uint32_t hal_adc_get_max_value(hal_adc_t *handle)
 {
     uint32_t resolution;

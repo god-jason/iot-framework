@@ -3,6 +3,9 @@
 #include "ros.h"
 #include "common.h"
 
+/* SPI 发送：片选有效期间按 is_data 设置 DC 电平（高=数据，低=命令）。
+ * 返回 HAL 层错误码。
+ */
 static int st7789_send(st7789_handle_t *handle, bool is_data,
                        const uint8_t *data, size_t len)
 {
@@ -19,11 +22,13 @@ static int st7789_send(st7789_handle_t *handle, bool is_data,
     return ret;
 }
 
+/* 发送单条命令（DC=0）。 */
 static int st7789_cmd(st7789_handle_t *handle, uint8_t cmd)
 {
     return st7789_send(handle, false, &cmd, 1U);
 }
 
+/* 发送带参数的命令：先发命令，再以 DC=1 发送 len 字节参数。 */
 static int st7789_cmd_arg(st7789_handle_t *handle, uint8_t cmd,
                           const uint8_t *arg, size_t len)
 {
@@ -36,6 +41,8 @@ static int st7789_cmd_arg(st7789_handle_t *handle, uint8_t cmd,
     return HAL_OK;
 }
 
+/* 设置显示窗口：CASET/RASET 写列/行起止地址（各 4 字节大端），
+ * 坐标需加上面板 x_offset/y_offset 偏移。 */
 static int st7789_set_window(st7789_handle_t *handle, uint16_t x0, uint16_t y0,
                              uint16_t x1, uint16_t y1)
 {
@@ -64,6 +71,9 @@ static int st7789_set_window(st7789_handle_t *handle, uint16_t x0, uint16_t y0,
 }
 
 /* 整屏推送：单次 CS 期间逐行发送，避免构造大缓冲 */
+/* 整屏推送：设置全屏窗口并发出 RAMWR，随后在单次 CS 期间逐行发送 GRAM，
+ * 避免构造额外大缓冲。每行字节数 = width * 2（RGB565）。
+ */
 static int st7789_push(st7789_handle_t *handle)
 {
     size_t stride = (size_t)handle->width * 2U;
@@ -95,6 +105,7 @@ static int st7789_push(st7789_handle_t *handle)
     return (ret == HAL_OK) ? HAL_OK : (int)HAL_IO_ERROR;
 }
 
+/* 用指定 RGB565 颜色填满整块显存（高字节在前）。 */
 static void st7789_gram_fill(st7789_handle_t *handle, uint16_t color)
 {
     size_t total = (size_t)handle->width * handle->height;
@@ -106,6 +117,13 @@ static void st7789_gram_fill(st7789_handle_t *handle, uint16_t color)
     }
 }
 
+/* 初始化 ST7789（SPI 接口，RGB565，宽高默认取 ST7789_WIDTH/HEIGHT）。
+ * 前置条件：config->gram 容量 >= width*height*2，dc 必填，bl/res 可选。
+ * 流程：配置 DC/背光 -> 硬复位（RESET_LOW_MS 低，RESET_WAIT_MS 高）
+ * -> SWRESET -> SLPOUT -> COLMOD/MADCTL(PORCTRL) -> 电源与 Gamma 参数
+ * -> 反色选择 -> NORON/DISPON -> 清黑屏。
+ * 返回 HAL_INVALID_PARAM/HAL_IO_ERROR/HAL_OK。
+ */
 int st7789_init(st7789_handle_t *handle, const st7789_config_t *config)
 {
     /* 通用初始化序列，PORCTRL / GAMMA / VCOM 参数需按面板调整 */
@@ -209,6 +227,7 @@ int st7789_init(st7789_handle_t *handle, const st7789_config_t *config)
     return HAL_OK;
 }
 
+/* 反初始化：关显示、进入睡眠，并在有背光脚时关闭背光。 */
 int st7789_deinit(st7789_handle_t *handle)
 {
     if (handle == NULL) {
@@ -225,6 +244,7 @@ int st7789_deinit(st7789_handle_t *handle)
     return HAL_OK;
 }
 
+/* 发送原始命令字节（透传，DC=0），需已初始化。 */
 int st7789_write_cmd(st7789_handle_t *handle, const uint8_t *cmd, size_t len)
 {
     if (handle == NULL || cmd == NULL || len == 0U || !handle->initialized) {
@@ -233,6 +253,7 @@ int st7789_write_cmd(st7789_handle_t *handle, const uint8_t *cmd, size_t len)
     return st7789_send(handle, false, cmd, len);
 }
 
+/* 发送原始显示数据（透传，DC=1），需已初始化。 */
 int st7789_write_data(st7789_handle_t *handle, const uint8_t *data, size_t len)
 {
     if (handle == NULL || data == NULL || len == 0U || !handle->initialized) {
@@ -241,6 +262,7 @@ int st7789_write_data(st7789_handle_t *handle, const uint8_t *data, size_t len)
     return st7789_send(handle, true, data, len);
 }
 
+/* 用指定颜色填充显存并整屏刷新。 */
 int st7789_fill_color(st7789_handle_t *handle, uint16_t color)
 {
     if (handle == NULL || handle->config.gram == NULL || !handle->initialized) {
@@ -250,11 +272,16 @@ int st7789_fill_color(st7789_handle_t *handle, uint16_t color)
     return st7789_push(handle);
 }
 
+/* 清屏为黑色并刷新到屏。 */
 int st7789_clear(st7789_handle_t *handle)
 {
     return st7789_fill_color(handle, ST7789_COLOR_BLACK);
 }
 
+/* 在显存中画点：每个像素占 2 字节（RGB565，高字节在前）。
+ * 坐标按 mirror_x/mirror_y 做镜像，越界返回 HAL_INVALID_PARAM；
+ * 仅改显存，需调用 show 才刷新到屏。
+ */
 int st7789_draw_pixel(st7789_handle_t *handle, uint16_t x, uint16_t y, uint16_t color)
 {
     size_t index;
@@ -278,6 +305,7 @@ int st7789_draw_pixel(st7789_handle_t *handle, uint16_t x, uint16_t y, uint16_t 
     return HAL_OK;
 }
 
+/* 将整屏显存刷新到屏（内部调用 push）。 */
 int st7789_show(st7789_handle_t *handle)
 {
     if (handle == NULL || handle->config.gram == NULL || !handle->initialized) {
@@ -286,6 +314,7 @@ int st7789_show(st7789_handle_t *handle)
     return st7789_push(handle);
 }
 
+/* 控制背光：未配置背光引脚时返回 HAL_NOT_SUPPORTED。 */
 int st7789_set_backlight(st7789_handle_t *handle, bool on)
 {
     if (handle == NULL || !handle->initialized) {

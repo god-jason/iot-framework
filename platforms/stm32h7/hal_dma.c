@@ -13,6 +13,9 @@
 
 #include <string.h>
 
+/* 把公共数据宽度映射为 DMA 的 MEMORY_DATA_SIZE_x 编码。
+ * 该编码同时用于外设侧和对齐字段（数值相同、含义不同），因此一个函数
+ * 即可复用于 MemDataAlignment / PeriphDataAlignment；默认按字节处理。 */
 static uint32_t stm32_dma_width(hal_dma_width_e width)
 {
     switch (width) {
@@ -26,6 +29,8 @@ static uint32_t stm32_dma_width(hal_dma_width_e width)
     }
 }
 
+/* 把公共优先级映射为 DMA_PRIORITY_x：H7 每个流有 4 级硬件仲裁优先级，
+ * 多流争用同一 AHB 端口时高优先级先获得总线，低优先级可能被长期压制。 */
 static uint32_t stm32_dma_priority(hal_dma_priority_e priority)
 {
     switch (priority) {
@@ -41,6 +46,15 @@ static uint32_t stm32_dma_priority(hal_dma_priority_e priority)
     }
 }
 
+/* 初始化 DMA 流/通道：方向、地址自增、数据宽度、循环模式、优先级与请求号。
+ * 前提：句柄（含 Instance）由板级填入，且对应 DMA 控制器时钟已使能。
+ * 方向与自增的对应关系：M2P 时“源=内存、目的=外设”，P2M 时相反，
+ * 因此 PeriphDataAlignment / MemDataAlignment 需按方向交换宽度来源；
+ * 否则会出现按字搬运字节的错误。
+ * H7 用 DMAMUX 的 Request 号选择外设请求（F4 的 Channel 字段已改为 Request），
+ * 须与所用外设的 DMAMUX 请求编号一致，且在 HAL_DMA_Init() 前设置。
+ * 未使用的 Burst/MemBurst 等字段由 memset 置 0，即单次传输、无 FIFO 突发。
+ * 返回 HAL_OK / HAL_INVALID_PARAM / HAL_ALREADY_INIT / HAL_NOT_READY / HAL_ERROR。 */
 int hal_dma_init(hal_dma_t *handle,
                             const hal_dma_config_t *config)
 {
@@ -119,6 +133,9 @@ int hal_dma_init(hal_dma_t *handle,
     return HAL_OK;
 }
 
+/* 停用并复位 DMA 流：关闭流使能、清中断标志，之后可重新 init。
+ * 若流仍在搬运，DeInit 会立即中止，目标缓冲区内容可能不完整。
+ * 返回 HAL_OK / HAL_INVALID_PARAM。 */
 int hal_dma_deinit(hal_dma_t *handle)
 {
     DMA_HandleTypeDef *hdma;
@@ -137,6 +154,15 @@ int hal_dma_deinit(hal_dma_t *handle)
     return HAL_OK;
 }
 
+/* 启动一次 DMA 传输（源地址、目的地址、传输项数）。
+ * 地址以 uintptr_t 传入，H7 的地址空间为 32 位，内部按 32 位截断是安全的。
+ * 限制：仅支持内存到内存（M2M）。外设方向必须知道具体流与请求的对应关系，
+ * 公共 API 的 request 字段不足以安全推导，故直接返回 HAL_NOT_SUPPORTED，
+ * 避免把数据搬到错误外设上。M2M 在 H7 上只能由 DMA1/DMA2 的流发起，
+ * BDMA 不支持该模式。
+ * 传输期间状态置 BUSY，完成后需由调用方轮询计数或等待完成中断再改状态。
+ * 返回 HAL_OK / HAL_INVALID_PARAM / HAL_NOT_READY / HAL_NOT_SUPPORTED /
+ *      ros_cube_status() 映射码。 */
 int hal_dma_start(hal_dma_t *handle, uintptr_t src,
                              uintptr_t dst, size_t length)
 {
@@ -173,6 +199,9 @@ int hal_dma_start(hal_dma_t *handle, uintptr_t src,
     return HAL_OK;
 }
 
+/* 中止当前传输并回到 READY。HAL_DMA_Abort 会关闭流并等待其真正停止，
+ * 在中断上下文中可能因等待硬件而耗时，建议仅在任务上下文调用。
+ * 返回 HAL_OK / HAL_NOT_READY / ros_cube_status() 映射码。 */
 int hal_dma_stop(hal_dma_t *handle)
 {
     DMA_HandleTypeDef *hdma;
@@ -192,18 +221,25 @@ int hal_dma_stop(hal_dma_t *handle)
     return ros_cube_status(status);
 }
 
+/* 暂停传输：H7 的 DMA 流没有独立的挂起位，只能中止后重新配置，
+ * 无法无损恢复，故不实现，恒返回 HAL_NOT_SUPPORTED。 */
 int hal_dma_suspend(hal_dma_t *handle)
 {
     HAL_UNUSED(handle);
     return HAL_NOT_SUPPORTED;
 }
 
+/* 恢复传输：与 suspend 对称，硬件无挂起状态可恢复，恒返回
+ * HAL_NOT_SUPPORTED；需要续传应重新调用 hal_dma_start()。 */
 int hal_dma_resume(hal_dma_t *handle)
 {
     HAL_UNUSED(handle);
     return HAL_NOT_SUPPORTED;
 }
 
+/* 返回剩余未传输项数（NDTR 寄存器值），可用于计算进度或判断是否完成。
+ * 句柄或实例无效时返回 0；循环模式下该值会随回绕反复变化，不能当作
+ * “总进度”使用。 */
 size_t hal_dma_get_remaining(hal_dma_t *handle)
 {
     DMA_HandleTypeDef *hdma;

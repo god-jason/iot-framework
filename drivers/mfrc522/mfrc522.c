@@ -4,9 +4,15 @@
 #include "ros.h"
 #include "common.h"
 
+/* 句柄有效性检查宏：空指针或未初始化时直接返回 HAL_INVALID_PARAM。 */
 #define MFRC522_CHECK(h) \
     do { if ((h) == NULL || !(h)->initialized) { return (int)HAL_INVALID_PARAM; } } while (0)
 
+/* 通过 SPI 读一个寄存器。
+ * MFRC522 的 SPI 帧：地址字节 = (reg << 1) | 0x80（bit7=1 表示读）；
+ * 片选在地址与数据两段之间保持有效。
+ * 返回 HAL_OK 或 HAL_IO_ERROR。
+ */
 static int mfrc522_reg_read(mfrc522_handle_t *h, uint8_t reg, uint8_t *value)
 {
     uint8_t addr = (uint8_t)(((reg << 1) & 0x7EU) | 0x80U);
@@ -20,6 +26,10 @@ static int mfrc522_reg_read(mfrc522_handle_t *h, uint8_t reg, uint8_t *value)
     return HAL_OK;
 }
 
+/* 通过 SPI 写一个寄存器。
+ * 地址字节 = (reg << 1) & 0x7E（bit7=0 表示写），同一次片选内紧跟数据字节。
+ * 返回 HAL_OK 或 HAL_IO_ERROR。
+ */
 static int mfrc522_reg_write(mfrc522_handle_t *h, uint8_t reg, uint8_t value)
 {
     uint8_t buf[2];
@@ -29,6 +39,7 @@ static int mfrc522_reg_write(mfrc522_handle_t *h, uint8_t reg, uint8_t value)
                ? HAL_OK : (int)HAL_IO_ERROR;
 }
 
+/* 读-改-写方式置位寄存器中的 mask 对应位（非原子操作）。 */
 static int mfrc522_set_bits(mfrc522_handle_t *h, uint8_t reg, uint8_t mask)
 {
     uint8_t value = 0U;
@@ -36,6 +47,7 @@ static int mfrc522_set_bits(mfrc522_handle_t *h, uint8_t reg, uint8_t mask)
     return mfrc522_reg_write(h, reg, (uint8_t)(value | mask));
 }
 
+/* 读取 VersionReg（如 0x91/0x92），用于确认芯片型号与在位。 */
 int mfrc522_get_version(mfrc522_handle_t *h, uint8_t *version)
 {
     MFRC522_CHECK(h);
@@ -43,6 +55,9 @@ int mfrc522_get_version(mfrc522_handle_t *h, uint8_t *version)
     return mfrc522_reg_read(h, MFRC522_REG_VERSION, version);
 }
 
+/* 打开/关闭天线驱动：操作 TxControlReg 的 TX1RFEn/TX2RFEn 位。
+ * on=true 时若两位已置位则直接返回，避免重复写。
+ */
 int mfrc522_set_antenna(mfrc522_handle_t *h, bool on)
 {
     uint8_t value = 0U;
@@ -64,6 +79,9 @@ int mfrc522_set_antenna(mfrc522_handle_t *h, bool on)
     return mfrc522_reg_write(h, MFRC522_REG_TX_CONTROL, value);
 }
 
+/* 设置接收增益：RF_CFG 寄存器 bit6:4，rx_gain 取 0..7（越大增益越高）。
+ * 返回 HAL_INVALID_PARAM（增益越界）或 HAL_IO_ERROR。
+ */
 int mfrc522_set_gain(mfrc522_handle_t *h, uint8_t rx_gain)
 {
     uint8_t value = 0U;
@@ -76,6 +94,13 @@ int mfrc522_set_gain(mfrc522_handle_t *h, uint8_t rx_gain)
     return mfrc522_reg_write(h, MFRC522_REG_RF_CFG, value);
 }
 
+/* 核心收发流程：清中断/清 FIFO -> 写入 tx 到 FIFO -> 启动 Transceive
+ * -> 轮询 ComIrqReg 的 RxIRq/Timer/ErrIrq -> 从 FIFO 取回 rx。
+ * last_bits：最后一字节的有效位数（0 表示整字节）。
+ * 超时时间为 h->timeout_ms，超时返回 HAL_TIMEOUT；
+ * ErrorReg 指示协议/奇偶/CRC/溢出错误时返回 HAL_CRC_ERROR；
+ * 未收到任何数据返回 HAL_TIMEOUT；成功返回 HAL_OK。
+ */
 static int mfrc522_transceive(mfrc522_handle_t *h, const uint8_t *tx, size_t tx_len,
                               uint8_t *rx, size_t rx_size, size_t *rx_len,
                               uint8_t last_bits)
@@ -134,6 +159,7 @@ static int mfrc522_transceive(mfrc522_handle_t *h, const uint8_t *tx, size_t tx_
     return (got == 0U) ? (int)HAL_TIMEOUT : HAL_OK;
 }
 
+/* 发送 REQA（0x26）短帧唤醒场内卡片，期望返回 2 字节 ATQA。 */
 static int mfrc522_request(mfrc522_handle_t *h, uint8_t atqa[2])
 {
     uint8_t tx = MFRC522_PICC_REQA;
@@ -147,6 +173,9 @@ static int mfrc522_request(mfrc522_handle_t *h, uint8_t atqa[2])
     return (got == 2U) ? HAL_OK : (int)HAL_NOT_FOUND;
 }
 
+/* 防冲突：发送 0x93 0x20，取回 5 字节（4 字节 UID + 1 字节 BCC）。
+ * BCC 应为 UID0^UID1^UID2^UID3，不符返回 HAL_CRC_ERROR。
+ */
 static int mfrc522_anticoll(mfrc522_handle_t *h, uint8_t uid[5])
 {
     uint8_t tx[2] = { MFRC522_PICC_ANTICOLL, 0x20U };
@@ -161,6 +190,7 @@ static int mfrc522_anticoll(mfrc522_handle_t *h, uint8_t uid[5])
     return HAL_OK;
 }
 
+/* 选卡：发送 0x93 0x70 + UID，取回 SAK（rx[0]），至少需 3 字节响应。 */
 static int mfrc522_select(mfrc522_handle_t *h, const uint8_t uid[5], uint8_t *sak)
 {
     uint8_t tx[7];
@@ -177,6 +207,9 @@ static int mfrc522_select(mfrc522_handle_t *h, const uint8_t uid[5], uint8_t *sa
     return HAL_OK;
 }
 
+/* 完整寻卡流程：REQA -> 防冲突 -> 选卡，成功后填充 card（UID/ATQA/SAK）。
+ * card 先整体清零；中途任一步失败即返回对应错误码，card 不置 valid。
+ */
 int mfrc522_read(mfrc522_handle_t *h, mfrc522_card_t *card)
 {
     uint8_t atqa[2] = { 0U, 0U };
@@ -201,6 +234,10 @@ int mfrc522_read(mfrc522_handle_t *h, mfrc522_card_t *card)
     return HAL_OK;
 }
 
+/* 通用帧收发：frame 长度 1..64（FIFO 深度），按整字节发送。
+ * response 可为 NULL；提供 response 时 response_size 必须大于 0。
+ * 返回 transceive 的结果。
+ */
 int mfrc522_write(mfrc522_handle_t *h, const uint8_t *frame, size_t len,
                   uint8_t *response, size_t response_size, size_t *response_len)
 {
@@ -215,6 +252,7 @@ int mfrc522_write(mfrc522_handle_t *h, const uint8_t *frame, size_t len,
     return mfrc522_transceive(h, frame, len, response, response_size, response_len, 0x00U);
 }
 
+/* 发送 HLT（0x50）使卡片进入挂起状态；响应内容不校验，恒返回 HAL_OK。 */
 int mfrc522_halt(mfrc522_handle_t *h)
 {
     uint8_t tx[4] = { MFRC522_PICC_HALT, 0x00U, 0x00U, 0x00U };
@@ -225,6 +263,13 @@ int mfrc522_halt(mfrc522_handle_t *h)
     return HAL_OK;
 }
 
+/* 初始化 MFRC522（SPI 接口）。
+ * spi：SPI 设备；cs：片选 GPIO；reset：复位 GPIO（0 表示无硬复位脚）。
+ * 硬件复位时序：拉高 10ms -> 拉低 1ms -> 拉高 50ms；
+ * 随后软复位并等待 50ms，读取 VersionReg 判定在位（0x00/0xFF 视为未找到）。
+ * 最后配置 500us 定时器、100% ASK、CRC 初值 0x6363，并打开天线。
+ * 返回 HAL_INVALID_PARAM/HAL_IO_ERROR/HAL_NOT_FOUND/HAL_OK。
+ */
 int mfrc522_init(mfrc522_handle_t *handle, hal_spi_t *spi,
                  uint16_t cs, uint16_t reset)
 {
@@ -278,6 +323,7 @@ int mfrc522_init(mfrc522_handle_t *handle, hal_spi_t *spi,
     return HAL_OK;
 }
 
+/* 关闭天线、切到 Idle，并在有复位脚时将其拉低，释放驱动状态。 */
 int mfrc522_deinit(mfrc522_handle_t *handle)
 {
     if (handle == NULL) { return (int)HAL_INVALID_PARAM; }

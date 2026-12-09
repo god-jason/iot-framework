@@ -10,6 +10,10 @@
 #include "ros_mem.h"
 
 /* 数组遍历：首个元素即停止 */
+/*
+ * 数组遍历回调：计数一次后返回 false，用于验证 foreach_ex 能提前停止。
+ * ctx 指向 int 计数；index/elem 不使用。返回 false 表示请求停止遍历。
+ */
 static bool cb_stop_first(uint32_t index, const var_t *elem, void *ctx)
 {
     int *count = (int *)ctx;
@@ -20,6 +24,7 @@ static bool cb_stop_first(uint32_t index, const var_t *elem, void *ctx)
     return false;
 }
 
+/* var 测试入口：分组覆盖空值、各类型读写、类型转换、所有权与遍历边界。 */
 void ut_var(void)
 {
     var_t v;
@@ -38,6 +43,7 @@ void ut_var(void)
     memset(&arr, 0, sizeof(arr));
     memset(&obj, 0, sizeof(obj));
 
+    /* 空值：var_init 置 VAR_NONE；var_is_none 对 NULL 也返回 true。 */
     tf_begin("var/空值");
     var_init(&v);
     TF_CHECK(v.type == VAR_NONE);
@@ -46,6 +52,7 @@ void ut_var(void)
     TF_CHECK(v.type != VAR_INT32);
     tf_end();
 
+    /* 布尔：set 后类型标记为 VAR_BOOL，严格读取返回原值。 */
     tf_begin("var/布尔");
     var_set_bool(&v, true);
     TF_CHECK(v.type == VAR_BOOL);
@@ -53,6 +60,8 @@ void ut_var(void)
     TF_CHECK(v.type != VAR_INT32);              /* 类型不匹配 */
     tf_end();
 
+    /* 整数：各宽度有/无符号读写往返，重点覆盖边界值（uint32 高位、
+     * int64 负数、uint64 超过 INT64_MAX）与类型标记正确。 */
     tf_begin("var/整数");
     var_set_int8(&v, -8);
     TF_CHECK_INT(var_get_int8(&v), -8);
@@ -74,6 +83,7 @@ void ut_var(void)
     TF_CHECK(var_get_uint64(&v) == 12345678901234567890ULL);
     tf_end();
 
+    /* 浮点：float32/float64 分别保持自己的类型，近似比较值。 */
     tf_begin("var/浮点");
     var_set_float32(&v, 3.5f);
     TF_CHECK(v.type == VAR_FLOAT32);
@@ -84,6 +94,7 @@ void ut_var(void)
     TF_CHECK_NEAR(var_get_float64(&v), 3.25, 0.000001);
     tf_end();
 
+    /* 字符串：set 保存借用指针（不拷贝），init 后不再持有。 */
     tf_begin("var/字符串");
     var_set_string(&v, "hello");
     TF_CHECK(v.type == VAR_STRING);
@@ -93,6 +104,7 @@ void ut_var(void)
     TF_CHECK(var_is_none(&v));
     tf_end();
 
+    /* 数组：set_array 借用外部 vec，get 返回同一指针，元素不被拷贝。 */
     tf_begin("var/数组");
     var_set_array(&v, &arr);
     TF_CHECK(v.type == VAR_ARRAY);
@@ -103,6 +115,7 @@ void ut_var(void)
     TF_CHECK(var_is_none(&v));
     tf_end();
 
+    /* 对象：set_object 借用外部 map，get 返回同一指针。 */
     tf_begin("var/对象");
     var_set_object(&v, &obj);
     TF_CHECK(v.type == VAR_OBJECT);
@@ -113,6 +126,9 @@ void ut_var(void)
     TF_CHECK(var_is_none(&v));
     tf_end();
 
+    /* 类型转换：int32→int16 成功、int8 越界失败；float→int 向零截断；
+     * 负数→无符号失败；字符串支持十进制/0x/H 前缀/首尾空白，但拒绝
+     * 十六进制带符号与尾随垃圾；另覆盖 INT64_MIN、bool 文本与 64 位互转边界。 */
     tf_begin("var/类型转换");
     var_set_int32(&v, 300);
     TF_CHECK(var_to_int16(&v, &i16) && i16 == 300);
@@ -154,12 +170,15 @@ void ut_var(void)
     TF_CHECK(!var_to_uint64(&v, &u64));
     tf_end();
 
+    /* 空指针安全：is_none/转换/释放接口收到 NULL 时返回安全默认值。 */
     tf_begin("var/引用与转换的空指针处理");
     TF_CHECK(var_is_none(NULL));
     TF_CHECK(!var_to_int32(NULL, &i32));
     var_free(NULL);
     tf_end();
 
+    /* 递归释放：字符串是借用引用，不随 var_free 释放；堆上的 vec/map
+     * 及其 var_t 元素由 var_free 递归回收并置为 VAR_NONE。 */
     tf_begin("var/递归释放");
     var_set_string(&v, "borrowed");
     var_free(&v);                               /* 字符串借用，不释放 */
@@ -200,6 +219,8 @@ void ut_var(void)
     }
     tf_end();
 
+    /* 安全访问与就地更新：object_get_xxx_or 在键缺失时回退默认值；
+     * object_update 对已存在键原地改写，元素地址保持不变（便于复用树）。 */
     tf_begin("var/安全访问与就地更新");
     var_init(&v);
     TF_CHECK(var_object_new(&v) != NULL);
@@ -218,6 +239,7 @@ void ut_var(void)
     var_free(&v);
     tf_end();
 
+    /* 值转移 take：对象/数组接管后源 var 被置为 VAR_NONE，避免重复释放。 */
     tf_begin("var/值转移 take");
     var_init(&v);
     TF_CHECK(var_object_new(&v) != NULL);
@@ -244,6 +266,8 @@ void ut_var(void)
     var_free(&v);
     tf_end();
 
+    /* 字符串私有克隆：clone_text 把字符串复制到调用方 arena，
+     * dst 的字符串指针必须与 src 不同，且内容一致。 */
     tf_begin("var/字符串私有克隆");
     {
         char arena[32];
@@ -262,6 +286,7 @@ void ut_var(void)
     }
     tf_end();
 
+    /* foreach_ex：回调返回 false 后立即停止，stopped 置 true、只计数 1 次。 */
     tf_begin("var/foreach_ex 停止标志");
     {
         bool stopped = false;
@@ -278,6 +303,7 @@ void ut_var(void)
     }
     tf_end();
 
+    /* 字符串转 double：验证按 double 解析而非先降级 float，保留 15 位有效精度。 */
     tf_begin("var/字符串转 double 精度");
     var_set_string(&v, "0.123456789012345");
     {
@@ -288,6 +314,7 @@ void ut_var(void)
     }
     tf_end();
 
+    /* 浮点转文本：只需要输出非空字符串（具体格式由 strconv 决定）。 */
     tf_begin("var/浮点转文本");
     {
         char fb[32];

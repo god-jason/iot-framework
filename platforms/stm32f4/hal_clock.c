@@ -13,6 +13,13 @@
 
 #include <string.h>
 
+/*
+ * 为 APB 总线挑选不超上限的分频系数。
+ * 参数：hclk 为 AHB 时钟，max_clock 为该 APB 的上限（F4 为 APB1 42MHz、APB2 84MHz）。
+ * 返回：RCC_HCLK_DIVx 宏值（1/2/4/8/16）。
+ * 说明：硬件只支持 2 的幂次分频，因此取使 hclk/divider <= max_clock 的最小分频；
+ *       分频仍不足时（divider 到 16）返回最大分频，由调用方保证 hclk 不超规格。
+ */
 static uint32_t stm32_apb_divider(uint32_t hclk, uint32_t max_clock)
 {
     uint32_t divider = 1U;
@@ -36,6 +43,19 @@ static uint32_t stm32_apb_divider(uint32_t hclk, uint32_t max_clock)
     }
 }
 
+/*
+ * 配置系统时钟源（HSI/HSE/PLL/LSI/LSE）与总线分频。
+ * 参数：source 选择时钟源；PLL 时 pll_frequency 优先，其次 frequency，
+ *       都为 0 时默认 168MHz；其他源忽略这两个字段。
+ * 返回：HAL_OK；config 为空返回 HAL_INVALID_PARAM；PLL 但 HSE_VALUE 为 0
+ *       返回 HAL_NOT_SUPPORTED；Cube 配置失败返回 HAL_ERROR。
+ * 时序：PLL 路径固定 VCO 输入 1MHz（PLLM = HSE/1MHz，限制 2..63），
+ *       PLLP 固定 2 分频，PLLQ 固定 7（得到 48MHz 供 USB/SDIO/RNG）；
+ *       PLLN = 目标频率*2/1MHz（限制 50..432），即 VCO = 目标*2。
+ * 约束：FLASH 等待周期按 3.3V 供电每 30MHz 一个 WS 计算，最高 15WS；
+ *       全程按 AHB=SYSCLK（不分频）配置，APB1/APB2 自动分频；
+ *       LSI/LSE 分支只开振荡器，不切换系统时钟、也不调 HAL_RCC_ClockConfig。
+ */
 int hal_clock_init(const hal_clock_config_t *config)
 {
     RCC_OscInitTypeDef oscillator;
@@ -152,6 +172,13 @@ int hal_clock_init(const hal_clock_config_t *config)
     return ros_cube_status(HAL_RCC_ClockConfig(&clock, latency));
 }
 
+/*
+ * 查询当前总线频率（Hz）。
+ * 参数：bus 为 CORE/AHB/APB1/APB2；APB3/APB4 在 F4 上不存在。
+ * 返回：对应频率；未知总线返回 0。
+ * 说明：F4 上 CORE 与 AHB 同频；APB 频率已是分频后的实际值，
+ *       而定时器时钟在 APB 分频 != 1 时是对应 PCLK 的 2 倍。
+ */
 uint32_t hal_clock_get_frequency(hal_clock_bus_e bus)
 {
     switch (bus) {
@@ -169,6 +196,13 @@ uint32_t hal_clock_get_frequency(hal_clock_bus_e bus)
     }
 }
 
+/*
+ * 通用外设时钟使能接口（占位）。
+ * 返回：peripheral 为空返回 HAL_INVALID_PARAM，否则恒返回 HAL_NOT_SUPPORTED。
+ * 说明：F4 的外设门控由 RCC_AHBxENR/APBxENR 的独立位控制，
+ *       无法从 void* 指针安全推导出对应位，必须由驱动显式调用
+ *       __HAL_RCC_xxx_CLK_ENABLE()。
+ */
 int hal_clock_enable(void *peripheral)
 {
     if (peripheral == NULL) {
@@ -178,6 +212,11 @@ int hal_clock_enable(void *peripheral)
     return HAL_NOT_SUPPORTED;
 }
 
+/*
+ * 通用外设时钟关闭接口（占位）。
+ * 返回：peripheral 为空返回 HAL_INVALID_PARAM，否则恒返回 HAL_NOT_SUPPORTED。
+ * 说明：同 hal_clock_enable，需驱动直接操作 __HAL_RCC_xxx_CLK_DISABLE()。
+ */
 int hal_clock_disable(void *peripheral)
 {
     if (peripheral == NULL) {

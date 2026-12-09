@@ -23,12 +23,18 @@ static uint8_t s_counter_stack_b[2048];
 static volatile uint32_t s_counter;
 static volatile int s_helper_result;
 
+/* 辅助任务：在非持有者上下文尝试解锁，用于验证所有权校验
+ * 说明：主任务先持锁再创建该任务，任务内 unlock 应返回 ROS_NOT_OWNER，
+ *   结果写入 s_helper_result 供主任务断言。 */
 static void helper_entry(void *arg)
 {
     (void)arg;
     s_helper_result = ros_mutex_unlock(&s_mutex);
 }
 
+/* 并发计数任务：持锁保护共享计数，制造竞态窗口
+ * 说明：每次在锁内读出、ros_yield 让出（模拟抢占窗口）、写回 +1；若互斥
+ *   失效则会丢更新。结束时 give s_done 通知两个实例都已跑完。 */
 static void counter_entry(void *arg)
 {
     uint32_t i;
@@ -45,6 +51,10 @@ static void counter_entry(void *arg)
     (void)ros_sem_give(&s_done);
 }
 
+/* 用例：初始化校验、基本加解锁、非递归与所有权
+ * 断言意图：NULL 初始化被拒；持有者可解锁且 owner 清空；非持有者（同任务
+ *   非递归二次加锁）立即 ROS_BUSY；非持有者解锁返回 ROS_NOT_OWNER。
+ * 若开启递归互斥，额外验证重复加锁需等次数解锁、owner 直到最后才清空。 */
 static void test_mutex_basic(void)
 {
     tf_begin("ros/互斥量-基本与所有权");
@@ -79,6 +89,9 @@ static void test_mutex_basic(void)
     tf_end();
 }
 
+/* 用例：跨任务所有权校验
+ * 断言意图：主任务持锁时由另一任务 unlock 应返回 ROS_NOT_OWNER，且不影响
+ *   主任务后续正常解锁（证明所有权按任务判定，而非仅计数）。 */
 static void test_mutex_other_owner(void)
 {
     tf_begin("ros/互斥量-跨任务所有权");
@@ -98,6 +111,9 @@ static void test_mutex_other_owner(void)
     tf_end();
 }
 
+/* 用例：两任务并发累加，验证互斥正确性
+ * 断言意图：两个任务各累加 MUTEX_ITERS 次，临界区内让出制造竞态，最终计数
+ *   必须精确等于 2*MUTEX_ITERS；否则说明临界区未互斥导致丢更新。 */
 static void test_mutex_exclusion(void)
 {
     tf_begin("ros/互斥量-并发互斥");
@@ -129,6 +145,8 @@ static ros_task_t s_high;
 static uint8_t s_low_stack[4096];
 static uint8_t s_high_stack[4096];
 
+/* 低优先级任务：先持锁并通知主任务，睡眠期间被高优先级任务抢占
+ * 说明：持锁 50ms 后解锁，并常驻循环以保持任务存活。 */
 static void low_entry(void *arg)
 {
     (void)arg;
@@ -144,6 +162,8 @@ static void low_entry(void *arg)
     }
 }
 
+/* 高优先级任务：稍后尝试加锁，触发优先级继承
+ * 说明：延迟 10ms 后去抢被 low 持有的锁，应使 low 临时提升到本任务优先级。 */
 static void high_entry(void *arg)
 {
     (void)arg;
@@ -156,6 +176,9 @@ static void high_entry(void *arg)
     }
 }
 
+/* 用例：优先级继承与解锁后回落
+ * 断言意图：low 持锁后 high 等待，low.priority 应提升到 high 的 2，而
+ *   base_priority 保持 5；low 解锁后 owner 清空且 priority 回落到 5。 */
 static void test_mutex_inherit(void)
 {
     tf_begin("ros/互斥量-优先级继承");
@@ -193,6 +216,8 @@ static uint8_t s_prio_low_stack[2048];
 static volatile int s_prio_high_got;
 static volatile int s_prio_low_got;
 
+/* 等待链高优先级任务：在信号量上阻塞等待，成功后置标记
+ * 说明：用于验证任务在阻塞等待期间被调整优先级后，唤醒顺序是否跟随新优先级。 */
 static void prio_high_entry(void *arg)
 {
     (void)arg;
@@ -201,6 +226,8 @@ static void prio_high_entry(void *arg)
     }
 }
 
+/* 等待链低优先级任务：与高任务竞争同一信号量
+ * 说明：成功后置标记；正常情况下应晚于被提升优先级的高任务被唤醒。 */
 static void prio_low_entry(void *arg)
 {
     (void)arg;
@@ -209,6 +236,10 @@ static void prio_low_entry(void *arg)
     }
 }
 
+/* 用例：任务在等待链中阻塞时动态提升优先级
+ * 断言意图：两任务都进入 sem 等待后把 high 调到更高（数值更小）优先级，首次
+ *   give 应唤醒 high（s_prio_high_got=1 且 low 仍为 0），再次 give 才唤醒
+ *   low；验证等待队列按调整后的优先级重排。 */
 static void test_blocked_priority_change(void)
 {
     tf_begin("ros/等待链-阻塞中提升优先级");
@@ -239,6 +270,7 @@ static void test_blocked_priority_change(void)
     tf_end();
 }
 
+/* 互斥量测试入口：依次运行各用例（测试框架按顺序在同任务内执行） */
 void ros_test_mutex(void)
 {
     test_mutex_basic();

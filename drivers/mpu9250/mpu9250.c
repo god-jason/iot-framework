@@ -7,6 +7,10 @@
 static const float s_gyro_lsb_per_dps[MPU9250_GYRO_RANGE_COUNT] = { 131.0f, 65.5f, 32.8f, 16.4f };
 static const float s_accel_lsb_per_g[MPU9250_ACCEL_RANGE_COUNT] = { 16384.0f, 8192.0f, 4096.0f, 2048.0f };
 
+/* 写单个寄存器，按句柄自适应 I2C 或 SPI。
+ * SPI 帧：地址 bit7=0（写）、bit6=0（单字节），后跟数据。
+ * 返回 HAL_OK 或 HAL_IO_ERROR。
+ */
 static int mpu9250_write(mpu9250_handle_t *handle, uint8_t reg, uint8_t value)
 {
     uint8_t tx[2];
@@ -22,6 +26,10 @@ static int mpu9250_write(mpu9250_handle_t *handle, uint8_t reg, uint8_t value)
     return (ret == HAL_OK) ? HAL_OK : (int)HAL_IO_ERROR;
 }
 
+/* 连续读多个寄存器（len 需为 1..MPU9250_BURST_MAX）。
+ * I2C 直接用寄存器读；SPI 用 bit7=1（读）、多字节时 bit6=1（地址自增）。
+ * 返回 HAL_INVALID_PARAM 或 HAL_IO_ERROR/HAL_OK。
+ */
 static int mpu9250_bus_read(mpu9250_handle_t *handle, uint8_t reg, uint8_t *buf, size_t len)
 {
     uint8_t cmd;
@@ -40,6 +48,7 @@ static int mpu9250_bus_read(mpu9250_handle_t *handle, uint8_t reg, uint8_t *buf,
 }
 
 /* 航向角：未做倾斜补偿，仅适用于近水平安装 */
+/* 由磁力计水平分量计算航向角：atan2(y, x) 转角度并归一化到 0..360。 */
 static float mpu9250_heading_deg(float x, float y)
 {
     float deg = atan2f(y, x) * 57.2957795f;
@@ -47,6 +56,12 @@ static float mpu9250_heading_deg(float x, float y)
 }
 
 /* 读 ASA 并进入 16 位 100Hz 连续测量；磁力计缺失时只告警，不算初始化失败 */
+/* 初始化片内 AK8963 磁力计（I2C 地址 0x0C，经 MPU9250 旁路访问）。
+ * 读 WIA 校验（应为 0x48），软复位后进入 FUSE ROM 读 3 轴 ASA 修正值，
+ * 按 0.15uT/LSB 基准计算每轴灵敏度，最后切到 16 位 100Hz 连续测量。
+ * 磁力计缺失不算初始化失败，仅告警并保持 mag_present=false。
+ * 返回 HAL_OK/HAL_IO_ERROR。
+ */
 static int mpu9250_mag_init(mpu9250_handle_t *handle)
 {
     uint8_t wia = 0U, asa[AK8963_ASA_COUNT], value, i;
@@ -77,6 +92,9 @@ static int mpu9250_mag_init(mpu9250_handle_t *handle)
     return HAL_OK;
 }
 
+/* 设置采样率：SMPLRT_DIV = 1kHz / rate_hz - 1（rate_hz 4..1000Hz）。
+ * 前提：I2C 或 SPI 至少绑定其一；返回 HAL_INVALID_PARAM/HAL_IO_ERROR/HAL_OK。
+ */
 int mpu9250_set_sample_rate(mpu9250_handle_t *handle, uint16_t rate_hz)
 {
     uint32_t div;
@@ -93,6 +111,13 @@ int mpu9250_set_sample_rate(mpu9250_handle_t *handle, uint16_t rate_hz)
     return mpu9250_write(handle, MPU9250_REG_SMPLRT_DIV, value);
 }
 
+/* 初始化 MPU9250，支持 I2C（默认 0x68）或 SPI（任选其一，spi 非空则走 SPI）。
+ * 流程：软复位 -> WHO_AM_I 校验（0x71）-> SPI 模式禁用 I2C 接口
+ * -> 唤醒并选 X 轴陀螺 PLL -> DLPF 约 41Hz -> 量程写读自检
+ * -> 100Hz -> 数据就绪中断 -> I2C 模式下使能旁路并初始化 AK8963。
+ * 磁力计初始化失败只告警，不影响整体成功。
+ * 返回 HAL_INVALID_PARAM/HAL_IO_ERROR/HAL_NOT_FOUND/HAL_HW_ERROR/HAL_OK。
+ */
 int mpu9250_init(mpu9250_handle_t *handle, hal_i2c_t *i2c, hal_spi_t *spi,
                  uint16_t cs, uint16_t address, mpu9250_accel_range_e accel_range,
                  mpu9250_gyro_range_e gyro_range)
@@ -160,6 +185,7 @@ int mpu9250_init(mpu9250_handle_t *handle, hal_i2c_t *i2c, hal_spi_t *spi,
     return HAL_OK;
 }
 
+/* 关闭磁力计、使 MPU9250 进入睡眠，并解除 I2C/SPI 绑定。 */
 int mpu9250_deinit(mpu9250_handle_t *handle)
 {
     uint8_t value = AK8963_CNTL1_POWER_DOWN;
@@ -173,12 +199,17 @@ int mpu9250_deinit(mpu9250_handle_t *handle)
     return HAL_OK;
 }
 
+/* 读取 INT_STATUS，用于判断数据就绪等中断源。 */
 int mpu9250_get_status(mpu9250_handle_t *handle, uint8_t *int_status)
 {
     if (handle == NULL || int_status == NULL || !handle->initialized) { return (int)HAL_INVALID_PARAM; }
     return mpu9250_bus_read(handle, MPU9250_REG_INT_STATUS, int_status, 1U);
 }
 
+/* 从 0x3B 起连续读 14 字节原始数据（大端：ax,ay,az,temp,gx,gy,gz）。
+ * temperature_raw 可为 NULL；全 0 数据视为总线异常，返回 HAL_HW_ERROR。
+ * 返回 HAL_INVALID_PARAM/HAL_IO_ERROR/HAL_HW_ERROR/HAL_OK。
+ */
 int mpu9250_read_raw(mpu9250_handle_t *handle, int16_t accel[3], int16_t gyro[3], int16_t *temperature_raw)
 {
     uint8_t d[MPU9250_DATA_BURST_LEN];
@@ -201,6 +232,12 @@ int mpu9250_read_raw(mpu9250_handle_t *handle, int16_t accel[3], int16_t gyro[3]
     return HAL_OK;
 }
 
+/* 读 AK8963 三轴原始磁场值。
+ * 连续测量模式下轮询 ST1 的 DRDY 位（超时 MPU9250_MAG_TIMEOUT_MS），
+ * 随后一次读 ST1+数据+ST2 共 8 字节，数据为小端；
+ * ST2 的 HOFL 置位表示磁场溢出，返回 HAL_OVERFLOW。
+ * 磁力计不存在返回 HAL_NOT_SUPPORTED；超时返回 HAL_TIMEOUT。
+ */
 int mpu9250_read_mag_raw(mpu9250_handle_t *handle, int16_t mag[3])
 {
     uint8_t d[AK8963_MAG_BURST_LEN], st1 = 0U;
@@ -226,6 +263,11 @@ int mpu9250_read_mag_raw(mpu9250_handle_t *handle, int16_t mag[3])
     return HAL_OK;
 }
 
+/* 读取全部数据并换算为物理量：加速度 g、角速度 dps、温度 ℃、
+ * 磁场 uT（按各轴 ASA 灵敏度）及航向角。磁力计读取失败时
+ * mag_valid=false、磁场与航向置 0，但整体仍返回 HAL_OK。
+ * 返回 HAL_INVALID_PARAM 或 read_raw 的错误码。
+ */
 int mpu9250_read(mpu9250_handle_t *handle, mpu9250_data_t *data)
 {
     int16_t accel[3], gyro[3], mag[3] = { 0, 0, 0 };

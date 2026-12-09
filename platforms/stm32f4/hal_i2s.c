@@ -29,6 +29,12 @@ static SPI_TypeDef *const s_i2s_inst[STM32_I2S_COUNT] = {
 #endif
 };
 
+/*
+ * 取指定编号的 I2S 静态句柄并填好 Instance。
+ * 参数：instance 为 0/1，依次对应 SPI2(I2S2)/SPI3(I2S3)。
+ * 返回：句柄指针；编号越界或实例不存在时返回 NULL。
+ * 注意：I2S 与 SPI 复用同一组寄存器，使用前必须确保该 SPIx 未被当作 SPI 使用。
+ */
 static I2S_HandleTypeDef *stm32_i2s_instance(uint8_t instance)
 {
     I2S_HandleTypeDef *hi2s;
@@ -42,6 +48,19 @@ static I2S_HandleTypeDef *stm32_i2s_instance(uint8_t instance)
     return hi2s;
 }
 
+/*
+ * 初始化一路 I2S（全双工方向由 mode 决定主/从与收/发）。
+ * 参数：config->id 选择 I2S2/I2S3；standard 为 Philips/MSB/LSB/PCM；
+ *       data_size 为 16/24/32 位；sample_rate 为目标采样率；master_clock
+ *       控制是否输出 MCK。
+ * 返回：HAL_OK；已初始化返回 HAL_ALREADY_INIT；编号非法返回
+ *       HAL_INVALID_PARAM；Cube 初始化失败返回 HAL_ERROR。
+ * 时钟：I2S 的位时钟与 MCK 由 PLLI2S 分频得到，HAL_I2S_Init 只按 AudioFreq
+ *       计算 I2SDIV/ODD，前提是 PLLI2S 已被配置成合适的 VCO 频率；
+ *       本文件不配置 PLLI2S，需由用户 RCC 初始化保证。
+ * 约束：CPOL 固定为低（I2S 空闲时时钟为低）；PCM 使用 PCM_SHORT 帧格式；
+ *       长帧 PCM 与 24 位左对齐等特殊对齐方式需要额外配置，超出本适配范围。
+ */
 int hal_i2s_init(hal_i2s_t *handle,
                             const hal_i2s_config_t *config)
 {
@@ -121,6 +140,11 @@ int hal_i2s_init(hal_i2s_t *handle,
     return HAL_OK;
 }
 
+/*
+ * 关闭 I2S 并把状态复位为 RESET。
+ * 返回：HAL_OK；handle 为 NULL 返回 HAL_INVALID_PARAM。
+ * 注意：I2S 关闭会停止位时钟输出，从机侧（外部 DAC/Codec）随之静音。
+ */
 int hal_i2s_deinit(hal_i2s_t *handle)
 {
     I2S_HandleTypeDef *hi2s;
@@ -137,6 +161,14 @@ int hal_i2s_deinit(hal_i2s_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 阻塞发送音频数据。
+ * 参数：length 为“数据帧数”而非字节数（Cube 按 16 位半字计数），
+ *       16 位格式时半字数即帧数，24/32 位格式需按实际半字数传入。
+ * 返回：Cube 状态映射后的结果；未初始化返回 HAL_NOT_READY。
+ * 时序：传输由 I2S 位时钟驱动，耗时取决于采样率与帧数；
+ *       主模式下若未启动外部 Codec，时钟仍会持续输出。
+ */
 int hal_i2s_transmit(hal_i2s_t *handle, const void *data,
                                 size_t length, uint32_t timeout)
 {
@@ -162,6 +194,12 @@ int hal_i2s_transmit(hal_i2s_t *handle, const void *data,
     return ros_cube_status(status);
 }
 
+/*
+ * 阻塞接收音频数据。
+ * 参数：length 为数据帧数（同 hal_i2s_transmit 的计数方式）。
+ * 返回：Cube 状态映射后的结果；未初始化返回 HAL_NOT_READY。
+ * 注意：从机模式下必须已有外部主设备提供位时钟/帧同步，否则会一直阻塞至超时。
+ */
 int hal_i2s_receive(hal_i2s_t *handle, void *data,
                                size_t length, uint32_t timeout)
 {
@@ -186,6 +224,13 @@ int hal_i2s_receive(hal_i2s_t *handle, void *data,
     return ros_cube_status(status);
 }
 
+/*
+ * 以 DMA 方式发送音频数据（适合连续音频流）。
+ * 参数：length 为数据帧数；缓冲区在传输完成前不可复用。
+ * 返回：Cube 状态映射后的结果；未初始化返回 HAL_NOT_READY。
+ * 前提：必须把 DMA 流挂到 hi2s->hdmatx 并使能 DMA 中断；循环模式配合
+ *       半传输/传输完成回调可实现双缓冲无缝播放。
+ */
 int hal_i2s_transmit_dma(hal_i2s_t *handle,
                                     const void *data, size_t length)
 {
@@ -211,6 +256,11 @@ int hal_i2s_transmit_dma(hal_i2s_t *handle,
     return ros_cube_status(status);
 }
 
+/*
+ * 以 DMA 方式接收音频数据。
+ * 返回：Cube 状态映射后的结果；未初始化返回 HAL_NOT_READY。
+ * 前提：hi2s->hdmarx 必须已关联 DMA 流并使能中断。
+ */
 int hal_i2s_receive_dma(hal_i2s_t *handle, void *data,
                                    size_t length)
 {
@@ -236,6 +286,11 @@ int hal_i2s_receive_dma(hal_i2s_t *handle, void *data,
     return ros_cube_status(status);
 }
 
+/*
+ * 通过 DeInit + Init 强制复位 I2S 外设。
+ * 返回：Cube 状态映射后的结果；未初始化返回 HAL_NOT_READY。
+ * 用途：DMA 传输卡死或 OVR/UDR 错误后恢复；会短暂中断音频输出。
+ */
 int hal_i2s_abort(hal_i2s_t *handle)
 {
     I2S_HandleTypeDef *hi2s;

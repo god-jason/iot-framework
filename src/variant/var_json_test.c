@@ -11,6 +11,10 @@
 #include <string.h>
 
 /* 序列化后再解析回来，用于往返一致性检查 */
+/*
+ * 往返辅助：先序列化再按标量语义解析回 out。
+ * 序列化失败直接返回 false；text 由本函数释放，out 与 buf 归调用方所有。
+ */
 static bool roundtrip(const var_t *in, var_t *out, char *buf, uint32_t cap)
 {
     char *text = var_to_json(in);
@@ -24,6 +28,7 @@ static bool roundtrip(const var_t *in, var_t *out, char *buf, uint32_t cap)
     return ok;
 }
 
+/* var_json 测试入口：分组覆盖标量/容器序列化、文本反序列化、转义、往返与边界。 */
 void ut_var_json(void)
 {
     var_t v;
@@ -34,6 +39,8 @@ void ut_var_json(void)
     char buf[16];
     char *s;
 
+    /* 标量序列化：NONE→null、BOOL→true、负 int32、float32 定点、字符串加引号；
+     * 同时验证 NULL 入参返回 NULL。 */
     tf_begin("var_json/标量序列化");
     var_init(&v);
     s = var_to_json(&v);
@@ -63,6 +70,8 @@ void ut_var_json(void)
     TF_CHECK(var_to_json(NULL) == NULL);
     tf_end();
 
+    /* 手工构造借用型 vec/map：验证数组按 var_t 布局读取元素，
+     * 且空对象无需 map_init 就能输出 "{}"。 */
     tf_begin("var_json/数组与对象");
     var_set_int32(&elem[0], 1);
     var_set_string(&elem[1], "x");
@@ -83,6 +92,8 @@ void ut_var_json(void)
     var_free_json(s);
     tf_end();
 
+    /* 标量反序列化：类型标记与值正确；字符串必须落入调用方 buf（指针相等）；
+     * 无 buf 时拒绝字符串；标量模式拒绝数组/对象；非法文本失败。 */
     tf_begin("var_json/文本反序列化");
     TF_CHECK(var_from_json("null", &v, NULL, 0U));
     TF_CHECK(v.type == VAR_NONE);
@@ -107,6 +118,8 @@ void ut_var_json(void)
     TF_CHECK(!var_from_json("bad json", &v, NULL, 0U));
     tf_end();
 
+    /* 转义：写出时引号与换行转义为 \" 与 \n；读入 \u4E2D 解码为 3 字节 UTF-8，
+     * 与前面的 'A' 合计 4 字节。 */
     tf_begin("var_json/转义");
     var_set_string(&v, "a\"b\n");
     s = var_to_json(&v);
@@ -119,6 +132,8 @@ void ut_var_json(void)
     TF_CHECK_INT((int)strlen(var_get_string(&v)), 4);
     tf_end();
 
+    /* 往返一致性：int32 两端边界、float32、bool、NONE 与含转义字符串，
+     * 序列化后再解析，类型与值都必须保持不变。 */
     tf_begin("var_json/往返");
     var_set_int32(&v, INT32_MIN);
     TF_CHECK(roundtrip(&v, &out, buf, sizeof(buf)));
@@ -150,6 +165,8 @@ void ut_var_json(void)
     TF_CHECK_STR(out.value.s, "a\"b\\c\n");
     tf_end();
 
+    /* 解析边界：多值/残缺数字/缺指数/未闭合字符串/空输入均失败；
+     * 超出 int32 的正整数降级为 float32，INT32_MIN 仍为 int32；空字符串清空 buf。 */
     tf_begin("var_json/解析边界");
     TF_CHECK(!var_from_json("1 2", &v, NULL, 0U));        /* 多个值 */
     TF_CHECK(!var_from_json("-", &v, NULL, 0U));          /* 缺数字 */
@@ -169,6 +186,8 @@ void ut_var_json(void)
     TF_CHECK_INT(buf[0], 0);
     tf_end();
 
+    /* 长键与深度：键超过 VJ_KEY_MAX 必须失败而不能截断后复用槽位；
+     * 4 层嵌套可解析，VAR_JSON_MAX_DEPTH+1 层必须因超限失败。 */
     tf_begin("var_json/长键与嵌套深度");
     {
         char json[300];

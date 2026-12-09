@@ -13,6 +13,10 @@
 
 #include <string.h>
 
+/* 本模块为纯软件位运算 CRC，不占用 H7 的 CRC 硬件外设，因此对时钟、
+ * 引脚、中断均无前提要求，可在任意上下文调用（仅需数据区可读）。 */
+
+/* 按位宽生成掩码，用于把多项式、初值、结果裁剪到有效位。 */
 static uint32_t stm32_crc_mask(uint32_t width)
 {
     if (width == 8U) {
@@ -24,6 +28,9 @@ static uint32_t stm32_crc_mask(uint32_t width)
     return 0xFFFFFFFFU;
 }
 
+/* 位反转：把 value 的低 bits 位左右镜像。
+ * 用于 CRC 参数中的输入/输出反射（如 CRC-32/MPEG-2 与 CRC-32 的差别），
+ * 逐位循环实现，与硬件 CRC 的 REFIN/REFOUT 语义等价。 */
 static uint32_t stm32_crc_reflect(uint32_t value, uint32_t bits)
 {
     uint32_t result = 0U;
@@ -37,6 +44,10 @@ static uint32_t stm32_crc_reflect(uint32_t value, uint32_t bits)
     return result;
 }
 
+/* 初始化 CRC 会话：校验位宽（8/16/32）合法后仅记录参数，不触碰硬件。
+ * 多项式、初值、输入/输出反射与异或输出都保存在 handle->config 中，
+ * 由 hal_crc_calculate() 按参数逐次计算，因此可在多处并发复用不同实例。
+ * 返回 HAL_OK / HAL_INVALID_PARAM / HAL_ALREADY_INIT。 */
 int hal_crc_init(hal_crc_t *handle,
                             const hal_crc_config_t *config)
 {
@@ -58,6 +69,8 @@ int hal_crc_init(hal_crc_t *handle,
     return HAL_OK;
 }
 
+/* 复位会话状态以便重新开始一次计算；不清除 config（多项式等参数保留）。
+ * 返回 HAL_OK / HAL_NOT_READY（未初始化时）。 */
 int hal_crc_reset(hal_crc_t *handle)
 {
     if ((handle == NULL) || (handle->base.state == HAL_STATE_RESET)) {
@@ -68,6 +81,14 @@ int hal_crc_reset(hal_crc_t *handle)
     return HAL_OK;
 }
 
+/* 对 data 的 length 字节做一次完整 CRC 计算，结果写入 *result。
+ * 算法为逐位（MSB first）的通用 CRC：按位宽选择异或入位的位置
+ * （8 位取 bit7、16 位取 bit15、32 位取 bit31），每字节循环 8 次。
+ * 输入反射在按字节喂入前完成，输出反射与异或输出在最后统一处理，
+ * 与常见参数表（如 CRC-16/MODBUS、CRC-32/ISO-HDLC）可一一对应。
+ * 约束：length 非 0 时 data 必须有效；计算是 CPU 密集的，长数据会阻塞
+ * 调用上下文，硬实时路径应避免在中断中调用。
+ * 返回 HAL_OK / HAL_INVALID_PARAM / HAL_NOT_READY。 */
 int hal_crc_calculate(hal_crc_t *handle, const void *data,
                                  size_t length, uint32_t *result)
 {
@@ -139,6 +160,8 @@ int hal_crc_calculate(hal_crc_t *handle, const void *data,
     return HAL_OK;
 }
 
+/* 关闭会话：仅把状态置回 RESET，无硬件资源需要释放。
+ * 返回 HAL_OK / HAL_INVALID_PARAM。 */
 int hal_crc_deinit(hal_crc_t *handle)
 {
     if (handle == NULL) {

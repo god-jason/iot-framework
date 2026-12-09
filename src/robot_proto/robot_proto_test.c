@@ -10,6 +10,11 @@
 
 static int s_cmd_count;
 
+/*
+ * 测试用命令处理函数：把请求原样回显为响应，命令字最高位置 1。
+ * 用 s_cmd_count 统计被调用次数，供用例断言分发确实命中；
+ * response 允许为 NULL（只验证分发路径）。
+ */
 static int echo_handler(const robot_frame_t *request, robot_frame_t *response,
                         void *user)
 {
@@ -24,6 +29,10 @@ static int echo_handler(const robot_frame_t *request, robot_frame_t *response,
     return 0;
 }
 
+/*
+ * 用例：robot_proto 全链路——CRC、帧编码、流式解析、坏帧处理、命令分发。
+ * 各段用 tf_begin/tf_end 包裹，断言失败只记录不中断，便于一次看到全部问题。
+ */
 void ut_robot_proto(void)
 {
     robot_frame_t frame;
@@ -35,6 +44,7 @@ void ut_robot_proto(void)
     int i;
     int got;
 
+    /* CRC 标准向量；NULL 与 len=0 返回初值 0xFFFF */
     tf_begin("robot_proto/CRC16-CCITT");
 
     TF_CHECK_INT(robot_crc16((const uint8_t *)"123456789", 9U), 0x29B1);
@@ -43,6 +53,7 @@ void ut_robot_proto(void)
 
     tf_end();
 
+    /* 帧编码：字段布局、小端长度与总长；非法输入统一返回 -1 */
     tf_begin("robot_proto/帧编码");
 
     frame.seq = 7U;
@@ -70,6 +81,7 @@ void ut_robot_proto(void)
 
     tf_end();
 
+    /* 逐字节喂入：末字节前返回 0，末字节返回 1 并填出整帧；噪声后可重同步 */
     tf_begin("robot_proto/流式解析");
 
     frame.len = 3U;
@@ -106,6 +118,7 @@ void ut_robot_proto(void)
 
     tf_end();
 
+    /* 破坏负载 -> CRC 不符返回 -1；声明长度超上限立即返回 -1；parser 为 NULL 返回 -1 */
     tf_begin("robot_proto/坏 CRC 与超长");
 
     frame.len = 3U;
@@ -136,6 +149,7 @@ void ut_robot_proto(void)
 
     tf_end();
 
+    /* 注册去重/空回调/空表 -> -1；命中回调写回响应，未注册与空参数 -> -1 */
     tf_begin("robot_proto/命令分发");
 
     robot_cmd_table_init(&table);

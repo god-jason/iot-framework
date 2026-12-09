@@ -19,6 +19,13 @@ static encoder_t *s_encoders[ENCODER_CMD_MAX];
 static uint8_t s_encoder_count;
 static bool s_encoder_cmd_ready;
 
+/*
+ * 按对象指针查找已登记的下标。
+ * 参数：enc 编码器对象。
+ * 返回：命中返回下标（>=0）；未登记返回 -1。
+ * 说明：按指针同一性比较，用于 add 去重与命令按 id 定位实例；
+ *       只遍历前 s_encoder_count 项，未初始化部分不参与。
+ */
 static int encoder_cmd_index(const encoder_t *enc)
 {
     uint8_t i;
@@ -31,6 +38,14 @@ static int encoder_cmd_index(const encoder_t *enc)
     return -1;
 }
 
+/*
+ * encoder 命令处理入口。
+ * 参数：ctx 命令输出上下文；args 形如 "<id> <action> [value]"。
+ * 返回：0 成功；参数非法、id 不存在、动作未知或底层调用失败返回 -1。
+ * 说明：先解析 argc 与 id 并校验实例存在，再按动作分发：read 打印计数，
+ *       reset 清零，speed 要求 dt_ms>0 并换算为秒，info 打印缓存值。
+ *       value 仅在 argc>=3 时有效，避免越界访问 argv[2]。
+ */
 static int encoder_cmd_handler(cmd_ctx_t *ctx, const char *args)
 {
     char buf[96];
@@ -96,11 +111,19 @@ static int encoder_cmd_handler(cmd_ctx_t *ctx, const char *args)
     return -1;
 }
 
+/* roshell 命令描述符：绑定名称/帮助/处理函数，其余可选回调置空。 */
 static const cmd_t s_encoder_def = {
     "encoder", "encoder read/reset/speed", encoder_cmd_handler,
     NULL, NULL, NULL, NULL
 };
 
+/*
+ * 向 roshell 注册 encoder 命令（幂等）。
+ * 参数：无。
+ * 返回：无。
+ * 说明：借助 s_encoder_cmd_ready 保证全局命令表只注册一次；注册结果被忽略，
+ *       命令不可用不应影响组件本身运行。
+ */
 void encoder_cmd_register(void)
 {
     if (s_encoder_cmd_ready) {
@@ -110,6 +133,13 @@ void encoder_cmd_register(void)
     (void)cmd_register(&s_encoder_def);
 }
 
+/*
+ * 登记编码器实例，供 encoder 命令按 id 访问。
+ * 参数：enc 编码器对象。
+ * 返回：无。
+ * 说明：重复登记或表满（ENCODER_CMD_MAX）时静默返回；登记成功后兜底调用
+ *       register，避免应用忘记显式注册导致命令缺失。
+ */
 void encoder_cmd_add(encoder_t *enc)
 {
     if (encoder_cmd_index(enc) >= 0 || s_encoder_count >= ENCODER_CMD_MAX) {

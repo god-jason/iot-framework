@@ -18,6 +18,11 @@
 
 int rs_exec_unit(roshell_t *rs);
 
+/* 压入一个块帧（if/for/while 进入时）
+ * 参数：type 块类型（RS_BLK_*），start/end 为本行与配对 end 行号
+ * 返回：成功 0；超过 RS_BLOCK_DEPTH 返回 -1（调用方转 RS_ERR_LIMIT）
+ * 说明：帧槽来自 ctx->frames 预分配数组，depth 自增；count/idx/taken 清零。
+ * 边界：嵌套过深时拒绝，防止块栈溢出。 */
 static int rs_frame_push(rs_unit_t *ctx, uint8_t type, uint16_t start, uint16_t end)
 {
     rs_frame_t *f;
@@ -34,7 +39,13 @@ static int rs_frame_push(rs_unit_t *ctx, uint8_t type, uint16_t start, uint16_t 
     return 0;
 }
 
-/* if/elseif 分支处理：本支被取则进体，否则跳到同级下一分支或 end 之后 */
+/* if/elseif 分支处理：本支被取则进体，否则跳到同级下一分支或 end 之后
+ * 参数：hdr 当前 if/elseif 行号，栈顶帧为其所属 if
+ * 说明：要求 f->taken 已由调用方写好。未取时从 hdr+1 扫描到 f->end，用
+ *   line_kind 的嵌套深度 d 区分内层块，跳过内层 if/for/while/function...end，
+ *   找到同级 elseif/else 则定位到该行；全部未命中则弹帧并跳到 end 之后。
+ * 易错点：只依赖扫描期记录的 line_kind，不重新读取原文；d 只在同一层
+ *   判断分支，深层 end 不得被误当成本 if 的结束。 */
 static void rs_if_advance(roshell_t *rs, uint16_t hdr)
 {
     rs_unit_t *ctx = rs->unit;
@@ -66,6 +77,13 @@ static void rs_if_advance(roshell_t *rs, uint16_t hdr)
     ctx->pc = (uint16_t)(f->end + 1U);
 }
 
+/* 赋值 / 自增自减语句（行首为变量 token）
+ * 参数：t/tn 为整行 token（t[0] 必为 VAR），tn 含 EOF
+ * 返回：RS_OK 或错误码（解析/类型/变量上限/未定义变量）
+ * 说明：形如 $x = expr 时求值并新建/覆盖变量；否则 $x++/$x-- 原地增减，
+ *   要求变量已存在且为 INT/FLOAT（字符串/BOOL 报类型错误）。
+ * 边界：右值为 NONE（如函数无返回）报 RS_ERR_TYPE；变量表满报 RS_ERR_LIMIT。
+ *   赋值时变量名取 t[0].p+1 去掉 '$' 前缀。 */
 static int rs_stmt_assign(roshell_t *rs, const rs_tok_t *t, int tn)
 {
     rs_value_t v;
@@ -109,7 +127,13 @@ static int rs_stmt_assign(roshell_t *rs, const rs_tok_t *t, int tn)
 
 typedef struct { const char *p; uint16_t len; } rs_seg_t;
 
-/* 解析 for 行：顶层逗号切出列表段（指向 prog->text 原文），可选 $i= 绑定 */
+/* 解析 for 行：顶层逗号切出列表段（指向 prog->text 原文），可选 $i= 绑定
+ * 参数：t/tn 整行 token；items/count 输出列表段；bp/blen 输出绑定变量名
+ * 返回：RS_OK；缺少 do/列表/项过多返回 RS_ERR_PARSE/RS_ERR_LIMIT
+ * 说明：要求最后一个有效 token 为 "do"；可选的 $i= 前缀决定首项起点；
+ *   用括号深度 d 屏蔽嵌套括号内的逗号，只在顶层切分。
+ * 边界：项数上限 RS_FOR_ITEMS_MAX；seg<0 表示出现空段（如连续逗号）
+ *   或缺少列表，直接报语法错误。 */
 static int rs_for_parse(roshell_t *rs, const rs_tok_t *t, int tn,
                         rs_seg_t *items, uint16_t *count,
                         const char **bp, uint16_t *blen)
@@ -174,7 +198,13 @@ static int rs_for_parse(roshell_t *rs, const rs_tok_t *t, int tn,
     return RS_OK;
 }
 
-/* 惰性求值第 idx 项：原文拷入栈缓冲后重新词法（覆盖 ctx->toks 安全） */
+/* 惰性求值第 idx 项：原文拷入栈缓冲后重新词法（覆盖 ctx->toks 安全）
+ * 参数：t/tn 为 for 行 token，idx 当前项下标
+ * 返回：RS_OK 或错误码；idx 越界时返回 rs_for_parse 的结果（通常 0）
+ * 说明：每次迭代重新解析并求值单项，避免预先把所有表达式都求出来；结果
+ *   可选写入 $i 绑定变量（不绑定则只求值、丢弃）。
+ * 边界/易错点：单项长度须 < RS_LINE_MAX；重新词法会覆盖 rs->unit->toks，
+ *   因此迭代期间不能持有旧 token 指针；栈缓冲 ibuf 大小与行上限一致。 */
 static int rs_for_step(roshell_t *rs, const rs_tok_t *t, int tn, uint16_t idx)
 {
     rs_seg_t items[RS_FOR_ITEMS_MAX];
@@ -263,7 +293,15 @@ static int rs_stmt_implicit_call(roshell_t *rs, const rs_tok_t *t, int tn)
 }
 
 
-/* 函数体执行：私有变量表 + token 缓冲；返回字符串拷回 caller 临时槽 */
+/* 函数体执行：私有变量表 + token 缓冲；返回字符串拷回 caller 临时槽
+ * 参数：f 函数描述（start/args/argc），args 实参，out 可选返回值
+ * 返回：RS_OK 或执行期错误码；资源不足返回 RS_ERR_RESOURCE/RS_ERR_LIMIT
+ * 说明：为每次调用建立 child 执行单元，形参按名写入私有变量表后从
+ *   f->start+1 开始执行；返回时恢复 caller 的 unit/depth。
+ * 内存/并发：child 的 toks 向量与变量表在返回前释放，防止递归调用泄漏。
+ * 边界：调用深度上限由调用方（rs_p_primary / rs_stmt_implicit_call）拦截；
+ *   out 为 NULL 表示丢弃返回值。字符串返回值拷贝到 caller 临时槽，避免
+ *   指向即将释放的 child 存储（易错点）。 */
 int rs_call_body(roshell_t *rs, const rs_fn_t *f,
                  const rs_value_t *args, rs_value_t *out)
 {
@@ -308,7 +346,16 @@ int rs_call_body(roshell_t *rs, const rs_fn_t *f,
     return rc;
 }
 
-/* 按行号 PC 解释执行一个执行单元（脚本 / 函数体） */
+/* 按行号 PC 解释执行一个执行单元（脚本 / 函数体）
+ * 参数：rs 解释器实例（rs->unit 指定当前执行单元）
+ * 返回：RS_OK 或首个错误码；读取失败返回 RS_ERR_NOT_FOUND
+ * 说明：逐行 读取 -> 词法 -> 按 line_kind 分派，pc 默认先自增再处理；
+ *   控制流通过 frames 栈与 pc 回跳实现，块结束 / return / break 改写 pc。
+ * 状态机：if/elseif/else 用帧的 taken 记录是否已取支；while/for 用帧的
+ *   start/idx/count 记录回跳与迭代进度；K_FUNCTION 行仅跳过。
+ * 边界/易错点：depth 用于选择行缓冲槽（rs->lbuf[depth]），可避免递归执行
+ *   时互相覆盖；K_END 在函数体内且无匹配块时视为函数正常返回；命令 hook
+ *   返回值约定 hr>0 已处理、hr<0 出错。 */
 int rs_exec_unit(roshell_t *rs)
 {
     rs_unit_t *ctx = rs->unit;

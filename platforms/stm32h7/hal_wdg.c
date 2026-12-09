@@ -13,6 +13,11 @@
 
 #include <string.h>
 
+/*
+ * IWDG 分频值映射为 IWDG_PRESCALER_x。
+ * 说明：只支持 4/8/16/32/64/128/256，其它值按 4 处理；分频越大，
+ *       同一重装值对应的超时越长。
+ */
 static uint32_t stm32_iwdg_prescaler(uint32_t divider)
 {
     switch (divider) {
@@ -34,6 +39,7 @@ static uint32_t stm32_iwdg_prescaler(uint32_t divider)
     }
 }
 
+/* WWDG 分频值映射为 WWDG_PRESCALER_x；只支持 1/2/4/8，其它值按 1 处理。 */
 static uint32_t stm32_wwdg_prescaler(uint32_t divider)
 {
     switch (divider) {
@@ -49,6 +55,17 @@ static uint32_t stm32_wwdg_prescaler(uint32_t divider)
     }
 }
 
+/*
+ * 初始化独立看门狗（IWDG）或窗口看门狗（WWDG）。
+ * 参数：config - type 选择看门狗；timeout_ms 超时；window_ms 仅 WWDG 使用
+ *       （0 表示不设窗口限制）。
+ * 返回：HAL_OK；参数/句柄非法、已初始化或 Cube 失败返回对应错误码。
+ * 前提：handle->base.instance 指向已初始化的 IWDG/WWDG 句柄；IWDG 时钟为
+ *       LSI（约 40kHz），WWDG 时钟取 PCLK1。
+ * 说明：IWDG 由 timeout_ms 反算分频与重装值（超时受 4095 上限截断）；
+ *       WWDG 计数器只有 7 位，且必须在计数器落入窗口前喂狗，否则同样复位。
+ * 注意：两者在 HAL_xxx_Init() 时即启动，之后无法关闭。
+ */
 int hal_wdg_init(hal_wdg_t *handle,
                             const hal_wdg_config_t *config)
 {
@@ -155,6 +172,7 @@ int hal_wdg_init(hal_wdg_t *handle,
     return HAL_OK;
 }
 
+/* 看门狗已在初始化时启动，本函数只校验句柄。返回 HAL_OK / HAL_NOT_READY。 */
 int hal_wdg_start(hal_wdg_t *handle)
 {
     if ((handle == NULL) || (handle->base.state == HAL_STATE_RESET)) {
@@ -164,6 +182,11 @@ int hal_wdg_start(hal_wdg_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 喂狗：IWDG 写重装键，WWDG 写计数器。
+ * 返回：HAL_OK；未初始化 HAL_NOT_READY；Cube 状态经 ros_cube_status() 转换。
+ * 注意：WWDG 在窗口外喂狗会立即触发复位，喂狗周期必须落在窗口内。
+ */
 int hal_wdg_refresh(hal_wdg_t *handle)
 {
     if ((handle == NULL) || (handle->base.state == HAL_STATE_RESET)) {
@@ -187,6 +210,7 @@ int hal_wdg_refresh(hal_wdg_t *handle)
     }
 }
 
+/* 看门狗启动后无法停止（IWDG 只能复位，WWDG 只能靠复位关闭）。恒返回 HAL_NOT_SUPPORTED。 */
 int hal_wdg_stop(hal_wdg_t *handle)
 {
     HAL_UNUSED(handle);
@@ -194,12 +218,14 @@ int hal_wdg_stop(hal_wdg_t *handle)
     return HAL_NOT_SUPPORTED;
 }
 
+/* 查询本次复位是否由 IWDG/WWDG 触发（读 RCC 复位标志，不自动清除）。 */
 bool hal_wdg_is_reset(void)
 {
     return (__HAL_RCC_GET_FLAG(RCC_FLAG_IWDGRST) != RESET) ||
            (__HAL_RCC_GET_FLAG(RCC_FLAG_WWDGRST) != RESET);
 }
 
+/* 清除全部 RCC 复位标志；建议在启动早期调用一次，避免后续误判复位原因。 */
 void hal_wdg_clear_reset_flag(void)
 {
     __HAL_RCC_CLEAR_RESET_FLAGS();

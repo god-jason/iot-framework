@@ -12,6 +12,11 @@ static const uint16_t ads1115_fs_mv[6] = {
     ADS1115_FS_1V024_MV, ADS1115_FS_0V512_MV, ADS1115_FS_0V256_MV
 };
 
+/*
+ * 写 ADS1115 配置寄存器（0x01），16 位数据按大端拆成两字节。
+ * handle：驱动句柄；config：待写入的配置字。
+ * 返回 HAL_OK；I2C 写失败返回 HAL_IO_ERROR。
+ */
 static int ads1115_write_config(ads1115_handle_t *handle, uint16_t config)
 {
     uint8_t buf[2];
@@ -24,6 +29,11 @@ static int ads1115_write_config(ads1115_handle_t *handle, uint16_t config)
     return HAL_OK;
 }
 
+/*
+ * 读回配置寄存器（0x01），并把两字节按大端拼成 16 位。
+ * handle：驱动句柄；config：输出配置字。
+ * 返回 HAL_OK；I2C 读失败返回 HAL_IO_ERROR。
+ */
 static int ads1115_read_config(ads1115_handle_t *handle, uint16_t *config)
 {
     uint8_t buf[2];
@@ -35,6 +45,12 @@ static int ads1115_read_config(ads1115_handle_t *handle, uint16_t *config)
     return HAL_OK;
 }
 
+/*
+ * 组装配置字：MUX（输入选择）、PGA（满量程）、DR（数据速率），并固定为
+ * 单次转换模式、关闭比较器；start 为 true 时置 OS 位启动一次转换。
+ * handle：驱动句柄，提供 pga/data_rate；mux：输入通道；start：是否启动转换。
+ * 返回组装好的 16 位配置字（不访问硬件）。
+ */
 static uint16_t ads1115_build_config(const ads1115_handle_t *handle,
                                      ads1115_mux_e mux, bool start)
 {
@@ -50,6 +66,15 @@ static uint16_t ads1115_build_config(const ads1115_handle_t *handle,
     return config;
 }
 
+/*
+ * 初始化 ADS1115（I2C 地址默认 0x48，ADDR 引脚可改到 0x49~0x4B）。
+ * 流程：探测器件 → 把比较器上下阈值写成无效范围以免 ALERT 误动作 →
+ * 写默认配置并回读校验（OS 位为转换状态，不参与比较）。
+ * handle：驱动句柄；i2c：已初始化的 I2C 总线；address：器件地址，0 表示用默认值。
+ * 返回 HAL_OK；参数/地址非法 HAL_INVALID_PARAM；探测不到 HAL_NOT_FOUND；
+ * 写配置或 I2C 失败 HAL_IO_ERROR。
+ * 前置条件：i2c 总线已完成 HAL 层初始化。
+ */
 int ads1115_init(ads1115_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
 {
     uint16_t written;
@@ -107,6 +132,10 @@ int ads1115_init(ads1115_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     return HAL_OK;
 }
 
+/*
+ * 反初始化 ADS1115：清除初始化标志并解除 I2C 绑定（不做硬件关断）。
+ * handle：驱动句柄。返回 HAL_OK；handle 为空返回 HAL_INVALID_PARAM。
+ */
 int ads1115_deinit(ads1115_handle_t *handle)
 {
     if (handle == NULL) {
@@ -117,6 +146,11 @@ int ads1115_deinit(ads1115_handle_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 设置 PGA 满量程（0.256V~6.144V），仅记录到句柄，下次转换生效。
+ * handle：驱动句柄；pga：PGA 档位枚举。
+ * 返回 HAL_OK；句柄未初始化或档位越界返回 HAL_INVALID_PARAM。
+ */
 int ads1115_set_pga(ads1115_handle_t *handle, ads1115_pga_e pga)
 {
     if (handle == NULL || !handle->initialized || (uint16_t)pga > (uint16_t)ADS1115_PGA_0V256) {
@@ -126,6 +160,11 @@ int ads1115_set_pga(ads1115_handle_t *handle, ads1115_pga_e pga)
     return HAL_OK;
 }
 
+/*
+ * 设置数据速率（8SPS~860SPS），影响单次转换时间与轮询超时。
+ * handle：驱动句柄；data_rate：数据速率枚举。
+ * 返回 HAL_OK；句柄未初始化或档位越界返回 HAL_INVALID_PARAM。
+ */
 int ads1115_set_data_rate(ads1115_handle_t *handle, ads1115_dr_e data_rate)
 {
     if (handle == NULL || !handle->initialized || (uint16_t)data_rate > (uint16_t)ADS1115_DR_860) {
@@ -135,6 +174,13 @@ int ads1115_set_data_rate(ads1115_handle_t *handle, ads1115_dr_e data_rate)
     return HAL_OK;
 }
 
+/*
+ * 执行一次单次转换并读取原始结果（有符号 16 位）。
+ * 先写配置置 OS 启动转换，再轮询配置寄存器 OS 位等待完成；
+ * 超时阈值 = 当前速率对应的转换时间 + ADS1115_CONV_EXTRA_MS，轮询间隔 1ms。
+ * handle：驱动句柄；mux：输入选择；raw：输出转换结果。
+ * 返回 HAL_OK；参数非法 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR；超时 HAL_TIMEOUT。
+ */
 int ads1115_read_raw(ads1115_handle_t *handle, ads1115_mux_e mux, int16_t *raw)
 {
     uint16_t config;
@@ -177,6 +223,12 @@ int ads1115_read_raw(ads1115_handle_t *handle, ads1115_mux_e mux, int16_t *raw)
     return HAL_OK;
 }
 
+/*
+ * 以单端方式读取指定通道电压。
+ * 换算公式：volts = raw * FS_mV / 32768 / 1000，FS 由当前 PGA 档位决定。
+ * handle：驱动句柄；channel：通道号 0~3；volts：输出电压（V）。
+ * 返回 HAL_OK；参数非法 HAL_INVALID_PARAM，其余错误透传自 ads1115_read_raw()。
+ */
 int ads1115_read_voltage(ads1115_handle_t *handle, uint8_t channel, float *volts)
 {
     int16_t raw = 0;
@@ -194,6 +246,11 @@ int ads1115_read_voltage(ads1115_handle_t *handle, uint8_t channel, float *volts
     return HAL_OK;
 }
 
+/*
+ * 顺序读取 0~3 单端通道的原始值（count 个），任一通道失败即返回。
+ * handle：驱动句柄；values：输出数组，长度至少为 count；count：通道数 1~4。
+ * 返回 HAL_OK 或 HAL_INVALID_PARAM，以及 ads1115_read_raw() 的错误码。
+ */
 int ads1115_read(ads1115_handle_t *handle, int16_t *values, size_t count)
 {
     size_t i;

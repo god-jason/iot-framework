@@ -3,6 +3,16 @@
 #include "ros.h"
 #include "common.h"
 
+/*
+ * 初始化 ADXL345 三轴加速度计（I2C 地址默认 0x53）。
+ * 流程：读 DEVID 校验器件 → DATA_FORMAT 设为全分辨率并写入量程 →
+ * BW_RATE 设为 100Hz → 进入测量模式。
+ * handle：驱动句柄；i2c：已初始化的 I2C 总线；address：器件地址，0 用默认值；
+ * range：量程枚举。
+ * 返回 HAL_OK；参数非法 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR；
+ * DEVID 不匹配 HAL_NOT_FOUND。
+ * 前置条件：i2c 总线已完成 HAL 层初始化。
+ */
 int adxl345_init(adxl345_handle_t *handle, hal_i2c_t *i2c,
                  uint16_t address, adxl345_range_e range)
 {
@@ -48,6 +58,10 @@ int adxl345_init(adxl345_handle_t *handle, hal_i2c_t *i2c,
     return HAL_OK;
 }
 
+/*
+ * 反初始化 ADXL345：若已初始化则先切到待机，随后解除绑定。
+ * handle：驱动句柄。返回 HAL_OK；handle 为空返回 HAL_INVALID_PARAM。
+ */
 int adxl345_deinit(adxl345_handle_t *handle)
 {
     if (handle == NULL) {
@@ -61,6 +75,11 @@ int adxl345_deinit(adxl345_handle_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 切换测量/待机模式：写 POWER_CTL 的 measure 位。
+ * handle：驱动句柄；enable：true 测量，false 待机。
+ * 返回 HAL_OK 或 HAL_INVALID_PARAM；I2C 写失败透传 HAL_IO_ERROR。
+ */
 int adxl345_set_measure(adxl345_handle_t *handle, bool enable)
 {
     uint8_t value = enable ? ADXL345_POWER_MEASURE : ADXL345_POWER_STANDBY;
@@ -71,6 +90,11 @@ int adxl345_set_measure(adxl345_handle_t *handle, bool enable)
     return hal_i2c_dev_write_reg(&handle->i2c, ADXL345_REG_POWER_CTL, &value, 1U);
 }
 
+/*
+ * 读取三轴原始值：从 DATAX0 起连续读 6 字节，每轴为小端有符号 16 位。
+ * handle：驱动句柄；xyz：输出数组，顺序为 X/Y/Z。
+ * 返回 HAL_OK；参数非法 HAL_INVALID_PARAM；I2C 读失败 HAL_IO_ERROR。
+ */
 int adxl345_read_raw(adxl345_handle_t *handle, int16_t xyz[3])
 {
     uint8_t d[6];
@@ -89,6 +113,11 @@ int adxl345_read_raw(adxl345_handle_t *handle, int16_t xyz[3])
     return HAL_OK;
 }
 
+/*
+ * 读取三轴加速度并换算为 g：g = raw * ADXL345_SCALE_G_PER_LSB（全分辨率 3.9mg/LSB）。
+ * handle：驱动句柄；accel：输出结构体（x/y/z，单位 g）。
+ * 返回 HAL_OK；accel 为空 HAL_INVALID_PARAM，其余错误透传自 adxl345_read_raw()。
+ */
 int adxl345_read(adxl345_handle_t *handle, adxl345_accel_t *accel)
 {
     int16_t xyz[3];

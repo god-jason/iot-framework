@@ -3,6 +3,10 @@
 #include "ros.h"
 #include "common.h"
 
+/* 发送命令字节：I2C 模式按 16 字节分块（首字节 0x00 控制字），
+ * SPI 模式拉低 DC 表示命令、片选内一次性发送。
+ * 返回 HAL 层错误码。
+ */
 static int ssd1306_send_cmd(ssd1306_handle_t *handle, const uint8_t *cmd, size_t len)
 {
     if (handle->config.bus_type == SSD1306_BUS_I2C) {
@@ -38,6 +42,9 @@ static int ssd1306_send_cmd(ssd1306_handle_t *handle, const uint8_t *cmd, size_t
     }
 }
 
+/* 发送显示数据：I2C 模式首字节控制字为 0x40（数据流），
+ * SPI 模式拉高 DC 表示数据。返回 HAL 层错误码。
+ */
 static int ssd1306_send_data(ssd1306_handle_t *handle, const uint8_t *data, size_t len)
 {
     if (handle->config.bus_type == SSD1306_BUS_I2C) {
@@ -73,6 +80,9 @@ static int ssd1306_send_data(ssd1306_handle_t *handle, const uint8_t *data, size
     }
 }
 
+/* 设置写入窗口为指定页（page 0..7），列地址归零。
+ * 页寻址模式下 GRAM 每页 8 行、每列 1 字节。
+ */
 static int ssd1306_set_window(ssd1306_handle_t *handle, uint8_t page)
 {
     uint8_t cmd[3];
@@ -83,6 +93,12 @@ static int ssd1306_set_window(ssd1306_handle_t *handle, uint8_t page)
     return ssd1306_send_cmd(handle, cmd, sizeof(cmd));
 }
 
+/* 初始化 SSD1306（I2C 默认地址 0x3C，SPI 需提供 dc/res 等引脚）。
+ * 流程：参数与总线校验 -> SPI 模式配置 DC 并做硬复位（10ms 低/10ms 高）
+ * -> 下发固定初始化序列（时钟、复用率、电荷泵、水平寻址、对比度等）
+ * -> 清屏。gram 必须是 width*height/8 字节的显存缓冲。
+ * 返回 HAL_INVALID_PARAM/HAL_IO_ERROR/HAL_OK。
+ */
 int ssd1306_init(ssd1306_handle_t *handle, const ssd1306_config_t *config)
 {
     static const uint8_t init_cmds[] = {
@@ -145,6 +161,7 @@ int ssd1306_init(ssd1306_handle_t *handle, const ssd1306_config_t *config)
     return HAL_OK;
 }
 
+/* 反初始化：关闭显示并清除初始化标志（不清显存）。 */
 int ssd1306_deinit(ssd1306_handle_t *handle)
 {
     if (handle == NULL) {
@@ -157,6 +174,7 @@ int ssd1306_deinit(ssd1306_handle_t *handle)
     return HAL_OK;
 }
 
+/* 向屏发送原始命令（透传），返回 HAL 层错误码。 */
 int ssd1306_write_cmd(ssd1306_handle_t *handle, const uint8_t *cmd, size_t len)
 {
     if (handle == NULL || cmd == NULL || len == 0U) {
@@ -165,6 +183,7 @@ int ssd1306_write_cmd(ssd1306_handle_t *handle, const uint8_t *cmd, size_t len)
     return ssd1306_send_cmd(handle, cmd, len);
 }
 
+/* 向屏发送原始显示数据（透传），返回 HAL 层错误码。 */
 int ssd1306_write_data(ssd1306_handle_t *handle, const uint8_t *data, size_t len)
 {
     if (handle == NULL || data == NULL || len == 0U) {
@@ -173,11 +192,13 @@ int ssd1306_write_data(ssd1306_handle_t *handle, const uint8_t *data, size_t len
     return ssd1306_send_data(handle, data, len);
 }
 
+/* 清屏：以 0x00 填充全部页并同步到屏。 */
 int ssd1306_clear(ssd1306_handle_t *handle)
 {
     return ssd1306_fill(handle, 0x00U);
 }
 
+/* 以指定字节图案填充显存并逐页写入屏。 */
 int ssd1306_fill(ssd1306_handle_t *handle, uint8_t pattern)
 {
     uint8_t page;
@@ -205,6 +226,10 @@ int ssd1306_fill(ssd1306_handle_t *handle, uint8_t pattern)
     return HAL_OK;
 }
 
+/* 在显存中画点：按页寻址计算 index = (y/8)*width + x、掩码 = 1<<(y%8)。
+ * on=true 置位，false 清位；坐标越界返回 HAL_INVALID_PARAM。
+ * 仅改显存，需调用 show 才会刷新到屏。
+ */
 int ssd1306_draw_pixel(ssd1306_handle_t *handle, uint8_t x, uint8_t y, bool on)
 {
     uint16_t index;
@@ -235,6 +260,7 @@ int ssd1306_draw_pixel(ssd1306_handle_t *handle, uint8_t x, uint8_t y, bool on)
     return HAL_OK;
 }
 
+/* 将整屏显存同步到 OLED（逐页设置窗口并发送 128 字节）。 */
 int ssd1306_show(ssd1306_handle_t *handle)
 {
     uint8_t page;
@@ -254,6 +280,7 @@ int ssd1306_show(ssd1306_handle_t *handle)
     return HAL_OK;
 }
 
+/* 设置对比度（0..255，命令 0x81 后跟参数）。 */
 int ssd1306_set_contrast(ssd1306_handle_t *handle, uint8_t contrast)
 {
     uint8_t cmd[2] = { SSD1306_CMD_SET_CONTRAST, contrast };
@@ -264,6 +291,7 @@ int ssd1306_set_contrast(ssd1306_handle_t *handle, uint8_t contrast)
     return ssd1306_send_cmd(handle, cmd, sizeof(cmd));
 }
 
+/* 打开/关闭显示（0xAF/0xAE），关闭时显存内容保留。 */
 int ssd1306_set_display(ssd1306_handle_t *handle, bool on)
 {
     uint8_t cmd = on ? SSD1306_CMD_DISPLAY_ON : SSD1306_CMD_DISPLAY_OFF;
@@ -274,6 +302,7 @@ int ssd1306_set_display(ssd1306_handle_t *handle, bool on)
     return ssd1306_send_cmd(handle, &cmd, 1U);
 }
 
+/* 反色显示开关（0xA7 反色 / 0xA6 正常）。 */
 int ssd1306_set_invert(ssd1306_handle_t *handle, bool invert)
 {
     uint8_t cmd = invert ? SSD1306_CMD_INVERT_DISPLAY : SSD1306_CMD_NORMAL_DISPLAY;

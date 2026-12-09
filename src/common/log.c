@@ -13,6 +13,15 @@ int g_log_level = LOG_LEVEL;
 /* 每行最多 16 字节 */
 #define LOG_HEX_PER_LINE 16U
 
+/*
+ * 格式化一条日志并输出（LOG_* 宏的最终落点）。
+ * 先格式化到栈上 line，按 str_vsnprintf 的 C99 语义判断是否截断，再交给
+ * ros_puts 一次性写出（换行由 ros_puts 追加，格式串不要自带换行）。
+ * 参数：fmt 为 printf 风格格式串，NULL 时直接返回；变参按格式消费。
+ * 无返回值；n<0（格式化失败）直接返回，超长则输出截断后的内容。
+ * 使用局部缓冲，函数本身可重入；ros_puts 的线程/中断安全由平台实现决定，
+ * ISR 中调用可能阻塞，建议只做轻量输出。
+ */
 void log_printf(const char *fmt, ...)
 {
     char line[LOG_LINE_MAX];
@@ -36,6 +45,10 @@ void log_printf(const char *fmt, ...)
 }
 
 /* 等级数值 -> 单字符前缀 */
+/*
+ * 日志等级数值映射为单字符前缀（D/I/W/E/F）。
+ * 未知等级返回 '?'，保证转储行前缀始终可读。
+ */
 static char log_level_char(int level)
 {
     switch (level) {
@@ -54,6 +67,14 @@ static char log_level_char(int level)
     }
 }
 
+/*
+ * 十六进制转储：每行最多 LOG_HEX_PER_LINE 字节，行首为 [等级][tag] 偏移:。
+ * 参数：level 仅用于前缀字符（等级过滤由 LOG_HEXDUMP 宏完成）；tag 可为
+ * NULL（显示 "-"）；data 为 NULL 或 len 为 0 时直接返回。
+ * 每行先拼进 160 字节局部缓冲再一次性写出，减少逐段输出被其他日志打断；
+ * 缓冲将满时停止追加本行剩余字节并输出已拼好的部分，不会越界。
+ * 不分配内存；单行输出本身不是原子的，跨任务仍可能交错。
+ */
 void log_hexdump(int level, const char *tag, const void *data, uint32_t len)
 {
     const uint8_t *p = (const uint8_t *)data;

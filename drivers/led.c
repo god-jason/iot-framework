@@ -3,6 +3,11 @@
 #include "ros.h"
 #include "common.h"
 
+/*
+ * 初始化 LED：配置为推挽输出，并将初始电平置为“熄灭”状态。
+ * led：驱动句柄；pin：GPIO 引脚；active_level：点亮电平（非 0 表示高电平点亮）。
+ * 返回 0 成功；句柄为空或 GPIO 初始化失败返回 -1。
+ */
 int led_init(led_t *led, uint8_t pin, uint8_t active_level)
 {
     hal_gpio_config_t cfg;
@@ -26,6 +31,10 @@ int led_init(led_t *led, uint8_t pin, uint8_t active_level)
     return led_off(led);
 }
 
+/*
+ * 点亮 LED：输出有效电平并记录状态。
+ * led：驱动句柄。返回 0 成功；句柄为空或 GPIO 写失败返回 -1。
+ */
 int led_on(led_t *led)
 {
     if (led == NULL) {
@@ -37,6 +46,10 @@ int led_on(led_t *led)
            ? 0 : -1;
 }
 
+/*
+ * 熄灭 LED：输出无效电平并记录状态。
+ * led：驱动句柄。返回 0 成功；句柄为空或 GPIO 写失败返回 -1。
+ */
 int led_off(led_t *led)
 {
     if (led == NULL) {
@@ -48,6 +61,10 @@ int led_off(led_t *led)
            ? 0 : -1;
 }
 
+/*
+ * 翻转 LED 状态：按当前 state 决定调用点亮或熄灭。
+ * led：驱动句柄。返回 0 成功；句柄为空或 GPIO 写失败返回 -1。
+ */
 int led_toggle(led_t *led)
 {
     if (led == NULL) {

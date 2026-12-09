@@ -39,9 +39,11 @@ static SPI_TypeDef *const s_stm32_spi_inst[] = {
 #endif
 };
 
+/* SPI 实例表元素个数，即本芯片可用的 SPI 数量。 */
 #define STM32_SPI_CH_COUNT \
     (sizeof(s_stm32_spi_inst) / sizeof(s_stm32_spi_inst[0]))
 
+/* 由 RCC_CFGR.PPRE2(bit13:11) 计算 APB2 时钟（SPI1 时钟源）。 */
 static uint32_t stm32_spi_pclk2(void)
 {
     uint32_t pre = (RCC->CFGR >> 11) & 0x7U;
@@ -55,6 +57,7 @@ static uint32_t stm32_spi_pclk2(void)
     }
 }
 
+/* 由 RCC_CFGR.PPRE1(bit10:8) 计算 APB1 时钟（SPI2/SPI3 时钟源）。 */
 static uint32_t stm32_spi_pclk1(void)
 {
     uint32_t pre = (RCC->CFGR >> 8) & 0x7U;
@@ -68,11 +71,15 @@ static uint32_t stm32_spi_pclk1(void)
     }
 }
 
+/* 取句柄绑定的 SPI 外设寄存器基址。 */
 static SPI_TypeDef *stm32_spi_instance(hal_spi_t *handle)
 {
     return (SPI_TypeDef *)handle->base.instance;
 }
 
+/* 计算 SPI 波特率预分频编码（BR[2:0]）。
+ * 目标为 pclk / 2^(i+1) <= baudrate，取满足条件的最小 i；
+ * baudrate 为 0 或过快时回退 7（pclk/256）。返回 0..7。 */
 static uint32_t stm32_spi_prescaler_bits(uint32_t pclk, uint32_t baudrate)
 {
     uint32_t i;
@@ -88,6 +95,8 @@ static uint32_t stm32_spi_prescaler_bits(uint32_t pclk, uint32_t baudrate)
     return 7U;
 }
 
+/* 轮询 SR 中 mask 位达到期望状态。
+ * 返回 HAL_OK，或非 FOREVER 且超时后的 HAL_TIMEOUT。 */
 static int stm32_spi_wait(SPI_TypeDef *spi, uint32_t mask,
                           bool expect_set, uint32_t timeout)
 {
@@ -102,6 +111,10 @@ static int stm32_spi_wait(SPI_TypeDef *spi, uint32_t mask,
     return HAL_OK;
 }
 
+/* 初始化 SPI（主机/从机、8/16 位、四种 CPOL/CPHA、位序与方向）。
+ * 前提：需正确的 PCLK（SPI1 用 APB2，SPI2/3 用 APB1）以换算分频。
+ * 固定启用 SSM+SSI 由软件管理 NSS，片选由上层 GPIO 控制。
+ * 返回 HAL_OK/HAL_INVALID_PARAM/HAL_ALREADY_INIT/HAL_NOT_SUPPORTED。 */
 int hal_spi_init(hal_spi_t *handle, const hal_spi_config_t *config)
 {
     SPI_TypeDef *spi;
@@ -186,6 +199,8 @@ int hal_spi_init(hal_spi_t *handle, const hal_spi_config_t *config)
     return HAL_OK;
 }
 
+/* 关闭 SPI：先清 SPE 再清 CR1，状态置 RESET。
+ * 返回 HAL_OK/HAL_INVALID_PARAM。 */
 int hal_spi_deinit(hal_spi_t *handle)
 {
     SPI_TypeDef *spi;
@@ -203,6 +218,10 @@ int hal_spi_deinit(hal_spi_t *handle)
     return HAL_OK;
 }
 
+/* 阻塞发送（只写不读）。
+ * 每次等待 TXE 后写 DR；结束等待 BSY 清零确保最后一位移出。
+ * 清掉可能残留的 RXNE/OVR，避免污染后续接收。
+ * 返回 HAL_OK/HAL_INVALID_PARAM/HAL_NOT_READY/HAL_TIMEOUT。 */
 int hal_spi_transmit(hal_spi_t *handle, const void *data,
                      size_t length, uint32_t timeout)
 {
@@ -253,6 +272,9 @@ int hal_spi_transmit(hal_spi_t *handle, const void *data,
     return HAL_OK;
 }
 
+/* 阻塞接收（发送哑字产生时钟）。
+ * 全双工模式下写 0xFFFF 作为哑数据；RXONLY 模式下读 DR 即产生时钟。
+ * 返回 HAL_OK/HAL_INVALID_PARAM/HAL_NOT_READY/HAL_TIMEOUT。 */
 int hal_spi_receive(hal_spi_t *handle, void *data,
                     size_t length, uint32_t timeout)
 {
@@ -300,6 +322,9 @@ int hal_spi_receive(hal_spi_t *handle, void *data,
     return HAL_OK;
 }
 
+/* 全双工阻塞收发（同时收/发）。
+ * tx_data 为 NULL 时发哑字 0xFFFF；rx_data 为 NULL 时丢弃接收。
+ * 结束等待 BSY 清零；返回 HAL_OK/HAL_INVALID_PARAM/HAL_NOT_READY/HAL_TIMEOUT。 */
 int hal_spi_transfer(hal_spi_t *handle, const void *tx_data,
                      void *rx_data, size_t length, uint32_t timeout)
 {
@@ -359,6 +384,7 @@ int hal_spi_transfer(hal_spi_t *handle, const void *tx_data,
     return HAL_OK;
 }
 
+/* DMA 方式发送：F1 平台未实现，恒返回 HAL_NOT_SUPPORTED。 */
 int hal_spi_transmit_dma(hal_spi_t *handle, const void *data, size_t length)
 {
     HAL_UNUSED(handle);
@@ -367,6 +393,7 @@ int hal_spi_transmit_dma(hal_spi_t *handle, const void *data, size_t length)
     return HAL_NOT_SUPPORTED;
 }
 
+/* DMA 方式接收：F1 平台未实现，恒返回 HAL_NOT_SUPPORTED。 */
 int hal_spi_receive_dma(hal_spi_t *handle, void *data, size_t length)
 {
     HAL_UNUSED(handle);
@@ -375,6 +402,7 @@ int hal_spi_receive_dma(hal_spi_t *handle, void *data, size_t length)
     return HAL_NOT_SUPPORTED;
 }
 
+/* DMA 方式全双工收发：F1 平台未实现，恒返回 HAL_NOT_SUPPORTED。 */
 int hal_spi_transfer_dma(hal_spi_t *handle, const void *tx_data,
                          void *rx_data, size_t length)
 {
@@ -385,6 +413,9 @@ int hal_spi_transfer_dma(hal_spi_t *handle, const void *tx_data,
     return HAL_NOT_SUPPORTED;
 }
 
+/* 主机模式下动态修改波特率。
+ * 需临时清 SPE 改写 BR[2:0] 再重新使能；从机模式返回 HAL_NOT_SUPPORTED。
+ * 返回 HAL_OK/HAL_INVALID_PARAM/HAL_NOT_READY/HAL_NOT_SUPPORTED。 */
 int hal_spi_set_speed(hal_spi_t *handle, uint32_t baudrate)
 {
     SPI_TypeDef *spi;
@@ -415,6 +446,8 @@ int hal_spi_set_speed(hal_spi_t *handle, uint32_t baudrate)
     return HAL_OK;
 }
 
+/* 中止当前传输：通过清再置 SPE 复位 SPI 状态机。
+ * 返回 HAL_OK/HAL_INVALID_PARAM/HAL_NOT_READY。 */
 int hal_spi_abort(hal_spi_t *handle)
 {
     SPI_TypeDef *spi;
@@ -435,6 +468,7 @@ int hal_spi_abort(hal_spi_t *handle)
     return HAL_OK;
 }
 
+/* 返回句柄当前状态；空句柄返回 HAL_STATE_RESET。 */
 hal_state_e hal_spi_get_state(hal_spi_t *handle)
 {
     if (handle == NULL) {

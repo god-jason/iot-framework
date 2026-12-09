@@ -15,10 +15,15 @@
 
 #include <string.h>
 
+/* 板级供电方式：默认 LDO。改用 SMPS 或 SMPS+LDO 的板子必须在编译选项中
+ * 覆盖为 PWR_SMPS_SUPPLY / PWR_SMPS_1V8_SUPPLIES_LDO 等，否则 VOS 切换会失败。 */
 #ifndef ROS_H7_PWR_SUPPLY
 #define ROS_H7_PWR_SUPPLY PWR_LDO_SUPPLY
 #endif
 
+/* 求 APB 分频系数：从 1 开始倍增，直到分频后频率不超过 max_clock 或到达 16。
+ * 返回 RCC_HCLK_DIVx 编码。H7 的 APB1/APB2 上限同为 120MHz，超频时会自动
+ * 降档，但分频序列只有 1/2/4/8/16，实际频率可能低于目标值。 */
 static uint32_t stm32_apb_divider(uint32_t hclk, uint32_t max_clock)
 {
     uint32_t divider = 1U;
@@ -42,7 +47,9 @@ static uint32_t stm32_apb_divider(uint32_t hclk, uint32_t max_clock)
     }
 }
 
-/* 由 VCO 输入频率选择 H7 的 PLL 输入范围档位。 */
+/* 由 VCO 输入频率选择 H7 的 PLL 输入范围档位（RCC_PLL1VCIRANGE_x）。
+ * 档位对应 VCO 输入 1~2MHz / 2~4MHz / 4~8MHz / 8~16MHz，用于设置 PLL1RGE
+ * 的比较器门限；选错会导致 PLL 无法锁定（HAL 返回超时）。 */
 static uint32_t stm32_pll_vci_range(uint32_t vco_in)
 {
     if (vco_in <= 2000000U) {
@@ -57,6 +64,13 @@ static uint32_t stm32_pll_vci_range(uint32_t vco_in)
     return RCC_PLL1VCIRANGE_3;
 }
 
+/* 基于 HSE 计算 PLL1 参数并填入 osc 结构，*source 输出系统时钟源。
+ * 估算思路：先把 VCO 输入压到约 2MHz（PLLM = HSE/2MHz，限制 1~63），
+ * 再由目标频率反推 PLLN（4~512），使 VCO 输出落在 192~836MHz 宽范围；
+ * PLLP 固定 2 分频供系统时钟，PLLQ 固定 10 分频取 USB 所需的 48MHz。
+ * 因此目标频率不是 2MHz 整数倍时会有细微偏差，VCO 超出范围时由 HAL 报错。
+ * 前提：HSE_VALUE 必须与实际晶振一致（由板级宏定义），否则频率全错。
+ * 返回 HAL_OK / HAL_NOT_SUPPORTED（无 HSE 或 VCO 输入为 0）。 */
 static int stm32_clock_pll(RCC_OscInitTypeDef *oscillator,
                            uint32_t target, uint32_t *source)
 {
@@ -107,6 +121,13 @@ static int stm32_clock_pll(RCC_OscInitTypeDef *oscillator,
     return HAL_OK;
 }
 
+/* 配置系统时钟树：先按 source 选择 HSI/HSE/PLL/LSI/LSE 并使能振荡器，
+ * 再按目标频率设置 VOS 电压等级、Flash 等待周期与 AHB/APB1~APB4 分频。
+ * 时序要求：提频到 200MHz 以上前必须先切 VOS0，否则高频下取指会出错；
+ * 本函数在使能 PLL 之后、切换 SYSCLK 之前完成 VOS 设置，顺序不可颠倒。
+ * APB1/APB2 按 120MHz 上限自动分频，APB3/APB4 固定 1 分频。
+ * LSI/LSE 只配置振荡器并立即返回，不改变系统时钟源（供 RTC/WDG 使用）。
+ * 返回 HAL_OK / HAL_INVALID_PARAM / HAL_NOT_SUPPORTED / HAL_ERROR。 */
 int hal_clock_init(const hal_clock_config_t *config)
 {
     RCC_OscInitTypeDef oscillator;
@@ -205,6 +226,9 @@ int hal_clock_init(const hal_clock_config_t *config)
     return ros_cube_status(HAL_RCC_ClockConfig(&clock, wait_states));
 }
 
+/* 查询各总线当前实际频率（Hz）。CORE 与 AHB 同义，均返回 HCLK，
+ * 因为 H7 的 CPU 时钟没有独立分频；APB1/APB2 供定时器等外设推算分频。
+ * 未知总线类型返回 0。 */
 uint32_t hal_clock_get_frequency(hal_clock_bus_e bus)
 {
     switch (bus) {
@@ -224,6 +248,9 @@ uint32_t hal_clock_get_frequency(hal_clock_bus_e bus)
     }
 }
 
+/* 外设时钟开关在公共接口层不做映射：H7 的 RCC 门控宏是按外设命名的
+ * （__HAL_RCC_USART1_CLK_ENABLE 等），无法从 void* 句柄安全反推。
+ * 返回 HAL_NOT_SUPPORTED / HAL_INVALID_PARAM，由具体驱动自行门控。 */
 int hal_clock_enable(void *peripheral)
 {
     if (peripheral == NULL) {
@@ -233,6 +260,8 @@ int hal_clock_enable(void *peripheral)
     return HAL_NOT_SUPPORTED;
 }
 
+/* 与 hal_clock_enable 对称：公共层不提供外设门控反查，恒返回
+ * HAL_NOT_SUPPORTED（空指针返回 HAL_INVALID_PARAM）。 */
 int hal_clock_disable(void *peripheral)
 {
     if (peripheral == NULL) {

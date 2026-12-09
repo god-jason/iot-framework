@@ -12,6 +12,12 @@ static int s_sequence[16];
 static int s_seq_len;
 static int s_action_value;
 
+/*
+ * 通用动作叶子：记录本次期望动作返回值并追加到调用序列。
+ * 参数：node 行为树节点（未使用）。
+ * 返回：s_action_value，用于模拟 SUCCESS/FAILURE/RUNNING。
+ * 说明：s_sequence 记录访问顺序，供顺序/重复/延时用例断言执行次数。
+ */
 static int action_fn(behavior_bt_node_t *node)
 {
     (void)node;
@@ -21,18 +27,28 @@ static int action_fn(behavior_bt_node_t *node)
     return s_action_value;
 }
 
+/* 恒真条件叶子，用于选择器与取反用例。 */
 static bool cond_true(behavior_bt_node_t *node)
 {
     (void)node;
     return true;
 }
 
+/* 恒假条件叶子，用于选择器与取反用例。 */
 static bool cond_false(behavior_bt_node_t *node)
 {
     (void)node;
     return false;
 }
 
+/*
+ * 行为树综合用例。
+ * 覆盖：叶子节点 tick 返回值映射、NULL 根节点安全、顺序节点全成功/短路、
+ *       选择器任一成功、取反、重复次数、延时节点 RUNNING->SUCCESS 推进，
+ *       以及 halt/reset 管理接口与 NULL 入参。
+ * 关键断言：执行序列长度验证短路与重复语义；延时节点前两次 RUNNING、
+ *       第三次才成功且子动作只执行一次；init/halt/reset 对 NULL 返回 -1。
+ */
 void ut_robot_bt(void)
 {
     tf_begin("bt/叶子节点");

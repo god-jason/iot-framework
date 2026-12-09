@@ -16,6 +16,7 @@
 #define T_SLOTS     8U
 #define T_KEY_MAX   16U
 
+/* 采样结构字段表：供 STRUCT_DEFINE 展开为 flatten/unflatten 元信息。 */
 #define T_SAMPLE_FIELDS(X) \
     X(uint32, value, 0) \
     X(uint16, tag, 0) \
@@ -33,6 +34,12 @@ typedef struct {
 
 static t_slot_t s_slots[T_SLOTS];
 
+/*
+ * 按 key 查找已占用的槽位。
+ * 参数：key 键字符串。
+ * 返回：命中返回槽位指针；未命中或 key 为 NULL 返回 NULL。
+ * 说明：仅比较 used 槽位；删除只是清 used，不复用其旧内容。
+ */
 static t_slot_t *slot_find(const char *key)
 {
     uint32_t i;
@@ -48,6 +55,12 @@ static t_slot_t *slot_find(const char *key)
     return NULL;
 }
 
+/*
+ * 为新 key 分配空槽位。
+ * 参数：key 键字符串。
+ * 返回：成功返回清零后的槽位；key 非法/过长或槽位耗尽返回 NULL。
+ * 说明：先清零再置 used 并拷贝 key，保证不残留旧值。
+ */
 static t_slot_t *slot_alloc(const char *key)
 {
     uint32_t i;
@@ -115,11 +128,17 @@ static void *t_get(const config_item_t *item)
     return out;
 }
 
+/* 判断 key 是否存在：item 非空且能在槽位表中找到。 */
 static int t_exists(const config_item_t *item)
 {
     return (item != NULL && slot_find(item->id) != NULL) ? 1 : 0;
 }
 
+/*
+ * 删除 key 对应的槽位。
+ * 参数：item 配置项。
+ * 返回：恒为 CONFIG_OK（不存在也视为成功，符合幂等删除语义）。
+ */
 static int t_delete(const config_item_t *item)
 {
     t_slot_t *slot = (item != NULL) ? slot_find(item->id) : NULL;
@@ -139,17 +158,27 @@ static const config_ops_t s_ops = {
 
 /* ============================== 辅助 ============================== */
 
+/* 清空所有模拟槽位，模拟全新介质。 */
 static void store_reset(void)
 {
     memset(s_slots, 0, sizeof(s_slots));
 }
 
+/*
+ * 注册测试配置项并初始化 config。
+ * 返回：config_init 的结果；CFG_REGISTER 负责登记 key 与结构描述。
+ */
 static int cfg_init(void)
 {
     CFG_REGISTER(T_KEY, sample_t, 0U);
     return config_init(&s_ops);
 }
 
+/*
+ * 以给定 value 构造 sample_t 并保存。
+ * 参数：value 写入 value 字段，同时截断为 uint16 写入 tag。
+ * 返回：config_save 的结果（成功为 CONFIG_OK）。
+ */
 static int save_value(uint32_t value)
 {
     sample_t s;
@@ -160,6 +189,12 @@ static int save_value(uint32_t value)
     return config_save(T_KEY, &s, sizeof(s));
 }
 
+/*
+ * 读取并解码 sample_t，取出 value 字段。
+ * 参数：value 输出缓冲。
+ * 返回：CONFIG_OK；无数据返回 CONFIG_NONE。
+ * 说明：config_load 返回 ros_mem 分配的内存，读后必须释放。
+ */
 static int load_value(uint32_t *value)
 {
     sample_t *s = (sample_t *)config_load(T_KEY);
@@ -172,6 +207,13 @@ static int load_value(uint32_t *value)
     return CONFIG_OK;
 }
 
+/*
+ * 配置存储综合用例。
+ * 覆盖：参数非法校验、空存储、保存/覆盖读取、超长写入、重新初始化保留数据、
+ *       删除后读取与再写。
+ * 关键断言：后端缺 get 回调时 init 返回 CONFIG_ERR_PARAM；超长 flatten 失败
+ *           返回 CONFIG_ERR_SIZE 且不破坏已存值；删除后 load/check 均为 CONFIG_NONE。
+ */
 void ut_config(void)
 {
     uint32_t value = 0U;

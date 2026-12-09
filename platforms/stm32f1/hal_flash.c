@@ -39,6 +39,9 @@
 
 #define STM32_FLASH_TIMEOUT_MS  100U
 
+/* 等待 Flash 操作结束（BSY 清零）。
+ * 以 STM32_FLASH_TIMEOUT_MS 为上限，超时返回 HAL_TIMEOUT，否则 HAL_OK。
+ * 擦写期间必须等待，避免对同一 bank 重复发起操作。 */
 static int stm32_flash_wait_idle(void)
 {
     uint32_t start = hal_tick_get();
@@ -51,12 +54,16 @@ static int stm32_flash_wait_idle(void)
     return HAL_OK;
 }
 
+/* 清除 EOP/PGERR/WRPRTERR 标志（写 1 清零）。
+ * 在每次编程/擦除前调用，避免旧标志被误判为新错误。 */
 static void stm32_flash_clear_flags(void)
 {
     FLASH->SR = STM32_FLASH_SR_EOP | STM32_FLASH_SR_PGERR |
                 STM32_FLASH_SR_WRPRTERR;
 }
 
+/* 解锁 Flash 编程接口（向 KEYR 依次写两个魔数键）。
+ * 已解锁直接返回 HAL_OK；解锁失败返回 HAL_PERMISSION。 */
 static int stm32_flash_unlock_internal(void)
 {
     if ((FLASH->CR & STM32_FLASH_CR_LOCK) == 0U) {
@@ -68,6 +75,11 @@ static int stm32_flash_unlock_internal(void)
            HAL_OK : HAL_PERMISSION;
 }
 
+/* 初始化 Flash 句柄并填充容量信息。
+ * 前提：仅做软件初始化，不修改 Flash 内容。
+ * 填充 start/size/erase_size/program_size 与能力标志；
+ * 页大小按容量宏区分（HD/XL 为 2KB，其余 1KB）。
+ * 返回 HAL_OK/HAL_INVALID_PARAM/HAL_ALREADY_INIT。 */
 int hal_flash_init(hal_flash_t *handle)
 {
     if (handle == NULL) {
@@ -90,6 +102,8 @@ int hal_flash_init(hal_flash_t *handle)
     return HAL_OK;
 }
 
+/* 反初始化 Flash 句柄，状态置 RESET。
+ * 不改动 Flash 内容与锁状态；返回 HAL_OK/HAL_INVALID_PARAM。 */
 int hal_flash_deinit(hal_flash_t *handle)
 {
     if (handle == NULL) {
@@ -100,6 +114,8 @@ int hal_flash_deinit(hal_flash_t *handle)
     return HAL_OK;
 }
 
+/* 获取 Flash 容量信息副本。
+ * 返回 HAL_OK/HAL_INVALID_PARAM/HAL_NOT_READY。 */
 int hal_flash_get_info(hal_flash_t *handle, hal_flash_info_t *info)
 {
     if ((handle == NULL) || (info == NULL)) {
@@ -112,6 +128,9 @@ int hal_flash_get_info(hal_flash_t *handle, hal_flash_info_t *info)
     return HAL_OK;
 }
 
+/* 从片内 Flash 直接内存读取（memcpy）。
+ * 校验地址与长度落在 [start, start+size) 内；length 为 0 直接成功。
+ * 返回 HAL_OK/HAL_INVALID_PARAM/HAL_NOT_READY。 */
 int hal_flash_read(hal_flash_t *handle, uintptr_t address,
                    void *buffer, size_t length)
 {
@@ -137,6 +156,12 @@ int hal_flash_read(hal_flash_t *handle, uintptr_t address,
     return HAL_OK;
 }
 
+/* 按半字（16 位）编程 Flash。
+ * 前提：目标区域已擦除；地址需 2 字节对齐。
+ * 流程：解锁 -> 置 CR.PG -> 逐半字写（写后半字触发 BSY，需等待）-> 检查
+ * PGERR/WRPRTERR -> 清标志 -> 清 PG 并重新上锁。
+ * 末端不足半字以 0xFF 补齐；返回 HAL_OK/HAL_INVALID_PARAM/HAL_NOT_READY/
+ * HAL_TIMEOUT/HAL_IO_ERROR/HAL_PERMISSION。 */
 int hal_flash_write(hal_flash_t *handle, uintptr_t address,
                     const void *buffer, size_t length)
 {
@@ -197,6 +222,12 @@ int hal_flash_write(hal_flash_t *handle, uintptr_t address,
     return result;
 }
 
+/* 按页擦除 Flash。
+ * 前提：address 与 length 都必须按页大小对齐。
+ * 流程：解锁 -> 置 CR.PER -> 每页写 AR 并置 STRT 启动 -> 等 BSY -> 检查错误
+ * -> 清标志 -> 清 PER 并上锁。
+ * 返回 HAL_OK/HAL_INVALID_PARAM/HAL_NOT_READY/HAL_TIMEOUT/HAL_IO_ERROR/
+ * HAL_PERMISSION。 */
 int hal_flash_erase(hal_flash_t *handle, uintptr_t address, size_t length)
 {
     uintptr_t end;
@@ -253,6 +284,8 @@ int hal_flash_erase(hal_flash_t *handle, uintptr_t address, size_t length)
     return HAL_OK;
 }
 
+/* 上锁 Flash 编程接口（置 CR.LOCK）。
+ * 返回 HAL_OK/HAL_INVALID_PARAM。 */
 int hal_flash_lock(hal_flash_t *handle)
 {
     if (handle == NULL) {
@@ -262,6 +295,8 @@ int hal_flash_lock(hal_flash_t *handle)
     return HAL_OK;
 }
 
+/* 解锁 Flash 编程接口（写密钥序列）。
+ * 返回 HAL_OK/HAL_INVALID_PARAM/HAL_PERMISSION。 */
 int hal_flash_unlock(hal_flash_t *handle)
 {
     if (handle == NULL) {

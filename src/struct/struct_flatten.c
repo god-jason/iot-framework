@@ -30,6 +30,11 @@ typedef struct {
     bool     err;
 } fl_out_t;
 
+/*
+ * 编码写出：buf 为 NULL 时只累计长度（容量探测阶段），否则拷贝。
+ * 以 64 位判断 len+n 是否越界，避免 32 位加法回绕绕过检查；
+ * 一旦溢出即置 err，后续写入全部短路。
+ */
 static void fl_out_bytes(fl_out_t *o, const void *src, uint32_t n)
 {
     if (o->err) {
@@ -45,6 +50,7 @@ static void fl_out_bytes(fl_out_t *o, const void *src, uint32_t n)
     o->len += n;
 }
 
+/* 写出 uint16 计数；格式为本机字节序，与解码端对称。 */
 static void fl_out_u16(fl_out_t *o, uint16_t v)
 {
     fl_out_bytes(o, &v, 2U);
@@ -59,6 +65,10 @@ static void fl_enc_object(fl_out_t *o, const st_desc_t *desc, const void *obj,
  */
 static uint32_t fl_min_desc_size(const st_desc_t *desc, uint32_t depth);
 
+/*
+ * 单个字段编码后的最小字节数（表驱动，递归结构体字段）。
+ * 返回 0 表示描述非法；用于校验不可信 vec 长度，防止按伪造计数先做大分配。
+ */
 static uint32_t fl_min_field_size(const st_field_t *f, uint32_t depth)
 {
     uint64_t n;
@@ -101,6 +111,10 @@ static uint32_t fl_min_field_size(const st_field_t *f, uint32_t depth)
     return (n > UINT32_MAX) ? 0U : (uint32_t)n;
 }
 
+/*
+ * 整张描述表的最小字节数：逐字段求和并在每步做 uint32 上界检查。
+ * 与 fl_enc_object 的遍历顺序一致，供解码端做长度合理性预检。
+ */
 static uint32_t fl_min_desc_size(const st_desc_t *desc, uint32_t depth)
 {
     uint64_t sum = 0U;
@@ -123,6 +137,15 @@ static uint32_t fl_min_desc_size(const st_desc_t *desc, uint32_t depth)
     return (uint32_t)sum;
 }
 
+/*
+ * 按字段类型编码单个字段（线性、深度优先）：
+ *   - 标量/字符串：直接拷贝 elem_size / type_size 字节；
+ *   - 对象：递归子描述表；
+ *   - arr（定长）：按 count×步长顺序写，结构体元素逐个递归；
+ *   - vec：先写 uint16 个数，再写内容；写入前校验 elem_size 与描述一致。
+ * 任何描述不一致（child 为空、vec 元素尺寸不符、字段长度非法）都置 err，
+ * 因为扁平化格式没有版本头，静默写出会导致后续无法还原。
+ */
 static void fl_enc_field(fl_out_t *o, const st_field_t *f, const char *base,
                          uint32_t depth)
 {
@@ -165,7 +188,7 @@ static void fl_enc_field(fl_out_t *o, const st_field_t *f, const char *base,
             } else {
                 uint32_t esz = st_type_size(f->elem_type);
 
-                if (esz == 0U || v->elem_size != esz) {
+                if (esz == 0U || (n > 0U && v->elem_size != esz)) {
                     o->err = true;
                     return;
                 }
@@ -214,6 +237,10 @@ static void fl_enc_field(fl_out_t *o, const st_field_t *f, const char *base,
     }
 }
 
+/*
+ * 递归编码一个结构体：按描述表字段顺序调用 fl_enc_field。
+ * 深度超过 ST_MAX_DEPTH 直接置错，避免描述表成环或恶意嵌套导致栈溢出。
+ */
 static void fl_enc_object(fl_out_t *o, const st_desc_t *desc, const void *obj,
                           uint32_t depth)
 {
@@ -228,6 +255,10 @@ static void fl_enc_object(fl_out_t *o, const st_desc_t *desc, const void *obj,
     }
 }
 
+/*
+ * 计算扁平化所需字节数（不写缓冲）。错误（描述非法/超深）返回 ST_ERR_PARAM。
+ * 这里 cap 取 UINT32_MAX，仅做长度累加；真正的容量校验交给 struct_flatten。
+ */
 int struct_flatten_size(const st_desc_t *desc, const void *obj, uint32_t *size)
 {
     fl_out_t o;
@@ -248,6 +279,11 @@ int struct_flatten_size(const st_desc_t *desc, const void *obj, uint32_t *size)
     return ST_OK;
 }
 
+/*
+ * 把结构体编码到调用方缓冲，成功返回实际写入字节数（int），
+ * 容量不足或描述非法返回 ST_ERR_RANGE。
+ * 注意：失败时缓冲区可能已被部分写入，调用方不应使用其内容。
+ */
 int struct_flatten(const st_desc_t *desc, const void *obj,
                    void *buf, uint32_t cap)
 {
@@ -277,6 +313,10 @@ typedef struct {
     bool           err;
 } fl_in_t;
 
+/*
+ * 解码读取：从输入游标拷贝 n 字节，越界（64 位判定）即置 err。
+ * 与编码端对称；失败后所有后续读取短路，obj 可能只被部分写入。
+ */
 static void fl_in_bytes(fl_in_t *in, void *dst, uint32_t n)
 {
     if (in->err) {
@@ -292,6 +332,7 @@ static void fl_in_bytes(fl_in_t *in, void *dst, uint32_t n)
     in->off += n;
 }
 
+/* 读取 uint16 计数；越界时返回 0 并置 err，由调用方检查 in->err。 */
 static uint16_t fl_in_u16(fl_in_t *in)
 {
     uint16_t v = 0U;
@@ -303,6 +344,17 @@ static uint16_t fl_in_u16(fl_in_t *in)
 static void fl_dec_object(fl_in_t *in, const st_desc_t *desc, void *obj,
                           uint32_t depth);
 
+/*
+ * 解码单个字段，是编码端的镜像：
+ *   - 标量/字符串：读取后对字符串字段强制末字节为 '\0'，防御损坏/恶意数据
+ *     导致后续字符串操作越界；
+ *   - 对象：递归；
+ *   - arr：定长数组按 count 逐个解，结构体元素递归，字符串元素逐个补 '\0'；
+ *   - vec：先读 uint16 个数，用 fl_min_desc_size 预检“声明长度 × 最小元素尺寸”
+ *     是否不超过剩余字节，再 vec_deinit/vec_init 重建，避免按伪造计数大分配。
+ * 解码前会释放旧 vec 存储；失败时结构体处于“已部分写入 + err”状态，
+ * 调用方不应假定字段仍是原值。
+ */
 static void fl_dec_field(fl_in_t *in, const st_field_t *f, char *base,
                          uint32_t depth)
 {
@@ -441,6 +493,10 @@ static void fl_dec_field(fl_in_t *in, const st_field_t *f, char *base,
     }
 }
 
+/*
+ * 递归解码一个结构体，深度超限即置错。
+ * 与 fl_enc_object 严格同序，保证同一固件版本内编解码对称。
+ */
 static void fl_dec_object(fl_in_t *in, const st_desc_t *desc, void *obj,
                           uint32_t depth)
 {
@@ -455,6 +511,12 @@ static void fl_dec_object(fl_in_t *in, const st_desc_t *desc, void *obj,
     }
 }
 
+/*
+ * 从扁平缓冲还原结构体，成功返回消耗字节数（int）。
+ * 要求严格消费完整缓冲（in.off == len），多余字节视为 ST_ERR_PARSE，
+ * 以便发现版本/布局不匹配；解出 vec 失败时可能已部分修改 obj。
+ * 注意：该格式无 magic/version/CRC，跨版本/跨平台应改用 JSON 或加外层头。
+ */
 int struct_unflatten(const st_desc_t *desc, void *obj,
                      const void *buf, uint32_t len)
 {

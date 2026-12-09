@@ -46,6 +46,13 @@ typedef struct {
 #endif
 } ntu_server_t;
 
+/*
+ * ntu_accept_proc - 回环服务端的 accept 线程体
+ * 参数 @arg: ntu_server_t*
+ * 返回: Windows 为 0，POSIX 为 NULL（pthread 约定）。
+ * 说明: 循环 accept，每个连接交给回调处理，处理完关闭连接；accept 失败
+ *       （通常是监听 socket 已被 ntu_server_stop 关闭）时退出线程。
+ */
 #if defined(_WIN32)
 static DWORD WINAPI ntu_accept_proc(LPVOID arg)
 #else
@@ -66,6 +73,16 @@ static void *ntu_accept_proc(void *arg)
     return 0;
 }
 
+/*
+ * ntu_server_start - 启动本地回环 TCP 服务器
+ * 参数 @srv:  服务器对象（内部清零）
+ *      @port: 监听端口
+ *      @fn:   连接处理回调（不能为空）
+ *      @user: 回调透传参数
+ * 返回: true 成功，false 失败（参数非法/初始化或创建线程失败）
+ * 说明: 仅绑定 127.0.0.1，设置 SO_REUSEADDR；创建 accept 线程后立即返回。
+ *       线程失败时会关闭监听 fd 并清 started，避免资源泄漏。
+ */
 static inline bool ntu_server_start(ntu_server_t *srv, uint16_t port,
                                     ntu_conn_fn fn, void *user)
 {
@@ -123,6 +140,11 @@ static inline bool ntu_server_start(ntu_server_t *srv, uint16_t port,
     return true;
 }
 
+/*
+ * ntu_server_stop - 停止本地回环服务器并回收线程
+ * 说明: 先关闭监听 fd 使 accept 返回，再等待线程结束（Windows 最多等 5s）；
+ *       未启动或 srv 为空时直接返回。
+ */
 static inline void ntu_server_stop(ntu_server_t *srv)
 {
     if (srv == NULL || !srv->started) {
@@ -139,6 +161,11 @@ static inline void ntu_server_stop(ntu_server_t *srv)
     srv->started = false;
 }
 
+/*
+ * ntu_send_all - 循环发送直到发完全部数据
+ * 返回: 实际发送字节数（等于 len）或 -1（对端关闭/出错）。
+ * 注意: 内层 recv/send 为阻塞调用，仅用于测试，不处理超时。
+ */
 static inline int ntu_send_all(intptr_t fd, const void *data, uint32_t len)
 {
     const char *p = (const char *)data;
@@ -155,11 +182,20 @@ static inline int ntu_send_all(intptr_t fd, const void *data, uint32_t len)
     return (int)sent;
 }
 
+/*
+ * ntu_recv_some - 接收一次数据（可能不足 len）
+ * 返回: 实际字节数；0 对端关闭；-1 错误。
+ */
 static inline int ntu_recv_some(intptr_t fd, void *data, uint32_t len)
 {
     return (int)recv((ntu_fd_t)fd, (char *)data, (int)len, 0);
 }
 
+/*
+ * ntu_recv_exact - 接收恰好 len 字节
+ * 返回: len；对端提前关闭或出错返回 -1。
+ * 说明: 循环调用 ntu_recv_some 补齐，适合读取固定长度报文。
+ */
 static inline int ntu_recv_exact(intptr_t fd, void *data, uint32_t len)
 {
     uint8_t *p = (uint8_t *)data;

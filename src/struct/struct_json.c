@@ -155,6 +155,11 @@ static int sp_store_enum_max(var_e type, char *dst)
     }
 }
 
+/*
+ * 字段级枚举表选择：仅当字段带 ST_FIELD_ENUM 且不是对象时才把 child 当作
+ * st_enum_t；对象/数组的 child 另有含义（子描述表），不能混用。
+ * 关闭 ST_ENABLE_ENUM 时恒为 NULL，编译期消除相关分支。
+ */
 #define ST_ENUM_TAB(f, ty) \
     ((((f)->flags & ST_FIELD_ENUM) != 0U && (ty) != VAR_OBJECT) \
          ? (const st_enum_t *)(f)->child : NULL)
@@ -170,6 +175,13 @@ static int sp_store_enum_max(var_e type, char *dst)
 static int st_write_object(json_out_t *o, const st_desc_t *desc,
                            const void *obj);
 
+/*
+ * 输出单个标量字段：
+ *   - 枚举优先输出名字（便于人读），名字未注册则回退输出底层数字；
+ *   - 字符串用 cap 限制读取长度（cap 为定长数组容量，防止越界）；
+ *   - 其它按类型走 json_out_put_*，JSON 层错误统一折叠为 ST_ERR_IO。
+ * 返回 ST_OK / ST_ERR_IO / ST_ERR_PARAM（未知类型）。
+ */
 static int st_write_scalar(json_out_t *o, const st_enum_t *tab, var_e type,
                            const char *base, uint32_t cap)
 {
@@ -229,6 +241,12 @@ typedef struct {
     uint32_t         cap;
 } st_array_layout_t;
 
+/*
+ * 解析数组字段的元素布局（vec 与定长数组共用），输出起始地址、元素步长、
+ * 元素个数与字符串容量。vec 还需校验运行时 elem_size 与描述一致，
+ * 不一致说明结构体被外部错误构造，直接拒绝以免按错误步长越界读取。
+ * 返回 ST_ERR_PARAM 表示描述非法。
+ */
 static int st_array_layout(const st_field_t *f, const char *base,
                            st_array_layout_t *l)
 {
@@ -284,6 +302,10 @@ static int st_array_layout(const st_field_t *f, const char *base,
     return ST_OK;
 }
 
+/*
+ * 输出单个字段：对象递归、数组展开为 JSON 数组（结构体元素递归），
+ * 其余走标量分支。数组元素的枚举表来自字段本身（每个元素共用）。
+ */
 static int st_write_field(json_out_t *o, const st_field_t *f,
                           const void *obj)
 {
@@ -329,6 +351,11 @@ static int st_write_field(json_out_t *o, const st_field_t *f,
     }
 }
 
+/*
+ * 按描述表把一个结构体写成 JSON 对象：逐字段输出 "name": value。
+ * 字段顺序即描述表顺序；任一字段失败立即返回（可能已写出部分文档，
+ * 但调用方随后会丢弃整个输出）。
+ */
 static int st_write_object(json_out_t *o, const st_desc_t *desc,
                            const void *obj)
 {
@@ -355,6 +382,10 @@ static int st_write_object(json_out_t *o, const st_desc_t *desc,
     return json_out_object_end(o) == JSON_OUT_OK ? ST_OK : ST_ERR_IO;
 }
 
+/*
+ * 结构体 -> JSON 写入任意 stream_t。成功需同时满足字段序列化成功与
+ * json_out_deinit 的完整性检查；输出器不持有堆内存。
+ */
 int struct_json_to_stream(const st_desc_t *desc, const void *obj,
                           stream_t *out)
 {
@@ -374,6 +405,10 @@ int struct_json_to_stream(const st_desc_t *desc, const void *obj,
     return (json_out_deinit(&o) == JSON_OUT_OK) ? ST_OK : ST_ERR_IO;
 }
 
+/*
+ * 结构体 -> 定长缓冲区，返回写入字节数（不含结尾 '\0'，由流负责）。
+ * 容量不足（字符串流拒绝写）映射为 ST_ERR_RANGE，便于调用方区分参数错误。
+ */
 int struct_json_to_buf(const st_desc_t *desc, const void *obj,
                        char *buf, uint32_t cap)
 {
@@ -400,6 +435,13 @@ int struct_json_to_buf(const st_desc_t *desc, const void *obj,
     return (int)ss.len;
 }
 
+/*
+ * 结构体 -> 新分配的 NUL 结尾 JSON 文本，所有权转交调用方（ros_mem_free 释放）。
+ *
+ * 采用两遍法：第一遍用计数流得到精确字节数，第二遍按 need+1 写入，
+ * 避免反复扩容。need == UINT32_MAX 时拒绝（need+1 会回绕）。
+ * 任何一步失败都释放已分配内存并返回 NULL。
+ */
 char *struct_json_to_text(const st_desc_t *desc, const void *obj)
 {
     stream_t io;
@@ -477,6 +519,10 @@ typedef struct {
     bool root_started;
 } sp_ctx_t;
 
+/*
+ * 记录首个错误：后续错误不覆盖它，便于保留最贴近根因的错误码
+ * （例如先发生类型错误，后续 IO/解析错误不应掩盖）。
+ */
 static void sp_set_err(sp_ctx_t *c, int err)
 {
     if (c->err == 0) {
@@ -484,6 +530,10 @@ static void sp_set_err(sp_ctx_t *c, int err)
     }
 }
 
+/*
+ * 压入解析帧；超过 ST_MAX_DEPTH 记录 ST_ERR_DEPTH 并拒绝。
+ * 栈为定长数组，与 json_in 的深度保护配合，双重防止深层嵌套。
+ */
 static bool sp_push(sp_ctx_t *c, uint8_t kind, const st_desc_t *desc,
                     const st_field_t *field, char *base)
 {
@@ -502,6 +552,7 @@ static bool sp_push(sp_ctx_t *c, uint8_t kind, const st_desc_t *desc,
     return true;
 }
 
+/* 按名字在描述表中线性查找字段；未命中返回 NULL（未知 JSON 键将被忽略）。 */
 static const st_field_t *sp_find(const st_desc_t *desc, const char *key)
 {
     uint16_t i;
@@ -514,6 +565,16 @@ static const st_field_t *sp_find(const st_desc_t *desc, const char *key)
     return NULL;
 }
 
+/*
+ * json_in 的 on_object 回调：决定进入的对象映射到结构体哪个位置。
+ *   - 根层：只允许一个根对象，绑定 root/obj；
+ *   - 忽略区：继续压 SP_IGNORE，整棵子树被丢弃；
+ *   - 对象帧内：取待赋值成员字段，必须是 VAR_OBJECT 且子描述存在，
+ *     否则记类型错误并压入忽略帧以吞掉该子树；
+ *   - 数组帧内：取当前元素，若元素不是结构体则记类型错误。
+ * 任何不适配的输入都压入 SP_IGNORE 而不是直接中止，这样 json_in 仍能
+ * 完整消费文档（错误已记录，最终统一上报）。
+ */
 static bool sp_on_object(void *p)
 {
     sp_ctx_t *c = (sp_ctx_t *)p;
@@ -575,6 +636,15 @@ static bool sp_on_object(void *p)
     return c->err == 0;
 }
 
+/*
+ * json_in 的 on_array 回调：映射 JSON 数组到结构体数组字段。
+ *   - 顶层数组非法（结构体根必须是 object）；
+ *   - 忽略区继续忽略；
+ *   - 对象帧内要求字段为 VAR_ARRAY；vec 字段在进入数组时就 deinit 并
+ *     按元素尺寸重建空 vec，后续每个元素由 sp_on_item 扩容追加；
+ *   - 定长数组直接以字段地址为基址，越界由 sp_on_item 检查；
+ *   - 数组元素再是数组不支持（描述表语义中没有嵌套数组）。
+ */
 static bool sp_on_array(void *p)
 {
     sp_ctx_t *c = (sp_ctx_t *)p;
@@ -638,6 +708,11 @@ static bool sp_on_array(void *p)
     return false;
 }
 
+/*
+ * json_in 的 on_member 回调：记录“下一个值要写入的字段”。
+ * 只在对象帧内有效；未知名得到 NULL，随后 sp_target 会忽略该值，
+ * 从而允许 JSON 含额外字段而不报错。
+ */
 static bool sp_on_member(void *p, const char *key)
 {
     sp_ctx_t *c = (sp_ctx_t *)p;
@@ -658,6 +733,13 @@ static bool sp_on_member(void *p, const char *key)
     return true;
 }
 
+/*
+ * json_in 的 on_item 回调：确定当前数组元素的存放位置。
+ *   - vec：按 index+1 扩容（不能信任回调下标与 vec 长度一致，显式 resize），
+ *     再取元素地址；结构体元素同时解析子描述；
+ *   - 定长数组：index 必须 < count，否则 ST_ERR_RANGE；按步长定位。
+ * 元素不是结构体时 elem_desc 留空，后续对象回调会记类型错误。
+ */
 static bool sp_on_item(void *p, uint32_t index)
 {
     sp_ctx_t *c = (sp_ctx_t *)p;
@@ -696,9 +778,6 @@ static bool sp_on_item(void *p, uint32_t index)
                 sp_set_err(c, ST_ERR_PARAM);
                 c->elem_valid = false;
                 return false;
-            } else if (c->elem_valid && c->elem_desc->defaults_fn != NULL) {
-                /* 新元素已由 vec_resize 清零，再套用子类型默认值 */
-                c->elem_desc->defaults_fn(c->elem);
             }
         }
         return true;
@@ -729,6 +808,10 @@ static bool sp_on_item(void *p, uint32_t index)
     return true;
 }
 
+/*
+ * 容器结束的公共处理：忽略帧直接弹出；有效帧必须与闭合类型匹配。
+ * 结束时清掉 elem_valid，避免把上一个数组元素的地址误用于后续值。
+ */
 static bool sp_on_end(sp_ctx_t *c, bool object)
 {
     sp_frame_t *top;
@@ -755,7 +838,9 @@ static bool sp_on_end(sp_ctx_t *c, bool object)
     return true;
 }
 
+/* 对象/数组结束回调的薄封装。 */
 static bool sp_on_object_end(void *p) { return sp_on_end((sp_ctx_t *)p, true); }
+/* 数组结束回调的薄封装。 */
 static bool sp_on_array_end(void *p)  { return sp_on_end((sp_ctx_t *)p, false); }
 
 typedef struct {
@@ -766,6 +851,11 @@ typedef struct {
 } sp_target_t;
 
 /* 取出当前值应写入的位置；返回 false 表示忽略（未知字段/多余元素） */
+/*
+ * 取出当前值应写入的位置；返回 false 表示应忽略该值（未知字段/多余元素）。
+ * 对象帧消费一次 pending 字段；数组帧消费一次 elem_valid 元素。
+ * 注意：这里会清掉 field/elem_valid，保证一个值只写一次。
+ */
 static bool sp_target(sp_ctx_t *c, sp_target_t *t)
 {
     sp_frame_t *top;
@@ -815,6 +905,14 @@ static int st_store_text_int(var_e type, char *dst, const char *str)
     return st_store_int(type, dst, neg, mag);
 }
 
+/*
+ * 处理 JSON 字符串值：
+ *   1) 枚举字段：按名字查表写入整数；未注册名字先尝试按整数文本解析（"2"），
+ *      仍失败时——开启 ENUM_MAX 则写该宽度最大值并继续，否则报 ST_ERR_RANGE；
+ *   2) 非字符串字段：允许字符串形式的数值，先按整数、再按浮点尝试；
+ *   3) 字符串字段：按 cap 截断或报 ST_ERR_RANGE，并保证 '\0' 结尾。
+ * 缓冲区所有权归调用方（结构体内数组），此处只写入不分配。
+ */
 static bool sp_on_string(void *p, const char *str)
 {
     sp_ctx_t *c = (sp_ctx_t *)p;
@@ -900,6 +998,7 @@ static bool sp_on_string(void *p, const char *str)
     return true;
 }
 
+/* 处理布尔值：仅 VAR_BOOL 字段接受，其它类型记为类型错误。 */
 static bool sp_on_boolean(void *p, bool value)
 {
     sp_ctx_t *c = (sp_ctx_t *)p;
@@ -919,6 +1018,10 @@ static bool sp_on_boolean(void *p, bool value)
     return true;
 }
 
+/*
+ * 处理 null：只是消费掉“当前字段/元素”的位置，不修改目标值。
+ * 对 vec 元素而言，该位置已由 resize 初始化为零，正好符合“null -> 0”语义。
+ */
 static bool sp_on_null(void *p)
 {
     sp_ctx_t *c = (sp_ctx_t *)p;
@@ -931,6 +1034,11 @@ static bool sp_on_null(void *p)
     return c->err == 0;
 }
 
+/*
+ * 按目标类型把数字文本写入字段：浮点走 strconv_to_float/double，
+ * 其它整数类型经 strconv_parse_int64 得到 (neg, mag) 后统一做宽度/符号检查。
+ * 文本无法解析返回 ST_ERR_TYPE，越界返回 ST_ERR_RANGE。
+ */
 static int sp_store_number(var_e type, char *dst, const char *raw)
 {
     if (type == VAR_FLOAT32) {
@@ -956,6 +1064,11 @@ static int sp_store_number(var_e type, char *dst, const char *raw)
     }
 }
 
+/*
+ * 处理 JSON 数字值：bool/string/object/array 字段不接受数字（类型错误）。
+ * 原始文本 raw 交给 sp_store_number，避免先转 double 再转整数丢精度；
+ * value 参数仅用于协议签名兼容，未使用。
+ */
 static bool sp_on_number(void *p, const char *raw, double value)
 {
     sp_ctx_t *c = (sp_ctx_t *)p;
@@ -988,6 +1101,15 @@ static const json_in_cb_t s_sp_cb = {
     sp_on_boolean, sp_on_null
 };
 
+/*
+ * 反序列化核心：初始化上下文与 json_in 回调，一次性读取整段输入。
+ * 返回优先级：
+ *   - 回调中记录的业务错误（c.err）优先；
+ *   - 根对象从未开始 -> ST_ERR_TYPE（空输入或顶层非 object）；
+ *   - JSON 完成 -> ST_OK；
+ *   - JSON 错误：深度触顶映射 ST_ERR_DEPTH，其余 ST_ERR_PARSE。
+ * sbuf 为栈上临时解码缓冲，仅在解析期间有效（键/字符串值）。
+ */
 static int st_parse_stream(const st_desc_t *desc, void *obj, stream_t *in,
                            uint32_t flags)
 {
@@ -1023,42 +1145,29 @@ static int st_parse_stream(const st_desc_t *desc, void *obj, stream_t *in,
     return ST_ERR_PARSE;
 }
 
+/*
+ * 结构体 <- JSON 流。flags：ST_F_TRUNCATE_STR（允许截断字符串）、
+ * ST_F_ENUM_MAX（未知枚举名写最大值）。
+ * 注意：解析失败时 obj 可能已被部分写入，调用方应自行回滚（宏封装会重置）。
+ */
 int struct_json_from_stream(const st_desc_t *desc, void *obj, stream_t *in,
                             uint32_t flags)
 {
-    void *tmp;
-    int rc;
-
     if (desc == NULL || obj == NULL || in == NULL) {
         return ST_ERR_PARAM;
     }
-    if ((flags & ST_F_ROLLBACK) == 0U || desc->size == 0U ||
-        desc->defaults_fn == NULL || desc->free_fn == NULL) {
-        return st_parse_stream(desc, obj, in, flags);
-    }
-    /* 事务解析：先写临时对象，成功后再整体提交 */
-    tmp = ros_mem_calloc(1U, desc->size);
-    if (tmp == NULL) {
-        return ST_ERR_PARAM;
-    }
-    desc->defaults_fn(tmp);
-    rc = st_parse_stream(desc, tmp, in, flags);
-    if (rc == ST_OK) {
-        memcpy(obj, tmp, desc->size);   /* 动态字段所有权转移到目标 */
-    } else {
-        desc->free_fn(tmp);
-    }
-    ros_mem_free(tmp);
-    return rc;
+    return st_parse_stream(desc, obj, in, flags);
 }
 
+/*
+ * 结构体 <- JSON 文本（len==0 时按 strlen 取长度）。
+ * 解析成功后还会检查文本尾部是否只剩空白，若有残余非空白内容则报
+ * ST_ERR_PARSE——json_in 在根值结束时就停止消费，尾部垃圾必须由这里兜住。
+ */
 int struct_json_from_text_ex(const st_desc_t *desc, void *obj,
                              const char *text, uint32_t len, uint32_t flags)
 {
     string_stream_t ss;
-    void *tmp = NULL;
-    void *target = obj;
-    bool rollback;
     int rc;
     uint32_t i;
 
@@ -1070,18 +1179,7 @@ int struct_json_from_text_ex(const st_desc_t *desc, void *obj,
         return ST_ERR_PARAM;
     }
 
-    rollback = ((flags & ST_F_ROLLBACK) != 0U) && desc->size != 0U &&
-               desc->defaults_fn != NULL && desc->free_fn != NULL;
-    if (rollback) {
-        tmp = ros_mem_calloc(1U, desc->size);
-        if (tmp == NULL) {
-            return ST_ERR_PARAM;
-        }
-        desc->defaults_fn(tmp);
-        target = tmp;
-    }
-
-    rc = st_parse_stream(desc, target, (stream_t *)&ss, flags);
+    rc = st_parse_stream(desc, obj, (stream_t *)&ss, flags);
     if (rc == ST_OK) {
         for (i = ss.pos; i < ss.len; i++) {
             char ch = ss.buf[i];
@@ -1092,17 +1190,10 @@ int struct_json_from_text_ex(const st_desc_t *desc, void *obj,
             }
         }
     }
-    if (rollback) {
-        if (rc == ST_OK) {
-            memcpy(obj, tmp, desc->size);   /* 提交 */
-        } else {
-            desc->free_fn(tmp);
-        }
-        ros_mem_free(tmp);
-    }
     return rc;
 }
 
+/* struct_json_from_text_ex 的无选项便捷封装。 */
 int struct_json_from_text(const st_desc_t *desc, void *obj,
                           const char *text, uint32_t len)
 {

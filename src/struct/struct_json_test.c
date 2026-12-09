@@ -581,13 +581,6 @@ static void test_enum(void)
         var_free(&vv);
     }
 
-    /* ST_F_ROLLBACK：解析失败不改动目标对象 */
-    c.mode = MODE_MANUAL;
-    TF_CHECK_INT(struct_json_from_text_ex(st_enum_cfg_t_desc(), &c,
-                                          "{\"mode\":", 0U,
-                                          ST_F_ROLLBACK), ST_ERR_PARSE);
-    TF_CHECK_INT(c.mode, MODE_MANUAL);
-
     st_enum_cfg_t_free(&c);
     tf_end();
 }

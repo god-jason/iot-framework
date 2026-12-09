@@ -75,8 +75,10 @@ STRUCT_DEFINE(t_bag, T_BAG_CFG)
 
 /* ============================== 测试 ============================== */
 
+/* struct.h 测试入口：各场景以 tf_begin/tf_end 分段顺序执行。 */
 void ut_cfg(void)
 {
+    /* 容量推导：省略容量时用默认字面量长度；显式容量与数组维度按声明计算。 */
     tf_begin("struct/X 字段声明与容量");
     {
         TF_CHECK_INT((int)sizeof(((t_dev *)0)->name),
@@ -88,6 +90,11 @@ void ut_cfg(void)
     }
     tf_end();
 
+    /*
+     * 默认值：STRUCT_DEFAULTS 应把标量/字符串/嵌套对象/定长数组都置为声明值，
+     * vec 字段只初始化结构（size=0）并记录 elem_size。断言意图：默认值
+     * 下发到每个字段，包括数组元素与嵌套子结构体。
+     */
     tf_begin("struct/默认值");
     {
         t_dev d;
@@ -131,6 +138,10 @@ void ut_cfg(void)
     }
     tf_end();
 
+    /*
+     * struct -> var：验证标量、嵌套对象、定长数值数组、字符串数组、
+     * 结构体数组都被转成对应 var 类型；断言 intent 是检查类型标签和取值。
+     */
     tf_begin("struct/struct -> var");
     {
         t_dev d;
@@ -194,6 +205,11 @@ void ut_cfg(void)
     }
     tf_end();
 
+    /*
+     * var -> struct 缺失字段：输入只含部分字段时，未出现的字段应回落到
+     * 声明默认值（嵌套对象用子类型默认值、数组/字符串清零），而不是保留
+     * 结构体原有内容。断言意图：锁定“部分 JSON 覆盖”语义。
+     */
     tf_begin("struct/var -> struct 缺失字段回默认值");
     {
         t_dev d;
@@ -236,6 +252,7 @@ void ut_cfg(void)
     }
     tf_end();
 
+    /* JSON 往返：STRUCT_TO_JSON 生成文本，STRUCT_FROM_JSON 还原后逐字段比对。 */
     tf_begin("struct/JSON 往返");
     {
         t_dev d;
@@ -266,6 +283,10 @@ void ut_cfg(void)
     }
     tf_end();
 
+    /*
+     * JSON 解析失败：宏封装必须整体失败并让字段回到默认值，
+     * 不能留下半解析的脏数据。
+     */
     tf_begin("struct/JSON 解析失败回默认");
     {
         t_dev d;
@@ -281,6 +302,10 @@ void ut_cfg(void)
     }
     tf_end();
 
+    /*
+     * 字符串截断：默认选项下超长输入被截到字段容量-1，并以 '\0' 结尾，
+     * 未提供的字段保持默认值。
+     */
     tf_begin("struct/JSON 字符串截断");
     {
         t_dev d;
@@ -294,6 +319,10 @@ void ut_cfg(void)
     }
     tf_end();
 
+    /*
+     * 全类型往返：覆盖 bool/有符号/无符号各宽度/浮点/字符串，
+     * 断言边界值与符号在 struct -> var -> struct 中保持不变。
+     */
     tf_begin("struct/全类型往返");
     {
         t_all a;
@@ -338,6 +367,10 @@ void ut_cfg(void)
     }
     tf_end();
 
+    /*
+     * 复杂字段 JSON 往返：嵌套对象、定长数值数组、字符串数组、结构体数组
+     * 都应保持元素顺序与内容。
+     */
     tf_begin("struct/复杂字段 JSON 往返");
     {
         t_cmp a;
@@ -377,6 +410,10 @@ void ut_cfg(void)
     }
     tf_end();
 
+    /*
+     * 变长数组 vec：覆盖 var/JSON 往返、vec 元素个数与取值、结构体元素，
+     * 以及 JSON "null" 元素被重建为 0 值元素（vec 已由 resize 清零）。
+     */
     tf_begin("struct/变长数组 vec");
     {
         t_vec a;
@@ -439,6 +476,10 @@ void ut_cfg(void)
     }
     tf_end();
 
+    /*
+     * 变长结构体数组 vec_obj：元素内部再含 vec，验证嵌套动态数组的递归
+     * 重建；缺失的内部数组应为空 vec 而非保留旧值。
+     */
     tf_begin("struct/变长结构体数组 vec_obj");
     {
         t_bag g;
@@ -492,6 +533,7 @@ void ut_cfg(void)
     }
     tf_end();
 
+    /* STRUCT_FREE 必须幂等：重复释放空 vec 不应崩溃或改变状态。 */
     tf_begin("struct/STRUCT_FREE 可重复调用");
     {
         t_vec v;

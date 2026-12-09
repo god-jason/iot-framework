@@ -12,6 +12,11 @@
 #include "sha256.h"
 #include "base64.h"
 
+/*
+ * CRC 标准向量与边界用例。
+ * 覆盖：CRC8/MODBUS/CCITT/CRC32 对 "123456789" 的标准结果、NULL 指针。
+ * 关键断言：NULL 输入按空数据防御性处理，返回 0。
+ */
 void ut_crc(void)
 {
     static const char *s = "123456789";
@@ -35,6 +40,11 @@ void ut_crc(void)
     tf_end();
 }
 
+/*
+ * MD5 用例。
+ * 覆盖：空串与 "abc" 标准向量、分片 update 与空片段、NULL 上下文/输出。
+ * 关键断言：分片喂入结果与一次性计算一致；NULL 调用不崩溃（结果无意义）。
+ */
 void ut_md5(void)
 {
     uint8_t digest[16];
@@ -78,6 +88,11 @@ void ut_md5(void)
     tf_end();
 }
 
+/*
+ * SHA-256 用例。
+ * 覆盖："abc" 标准向量、分片 update、NULL 上下文/输出。
+ * 关键断言：分片拼接结果与标准向量一致；NULL 调用为安全空操作。
+ */
 void ut_sha256(void)
 {
     uint8_t digest[32];
@@ -113,6 +128,12 @@ void ut_sha256(void)
     tf_end();
 }
 
+/*
+ * Base64 用例。
+ * 覆盖：编码长度余 0/1/2 的补位、输出容量不足、解码往返、非法入参与容量。
+ * 关键断言：编码以 '=' 补齐到 4 的倍数且写 NUL；解码 written 为真实字节数；
+ *           输出缓冲不足时返回 -1。
+ */
 void ut_base64(void)
 {
     char out[32];

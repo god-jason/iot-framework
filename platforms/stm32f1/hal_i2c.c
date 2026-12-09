@@ -30,6 +30,7 @@
 #define STM32_I2C_SR1_AF        (1UL << 10)
 #define STM32_I2C_SR1_OVR       (1UL << 11)
 
+/* 中断/错误标志掩码：总线错误、仲裁丢失、NACK，任一置位即中止等待。 */
 #define STM32_I2C_ERR_MASK      (STM32_I2C_SR1_BERR | STM32_I2C_SR1_ARLO | \
                                  STM32_I2C_SR1_AF)
 
@@ -40,9 +41,12 @@ static I2C_TypeDef *const s_stm32_i2c_inst[] = {
 #endif
 };
 
+/* I2C 实例表元素个数，即本芯片可用的 I2C 数量。 */
 #define STM32_I2C_CH_COUNT \
     (sizeof(s_stm32_i2c_inst) / sizeof(s_stm32_i2c_inst[0]))
 
+/* 由 RCC_CFGR.PPRE1(bit10:8) 计算 APB1 时钟。
+ * 以 SystemCoreClock 为基准；未分频时直接返回 HCLK。 */
 static uint32_t stm32_pclk1(void)
 {
     uint32_t pre = (RCC->CFGR >> 8) & 0x7U;
@@ -56,6 +60,10 @@ static uint32_t stm32_pclk1(void)
     }
 }
 
+/* 将 I2C 引脚配置为复用开漏并释放到空闲高电平。
+ * I2C1：PB6/PB7；I2C2：PB10/PB11。
+ * 必须开漏：I2C 为线与总线，推挽会破坏仲裁与从机应答；
+ * 先写 BSRR 释放 SCL/SDA，避免切换瞬间拉低。前提：GPIOB 时钟已使能。 */
 static void stm32_i2c_pins_init(I2C_TypeDef *i2c)
 {
     RCC->APB2ENR |= (1UL << 3);     /* GPIOB */
@@ -74,6 +82,9 @@ static void stm32_i2c_pins_init(I2C_TypeDef *i2c)
 #endif
 }
 
+/* 等待 SR1 中 mask 位达到期望状态（set=true 置位 / false 清零）。
+ * 期间若出现 BERR/ARLO/AF 立即返回 HAL_IO_ERROR；
+ * 超时（非 FOREVER）返回 HAL_TIMEOUT；条件满足返回 HAL_OK。 */
 static int stm32_i2c_wait(I2C_TypeDef *i2c, uint32_t mask, bool set,
                           uint32_t timeout)
 {
@@ -91,18 +102,26 @@ static int stm32_i2c_wait(I2C_TypeDef *i2c, uint32_t mask, bool set,
     return HAL_OK;
 }
 
+/* 读 SR1 再读 SR2 以清除 ADDR 标志（F1 规定的顺序）。
+ * 读 SR2 同时清除 ADDR，并让硬件进入后续数据阶段。 */
 static void stm32_i2c_clear_addr(I2C_TypeDef *i2c)
 {
     (void)i2c->SR1;
     (void)i2c->SR2;
 }
 
+/* 产生（重复）起始条件并等待 SB 置位。
+ * 返回 HAL_OK/HAL_TIMEOUT/HAL_IO_ERROR。 */
 static int stm32_i2c_start(I2C_TypeDef *i2c, uint32_t timeout)
 {
     i2c->CR1 |= STM32_I2C_CR1_START;
     return stm32_i2c_wait(i2c, STM32_I2C_SR1_SB, true, timeout);
 }
 
+/* 发送 7 位从机地址（含读写位）并等待 ADDR。
+ * 参数 read：1 为读；ack：读时是否在接收阶段回 ACK。
+ * F1 硬件要求：单字节接收必须在清 ADDR 之前撤掉 ACK，否则会多收一字节。
+ * 返回 HAL_OK/HAL_TIMEOUT/HAL_IO_ERROR。 */
 static int stm32_i2c_send_address(I2C_TypeDef *i2c, uint16_t address,
                                   bool read, bool ack, uint32_t timeout)
 {
@@ -124,6 +143,8 @@ static int stm32_i2c_send_address(I2C_TypeDef *i2c, uint16_t address,
     return result;
 }
 
+/* 逐字节发送数据：每次等 TXE 后写 DR。
+ * 返回 HAL_OK 或等待中的错误码（超时/总线错误）。 */
 static int stm32_i2c_send_bytes(I2C_TypeDef *i2c, const uint8_t *data,
                                 size_t length, uint32_t timeout)
 {
@@ -140,6 +161,8 @@ static int stm32_i2c_send_bytes(I2C_TypeDef *i2c, const uint8_t *data,
     return HAL_OK;
 }
 
+/* 逐字节接收数据：在倒数第二个字节前撤 ACK，末字节后由调用者发 STOP。
+ * 返回 HAL_OK 或等待中的错误码。 */
 static int stm32_i2c_receive_bytes(I2C_TypeDef *i2c, uint8_t *data,
                                    size_t length, uint32_t timeout)
 {
@@ -159,11 +182,18 @@ static int stm32_i2c_receive_bytes(I2C_TypeDef *i2c, uint8_t *data,
     return HAL_OK;
 }
 
+/* 产生停止条件：写 CR1.STOP 后由硬件在总线空闲时执行释放总线。 */
 static void stm32_i2c_stop(I2C_TypeDef *i2c)
 {
     i2c->CR1 |= STM32_I2C_CR1_STOP;
 }
 
+/* 初始化 I2C（主机/从机）。
+ * 仅支持 7 位地址与标准/快速模式；10 位地址与 Fast-Plus 返回 HAL_NOT_SUPPORTED。
+ * 前提：SystemCoreClock 与 RCC 分频已确定，用于计算 CCR/TRISE。
+ * 步骤：开外设时钟 -> 配引脚 -> 软复位 -> 写 FREQ -> 按模式算 CCR/TRISE ->
+ * 使能 PE 并按需开 ACK。
+ * 返回 HAL_OK/HAL_INVALID_PARAM/HAL_ALREADY_INIT/HAL_NOT_SUPPORTED。 */
 int hal_i2c_init(hal_i2c_t *handle, const hal_i2c_config_t *config)
 {
     I2C_TypeDef *i2c;
@@ -240,6 +270,8 @@ int hal_i2c_init(hal_i2c_t *handle, const hal_i2c_config_t *config)
     return HAL_OK;
 }
 
+/* 关闭 I2C 外设（清 CR1.PE），状态置 RESET。
+ * 不释放引脚；返回 HAL_OK/HAL_INVALID_PARAM。 */
 int hal_i2c_deinit(hal_i2c_t *handle)
 {
     I2C_TypeDef *i2c;
@@ -256,6 +288,9 @@ int hal_i2c_deinit(hal_i2c_t *handle)
     return HAL_OK;
 }
 
+/* 主机发送：START -> 地址(写) -> 数据 -> 等 BTF -> STOP。
+ * timeout 为每步等待上限；返回 HAL_OK/HAL_INVALID_PARAM/HAL_NOT_READY/
+ * HAL_TIMEOUT/HAL_IO_ERROR。失败时同样补发 STOP 以释放总线。 */
 int hal_i2c_master_transmit(hal_i2c_t *handle, uint16_t address,
                             const uint8_t *data, size_t length,
                             uint32_t timeout)
@@ -292,6 +327,9 @@ int hal_i2c_master_transmit(hal_i2c_t *handle, uint16_t address,
     return result;
 }
 
+/* 主机接收：START -> 地址(读) -> 连续接收 -> STOP。
+ * 收尾会重新置 ACK，为后续传输恢复默认状态。
+ * 返回 HAL_OK/HAL_INVALID_PARAM/HAL_NOT_READY/HAL_TIMEOUT/HAL_IO_ERROR。 */
 int hal_i2c_master_receive(hal_i2c_t *handle, uint16_t address,
                            uint8_t *data, size_t length, uint32_t timeout)
 {
@@ -326,6 +364,9 @@ int hal_i2c_master_receive(hal_i2c_t *handle, uint16_t address,
     return result;
 }
 
+/* 组合传输：可先写后读（带 Repeated Start），典型用于寄存器读。
+ * tx_length 可为 0（纯读），rx_length 可为 0（纯写），不能同时为 0。
+ * 返回 HAL_OK/HAL_INVALID_PARAM/HAL_NOT_READY/HAL_TIMEOUT/HAL_IO_ERROR。 */
 int hal_i2c_master_transfer(hal_i2c_t *handle, uint16_t address,
                             const uint8_t *tx_data, size_t tx_length,
                             uint8_t *rx_data, size_t rx_length,
@@ -379,6 +420,9 @@ int hal_i2c_master_transfer(hal_i2c_t *handle, uint16_t address,
     return result;
 }
 
+/* 写设备寄存器：地址(写) -> 寄存器号(reg_size 字节，大端) -> 数据 -> BTF -> STOP。
+ * reg_size 支持 1..4 字节；返回 HAL_OK/HAL_INVALID_PARAM/HAL_NOT_READY/
+ * HAL_TIMEOUT/HAL_IO_ERROR。 */
 int hal_i2c_mem_write(hal_i2c_t *handle, uint16_t address, uint16_t reg,
                       uint8_t reg_size, const uint8_t *data, size_t length,
                       uint32_t timeout)
@@ -425,6 +469,8 @@ int hal_i2c_mem_write(hal_i2c_t *handle, uint16_t address, uint16_t reg,
     return result;
 }
 
+/* 读设备寄存器：先写寄存器号，再用 Repeated Start 转入读。
+ * 寄存器号按 reg_size 字节大端发送；返回错误码同 mem_write。 */
 int hal_i2c_mem_read(hal_i2c_t *handle, uint16_t address, uint16_t reg,
                      uint8_t reg_size, uint8_t *data, size_t length,
                      uint32_t timeout)
@@ -476,6 +522,7 @@ int hal_i2c_mem_read(hal_i2c_t *handle, uint16_t address, uint16_t reg,
     return result;
 }
 
+/* DMA 方式主机发送：F1 平台未实现，恒返回 HAL_NOT_SUPPORTED。 */
 int hal_i2c_master_transmit_dma(hal_i2c_t *handle, uint16_t address,
                                 const uint8_t *data, size_t length)
 {
@@ -486,6 +533,7 @@ int hal_i2c_master_transmit_dma(hal_i2c_t *handle, uint16_t address,
     return HAL_NOT_SUPPORTED;
 }
 
+/* DMA 方式主机接收：F1 平台未实现，恒返回 HAL_NOT_SUPPORTED。 */
 int hal_i2c_master_receive_dma(hal_i2c_t *handle, uint16_t address,
                                uint8_t *data, size_t length)
 {
@@ -496,6 +544,10 @@ int hal_i2c_master_receive_dma(hal_i2c_t *handle, uint16_t address,
     return HAL_NOT_SUPPORTED;
 }
 
+/* 探测设备是否应答地址（最多尝试 trials 次）。
+ * 收到 ADDR 视为在线并返回 HAL_OK；收到 AF（NACK）返回 HAL_IO_ERROR 并可重试。
+ * trials 为 0 按 1 次处理；返回 HAL_OK/HAL_INVALID_PARAM/HAL_NOT_READY/
+ * HAL_TIMEOUT/HAL_IO_ERROR。 */
 int hal_i2c_is_device_ready(hal_i2c_t *handle, uint16_t address,
                             uint32_t trials, uint32_t timeout)
 {
@@ -542,6 +594,11 @@ int hal_i2c_is_device_ready(hal_i2c_t *handle, uint16_t address,
     return result;
 }
 
+/* I2C 总线恢复：模拟 9 个 SCL 时钟解开从机卡死，再生成 STOP 释放总线。
+ * 步骤：关 PE -> 引脚切通用开漏 -> 手动打 9 个时钟 -> 生成 STOP ->
+ * 恢复复用 -> 用原配置重新初始化。
+ * 使用 ros_sleep_ms 产生约 100kHz 时序，故需在非中断上下文调用。
+ * 返回 hal_i2c_init 的结果或 HAL_INVALID_PARAM/HAL_NOT_READY。 */
 int hal_i2c_bus_recover(hal_i2c_t *handle)
 {
     I2C_TypeDef *i2c;
@@ -600,6 +657,8 @@ int hal_i2c_bus_recover(hal_i2c_t *handle)
     return hal_i2c_init(handle, &handle->config);
 }
 
+/* 中止当前传输：发 STOP 并把状态恢复为 READY。
+ * 返回 HAL_OK/HAL_INVALID_PARAM/HAL_NOT_READY。 */
 int hal_i2c_abort(hal_i2c_t *handle)
 {
     I2C_TypeDef *i2c;
@@ -619,6 +678,7 @@ int hal_i2c_abort(hal_i2c_t *handle)
     return HAL_OK;
 }
 
+/* 返回句柄当前状态；空句柄返回 HAL_STATE_RESET。 */
 hal_state_e hal_i2c_get_state(hal_i2c_t *handle)
 {
     if (handle == NULL) {

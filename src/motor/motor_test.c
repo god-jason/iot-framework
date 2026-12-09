@@ -16,6 +16,7 @@ typedef struct {
     int dir_fail;
 } motor_sim_t;
 
+/* 模拟底层方向回调：记录方向；dir_fail 置位时返回 -1。 */
 static int sim_set_direction(void *ctx, motor_direction_e direction)
 {
     motor_sim_t *s = (motor_sim_t *)ctx;
@@ -26,6 +27,7 @@ static int sim_set_direction(void *ctx, motor_direction_e direction)
     return 0;
 }
 
+/* 模拟底层速度回调：记录速度；speed_fail 置位时返回 -1。 */
 static int sim_set_speed(void *ctx, int32_t speed)
 {
     motor_sim_t *s = (motor_sim_t *)ctx;
@@ -36,12 +38,20 @@ static int sim_set_speed(void *ctx, int32_t speed)
     return 0;
 }
 
+/* 模拟底层停止回调：累加调用次数。 */
 static int sim_stop(void *ctx)
 {
     ((motor_sim_t *)ctx)->stop_count++;
     return 0;
 }
 
+/*
+ * 电机抽象用例。
+ * 覆盖：初始化参数校验与默认值、带符号速度限幅、方向设置、停止、
+ *       底层失败、可选回调缺失、NULL 入参。
+ * 关键断言：速度按 max_speed 双向钳位；set_speed/dir 依赖对应回调，
+ *           缺失时返回 -1；stop 清零速度并置 STOPPED，同时调用底层 stop。
+ */
 void ut_motor(void)
 {
     motor_sim_t sim;

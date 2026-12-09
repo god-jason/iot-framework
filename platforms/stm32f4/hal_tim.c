@@ -63,6 +63,12 @@ static TIM_TypeDef *const s_pwm_tim_inst[STM32_PWM_TIM_COUNT] = {
 #endif
 };
 
+/*
+ * 取指定编号的 PWM 定时器静态句柄并填好 Instance。
+ * 参数：instance 为 0..13，依次对应 TIM1..TIM14。
+ * 返回：句柄指针；编号越界或该定时器在芯片上不存在时返回 NULL。
+ * 注意：每次调用都会 memset 句柄，会丢弃此前的时基与通道配置。
+ */
 static TIM_HandleTypeDef *stm32_pwm_instance(uint8_t instance)
 {
     TIM_HandleTypeDef *htim;
@@ -77,6 +83,11 @@ static TIM_HandleTypeDef *stm32_pwm_instance(uint8_t instance)
     return htim;
 }
 
+/*
+ * 把计数方向映射为 TIM_COUNTERMODE_x。
+ * 说明：中心对齐固定使用 CENTERALIGNED1，即只在向上计数溢出时产生更新事件，
+ *       因此相同的 ARR 下中断频率是边沿对齐的一半，占空比计算也随之变化。
+ */
 static uint32_t stm32_tim_counter_mode(hal_tim_counter_e mode)
 {
     switch (mode) {
@@ -90,6 +101,11 @@ static uint32_t stm32_tim_counter_mode(hal_tim_counter_e mode)
     }
 }
 
+/*
+ * 把时钟分频档位映射为 TIM_CLOCKDIVISION_x。
+ * 说明：该分频作用于死区时间与输入滤波器的采样时钟（fDTS），
+ *       不改变计数器本身的计数频率；输入滤波/死区时间需按它换算。
+ */
 static uint32_t stm32_tim_clock_division(uint8_t division)
 {
     switch (division) {
@@ -110,6 +126,12 @@ static uint32_t stm32_tim_clock_division(uint8_t division)
  */
 #define STM32_TIM_CH_INVALID  0xFFFFFFFFu
 
+/*
+ * 把 1..4 的通道号映射为 TIM_CHANNEL_x。
+ * 返回：通道宏；非法通道返回 STM32_TIM_CH_INVALID。
+ * 注意：Cube 的 TIM_CHANNEL_1 数值为 0，不能用 0 表示无效，
+ *       故这里用 0xFFFFFFFF 作为哨兵，调用方必须比较该哨兵。
+ */
 static uint32_t stm32_tim_channel(uint32_t channel)
 {
     switch (channel) {
@@ -126,6 +148,11 @@ static uint32_t stm32_tim_channel(uint32_t channel)
     }
 }
 
+/*
+ * 把捕获预分频映射为 TIM_ICPSC_DIVx。
+ * 说明：每 N 个有效边沿才触发一次捕获，用于降低高频信号的捕获中断负载；
+ *       预分频会对边沿做计数，可能丢失第一个边沿。
+ */
 static uint32_t stm32_tim_ic_prescaler(uint32_t prescaler)
 {
     switch (prescaler) {
@@ -141,6 +168,18 @@ static uint32_t stm32_tim_ic_prescaler(uint32_t prescaler)
     }
 }
 
+/*
+ * 初始化定时器时基单元（最大 16 位 ARR）。
+ * 参数：config->prescaler/period 直接写 PSC/ARR 寄存器；clock_division 影响
+ *       滤波/死区采样时钟；counter_mode 为向上/向下/中心对齐。
+ * 返回：HAL_OK；已初始化返回 HAL_ALREADY_INIT；句柄未填 Instance 返回
+ *       HAL_NOT_READY；Cube 初始化失败返回 HAL_ERROR。
+ * 前提：需先使能对应 TIMx 时钟（TIM1/8/9/10/11 在 APB2，其余在 APB1），
+ *       且 handle->base.instance 指向已填好 Instance 的句柄。
+ * 说明：实际计数频率 = 定时器时钟 / (PSC+1)，定时器时钟在 APB 分频 != 1 时
+ *       是 PCLK 的 2 倍（见 stm32_timer_clock）；ARR 预装载已使能，
+ *       修改 period 会在下一个更新事件生效。
+ */
 int hal_tim_init(hal_tim_t *handle,
                             const hal_tim_config_t *config)
 {
@@ -176,6 +215,11 @@ int hal_tim_init(hal_tim_t *handle,
     return HAL_OK;
 }
 
+/*
+ * 关闭定时器时基并把状态复位为 RESET。
+ * 返回：HAL_OK；handle 为 NULL 返回 HAL_INVALID_PARAM。
+ * 注意：只关闭基础计数器，不会停止已单独启动的 PWM/输入捕获通道。
+ */
 int hal_tim_deinit(hal_tim_t *handle)
 {
     TIM_HandleTypeDef *htim;
@@ -192,6 +236,10 @@ int hal_tim_deinit(hal_tim_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 启动基础计数器（不开中断）。
+ * 返回：HAL_OK 并置 BUSY；未初始化返回 HAL_NOT_READY；Cube 失败返回 HAL_ERROR。
+ */
 int hal_tim_start(hal_tim_t *handle)
 {
     TIM_HandleTypeDef *htim;
@@ -210,6 +258,11 @@ int hal_tim_start(hal_tim_t *handle)
     return HAL_ERROR;
 }
 
+/*
+ * 停止基础计数器。
+ * 返回：HAL_OK；未初始化返回 HAL_NOT_READY。
+ * 说明：计数器停止后 CNT 保持当前值，重新启动会从该值继续计数。
+ */
 int hal_tim_stop(hal_tim_t *handle)
 {
     TIM_HandleTypeDef *htim;
@@ -226,6 +279,12 @@ int hal_tim_stop(hal_tim_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 以更新中断方式启动基础计数器。
+ * 返回：HAL_OK 并置 BUSY；未初始化返回 HAL_NOT_READY；Cube 失败返回 HAL_ERROR。
+ * 约束：需由用户实现 TIMx_IRQHandler 调用 HAL_TIM_IRQHandler，否则中断
+ *       标志不会被清除，会反复进入中断。
+ */
 int hal_tim_start_it(hal_tim_t *handle)
 {
     TIM_HandleTypeDef *htim;
@@ -244,6 +303,10 @@ int hal_tim_start_it(hal_tim_t *handle)
     return HAL_ERROR;
 }
 
+/*
+ * 停止更新中断方式运行的计数器。
+ * 返回：HAL_OK；未初始化返回 HAL_NOT_READY。
+ */
 int hal_tim_stop_it(hal_tim_t *handle)
 {
     TIM_HandleTypeDef *htim;
@@ -260,6 +323,12 @@ int hal_tim_stop_it(hal_tim_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 修改自动重装值（ARR）。
+ * 返回：HAL_OK；未初始化返回 HAL_NOT_READY。
+ * 说明：ARR 预装载已使能，新值在下一个更新事件（溢出）时生效，
+ *       因此当前周期仍按旧值跑完；同时同步句柄中的 config.period。
+ */
 int hal_tim_set_period(hal_tim_t *handle,
                                   uint32_t period)
 {

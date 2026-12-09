@@ -3,16 +3,32 @@
 #include "ros.h"
 #include "common.h"
 
+/*
+ * 二进制转 BCD：高半字节十位、低半字节个位。
+ * value：0~99 的二进制值。返回 BCD 编码。
+ */
 static uint8_t ds3231_bin_to_bcd(uint8_t value)
 {
     return (uint8_t)(((value / 10U) << 4) | (value % 10U));
 }
 
+/*
+ * BCD 转二进制：高半字节乘 10 加低半字节。
+ * value：BCD 编码。返回二进制值。
+ */
 static uint8_t ds3231_bcd_to_bin(uint8_t value)
 {
     return (uint8_t)(((value >> 4) & 0x0FU) * 10U + (value & 0x0FU));
 }
 
+/*
+ * 初始化 DS3231 高精度 RTC（I2C 地址默认 0x68）。
+ * 等待上电稳定 10ms 后探测器件是否应答。
+ * handle：驱动句柄；i2c：已初始化的 I2C 总线；address：器件地址，0 用默认值
+ * （非 0 时按 DS3231_ADDRESS_MASK 掩码）。
+ * 返回 HAL_OK；参数非法 HAL_INVALID_PARAM；无应答 HAL_NOT_FOUND。
+ * 前置条件：i2c 总线已完成 HAL 层初始化。
+ */
 int ds3231_init(ds3231_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
 {
     if (handle == NULL || i2c == NULL) {
@@ -37,6 +53,10 @@ int ds3231_init(ds3231_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     return HAL_OK;
 }
 
+/*
+ * 反初始化 DS3231：清除初始化标志并解除 I2C 绑定。
+ * handle：驱动句柄。返回 HAL_OK；handle 为空 HAL_INVALID_PARAM；未初始化 HAL_NOT_READY。
+ */
 int ds3231_deinit(ds3231_handle_t *handle)
 {
     if (handle == NULL) {
@@ -50,6 +70,11 @@ int ds3231_deinit(ds3231_handle_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 从指定寄存器连续读取 len 字节（时间寄存器为 BCD 编码）。
+ * handle：驱动句柄；reg：起始寄存器；data：输出缓冲；len：长度。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；I2C 错误透传。
+ */
 int ds3231_read(ds3231_handle_t *handle, uint8_t reg, uint8_t *data, size_t len)
 {
     if (handle == NULL || data == NULL || !handle->initialized || len == 0U) {
@@ -58,6 +83,11 @@ int ds3231_read(ds3231_handle_t *handle, uint8_t reg, uint8_t *data, size_t len)
     return hal_i2c_dev_read_reg(&handle->i2c, reg, data, len);
 }
 
+/*
+ * 向指定寄存器连续写入 len 字节。
+ * handle：驱动句柄；reg：起始寄存器；data：待写数据；len：长度。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；I2C 错误透传。
+ */
 int ds3231_write(ds3231_handle_t *handle, uint8_t reg, const uint8_t *data, size_t len)
 {
     if (handle == NULL || data == NULL || !handle->initialized || len == 0U) {
@@ -66,6 +96,13 @@ int ds3231_write(ds3231_handle_t *handle, uint8_t reg, const uint8_t *data, size
     return hal_i2c_dev_write_reg(&handle->i2c, reg, data, len);
 }
 
+/*
+ * 设置时间：校验字段范围（2000~2199）后转 BCD，从秒寄存器起写 7 字节；
+ * 写入前清除 CONTROL 的 EOSC 位保证电池供电时振荡器继续运行，
+ * 写入后清除 STATUS 的 OSF 停振标志。年份 ≥2100 时置月寄存器世纪位。
+ * handle：驱动句柄；time：待设置的时间。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；写时间失败 HAL_IO_ERROR。
+ */
 int ds3231_set_time(ds3231_handle_t *handle, const ds3231_time_t *time)
 {
     uint8_t buf[7];
@@ -114,6 +151,12 @@ int ds3231_set_time(ds3231_handle_t *handle, const ds3231_time_t *time)
     return HAL_OK;
 }
 
+/*
+ * 读取时间：从秒寄存器起读 7 字节并做 BCD 解码；兼容 12 小时制
+ * （bit5=PM，12AM 记为 0 点）与 24 小时制；世纪位为 1 时年份加 100。
+ * handle：驱动句柄；time：输出时间。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR。
+ */
 int ds3231_get_time(ds3231_handle_t *handle, ds3231_time_t *time)
 {
     uint8_t buf[7];
@@ -156,6 +199,12 @@ int ds3231_get_time(ds3231_handle_t *handle, ds3231_time_t *time)
     return HAL_OK;
 }
 
+/*
+ * 读取片上温度传感器：若 STATUS.BSY=1 说明正在转换，先等待 200ms；
+ * 再读 TEMP_MSB/LSB，整数部分为 MSB 有符号值，小数部分取 LSB 高 2 位 * 0.25℃。
+ * handle：驱动句柄；celsius：输出温度（℃）。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR。
+ */
 int ds3231_get_temperature(ds3231_handle_t *handle, float *celsius)
 {
     uint8_t reg[2];
@@ -181,6 +230,12 @@ int ds3231_get_temperature(ds3231_handle_t *handle, float *celsius)
     return HAL_OK;
 }
 
+/*
+ * 配置方波输出：先清 CONTROL 的 RS2/RS1/BBSQW，再按 freq 置频率位；
+ * freq 为 DS3231_SQW_DISABLE 时关闭输出，否则同时置 BBSQW 保证电池供电也输出。
+ * handle：驱动句柄；freq：频率编码。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR。
+ */
 int ds3231_set_square_wave(ds3231_handle_t *handle, uint8_t freq)
 {
     uint8_t control = 0U;
@@ -210,6 +265,12 @@ int ds3231_set_square_wave(ds3231_handle_t *handle, uint8_t freq)
     return HAL_OK;
 }
 
+/*
+ * 检查并清除 OSF 停振标志：*was_stopped 输出调用前是否已停振，
+ * 若置位则写回清除，提示调用方时间可能不可信。
+ * handle：驱动句柄；was_stopped：输出 1 表示曾停振，0 表示正常。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR。
+ */
 int ds3231_clear_oscillator_flag(ds3231_handle_t *handle, uint8_t *was_stopped)
 {
     uint8_t status = 0U;

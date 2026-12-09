@@ -6,11 +6,13 @@
 #define WS2812B_SPI_BYTES_PER_LED   9U
 #define WS2812B_RESET_DELAY_US      60U
 
+/* 返回像素缓冲所需字节数（每灯 3 字节 GRB）。 */
 uint32_t ws2812b_pixel_buffer_size(uint16_t led_count)
 {
     return (uint32_t)led_count * WS2812B_BYTES_PER_LED;
 }
 
+/* 返回 SPI 编码缓冲所需字节数（每个数据字节展开为 3 字节码流）。 */
 uint32_t ws2812b_encoded_buffer_size(uint16_t led_count)
 {
     return (uint32_t)led_count * WS2812B_SPI_BYTES_PER_LED;
@@ -37,6 +39,12 @@ static void ws2812b_encode_byte(uint8_t value, uint8_t *out)
     out[2] = (uint8_t)(bits & 0xFFU);
 }
 
+/* 初始化 WS2812B 驱动（SPI 编码方式驱动）。
+ * spi：SPI 设备；cs：片选（0 由 SPI 外设管理）；led_count：灯珠数；
+ * pixels：像素缓冲（led_count*3 字节）；encoded：编码缓冲（led_count*9 字节）。
+ * 建议 SPI 速率 2.4MHz（每位 LED 码占 3 个 SPI 位，约 1.25us）；初始化后清空像素。
+ * 返回 HAL_INVALID_PARAM/HAL_IO_ERROR/HAL_OK。
+ */
 int ws2812b_init(ws2812b_handle_t *handle, hal_spi_t *spi, uint16_t cs,
                  uint16_t led_count, uint8_t *pixels, uint8_t *encoded)
 {
@@ -68,6 +76,7 @@ int ws2812b_init(ws2812b_handle_t *handle, hal_spi_t *spi, uint16_t cs,
     return HAL_OK;
 }
 
+/* 反初始化：清除初始化标志并解除缓冲指针。 */
 int ws2812b_deinit(ws2812b_handle_t *handle)
 {
     if (handle == NULL) {
@@ -79,6 +88,9 @@ int ws2812b_deinit(ws2812b_handle_t *handle)
     return HAL_OK;
 }
 
+/* 设置单个灯珠颜色（写入像素缓冲，调用 show 后才输出）。
+ * 缓冲内按 GRB 顺序存放；index 越界返回 HAL_INVALID_PARAM。
+ */
 int ws2812b_set_pixel(ws2812b_handle_t *handle, uint16_t index,
                       uint8_t red, uint8_t green, uint8_t blue)
 {
@@ -95,6 +107,7 @@ int ws2812b_set_pixel(ws2812b_handle_t *handle, uint16_t index,
     return HAL_OK;
 }
 
+/* 将所有灯珠设为同一颜色（逐灯写入像素缓冲）。 */
 int ws2812b_set_all(ws2812b_handle_t *handle, uint8_t red, uint8_t green, uint8_t blue)
 {
     uint16_t i;
@@ -112,6 +125,7 @@ int ws2812b_set_all(ws2812b_handle_t *handle, uint8_t red, uint8_t green, uint8_
     return HAL_OK;
 }
 
+/* 清空像素缓冲（全部置 0，即全灭），不会立即输出到灯带。 */
 int ws2812b_clear(ws2812b_handle_t *handle)
 {
     if (handle == NULL || handle->pixels == NULL) {
@@ -123,6 +137,11 @@ int ws2812b_clear(ws2812b_handle_t *handle)
     return HAL_OK;
 }
 
+/* 将像素缓冲编码为 SPI 码流并整条发送。
+ * 编码规则：1 位用 3 个 SPI 位表示（数据位 1 -> 110，0 -> 100），
+ * 因此每字节展开为 3 字节；发送后拉低 >50us 作为锁存复位。
+ * 返回 HAL_INVALID_PARAM 或 SPI 错误码。
+ */
 int ws2812b_show(ws2812b_handle_t *handle)
 {
     uint16_t led;

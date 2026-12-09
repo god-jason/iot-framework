@@ -15,6 +15,9 @@
 #define STM32_RCC_APB2ENR_IOPCEN   (1UL << 4)
 #define STM32_RCC_APB2ENR_IOPDEN   (1UL << 5)
 
+/* 由 HAL 引脚编码解析端口指针，并按需开启 APB2 上的 GPIO 时钟。
+ * 端口 0..3 对应 PA..PD；越界返回 NULL。
+ * 时钟在此懒使能，不给未用端口增加功耗。 */
 static GPIO_TypeDef *stm32_gpio_port(uint16_t pin)
 {
     switch (HAL_PIN_GET_PORT(pin)) {
@@ -62,6 +65,11 @@ static uint32_t stm32_gpio_speed(hal_gpio_speed_e speed)
     }
 }
 
+/* 初始化一个 GPIO 引脚。
+ * 参数 pin：HAL 引脚编码；config：模式/输出类型/上下拉/速度/初值。
+ * 输入：上/下拉由 ODR 配合 CNF=10 实现；输出：用 BSRR 原子写初值；
+ * 复用：CNF=10 推挽；模拟：CNF=00。
+ * 返回 HAL_OK/HAL_INVALID_PARAM；会自动开启端口时钟。 */
 int hal_gpio_init(uint16_t pin, const hal_gpio_config_t *config)
 {
     GPIO_TypeDef *port = stm32_gpio_port(pin);
@@ -109,6 +117,8 @@ int hal_gpio_init(uint16_t pin, const hal_gpio_config_t *config)
     return HAL_OK;
 }
 
+/* 将引脚恢复为浮空输入（CNF=01，MODE=00）。
+ * 返回 HAL_OK/HAL_INVALID_PARAM。 */
 int hal_gpio_deinit(uint16_t pin)
 {
     GPIO_TypeDef *port = stm32_gpio_port(pin);
@@ -121,6 +131,9 @@ int hal_gpio_deinit(uint16_t pin)
     return HAL_OK;
 }
 
+/* 设置引脚输出电平。
+ * 通过 BSRR 高/低半字实现原子置位/复位，不影响同端口其他引脚。
+ * 返回 HAL_OK/HAL_INVALID_PARAM。 */
 int hal_gpio_write(uint16_t pin, hal_gpio_level_e level)
 {
     GPIO_TypeDef *port = stm32_gpio_port(pin);
@@ -134,6 +147,8 @@ int hal_gpio_write(uint16_t pin, hal_gpio_level_e level)
     return HAL_OK;
 }
 
+/* 读取引脚输入电平（IDR 对应位）。
+ * 返回 HAL_OK/HAL_INVALID_PARAM。 */
 int hal_gpio_read(uint16_t pin, hal_gpio_level_e *level)
 {
     GPIO_TypeDef *port = stm32_gpio_port(pin);
@@ -147,6 +162,9 @@ int hal_gpio_read(uint16_t pin, hal_gpio_level_e *level)
     return HAL_OK;
 }
 
+/* 翻转引脚输出电平（异或 ODR 对应位）。
+ * 注意：非原子操作，中断/多任务并发写同端口需外部保护。
+ * 返回 HAL_OK/HAL_INVALID_PARAM。 */
 int hal_gpio_toggle(uint16_t pin)
 {
     GPIO_TypeDef *port = stm32_gpio_port(pin);
@@ -159,11 +177,13 @@ int hal_gpio_toggle(uint16_t pin)
     return HAL_OK;
 }
 
+/* 置高引脚，等价于 hal_gpio_write(HAL_GPIO_HIGH)。 */
 int hal_gpio_set(uint16_t pin)
 {
     return hal_gpio_write(pin, HAL_GPIO_HIGH);
 }
 
+/* 置低引脚，等价于 hal_gpio_write(HAL_GPIO_LOW)。 */
 int hal_gpio_reset(uint16_t pin)
 {
     return hal_gpio_write(pin, HAL_GPIO_LOW);

@@ -3,6 +3,7 @@
 #include "ros.h"
 #include "common.h"
 
+/* 发送“命令 + 3 字节地址”（大端），调用前片选需已有效。 */
 static int w25qxx_send_cmd_addr(w25qxx_handle_t *handle, uint8_t cmd, uint32_t address)
 {
     uint8_t buf[4];
@@ -14,6 +15,7 @@ static int w25qxx_send_cmd_addr(w25qxx_handle_t *handle, uint8_t cmd, uint32_t a
     return hal_spi_dev_write(&handle->spi, buf, sizeof(buf));
 }
 
+/* 发送写使能（WREN）命令；每次页编程/擦除前都必须调用。 */
 static int w25qxx_write_enable(w25qxx_handle_t *handle)
 {
     uint8_t cmd = W25QXX_CMD_WRITE_ENABLE;
@@ -21,6 +23,7 @@ static int w25qxx_write_enable(w25qxx_handle_t *handle)
     return hal_spi_dev_write_cs(&handle->spi, &cmd, 1U);
 }
 
+/* 读状态寄存器 1（含 BUSY 位与写保护位）。 */
 static int w25qxx_read_status(w25qxx_handle_t *handle, uint8_t *status)
 {
     uint8_t cmd = W25QXX_CMD_READ_STATUS1;
@@ -39,6 +42,9 @@ static int w25qxx_read_status(w25qxx_handle_t *handle, uint8_t *status)
     return HAL_OK;
 }
 
+/* 轮询状态寄存器 BUSY 位直到空闲；超时 timeout_ms 返回 HAL_TIMEOUT。
+ * 前提：驱动已初始化；返回 HAL_INVALID_PARAM/HAL_IO_ERROR/HAL_TIMEOUT/HAL_OK。
+ */
 int w25qxx_wait_busy(w25qxx_handle_t *handle, uint32_t timeout_ms)
 {
     uint32_t start;
@@ -64,6 +70,7 @@ int w25qxx_wait_busy(w25qxx_handle_t *handle, uint32_t timeout_ms)
     }
 }
 
+/* 读 JEDEC ID（0x9F）：3 字节，依次为制造商、存储类型、容量 ID。 */
 int w25qxx_read_id(w25qxx_handle_t *handle, w25qxx_id_t *id)
 {
     uint8_t cmd = W25QXX_CMD_READ_ID;
@@ -87,6 +94,12 @@ int w25qxx_read_id(w25qxx_handle_t *handle, w25qxx_id_t *id)
     return HAL_OK;
 }
 
+/* 初始化 W25Q 系列 SPI Flash（cs 为 0 时由 SPI 外设管理片选）。
+ * 流程：释放掉电（Release Power-Down）+ 等待 1ms -> 读 JEDEC ID
+ * -> 校验制造商 0xEF（Winbond）-> 容量 = 2^capacity_id 字节。
+ * 本驱动仅支持 3 字节地址，capacity_id > 0x18（>16MB）时返回 HAL_NOT_SUPPORTED。
+ * 返回 HAL_INVALID_PARAM/HAL_NOT_FOUND/HAL_NOT_SUPPORTED/HAL_IO_ERROR/HAL_OK。
+ */
 int w25qxx_init(w25qxx_handle_t *handle, hal_spi_t *spi, uint16_t cs)
 {
     uint8_t status = 0U;
@@ -140,6 +153,7 @@ int w25qxx_init(w25qxx_handle_t *handle, hal_spi_t *spi, uint16_t cs)
     return HAL_OK;
 }
 
+/* 反初始化：发送掉电命令（Deep Power-Down）并清除初始化标志。 */
 int w25qxx_deinit(w25qxx_handle_t *handle)
 {
     uint8_t cmd = W25QXX_CMD_POWER_DOWN;
@@ -154,6 +168,10 @@ int w25qxx_deinit(w25qxx_handle_t *handle)
     return HAL_OK;
 }
 
+/* 从指定地址连续读数据（READ_DATA 0x03）。
+ * 越界（address >= capacity 或 len 超出剩余空间）返回 HAL_OVERFLOW。
+ * 返回 HAL_INVALID_PARAM/HAL_OVERFLOW/HAL_IO_ERROR/HAL_OK。
+ */
 int w25qxx_read(w25qxx_handle_t *handle, uint32_t address, void *data, size_t len)
 {
     if (handle == NULL || data == NULL || len == 0U || !handle->initialized) {
@@ -173,6 +191,11 @@ int w25qxx_read(w25qxx_handle_t *handle, uint32_t address, void *data, size_t le
     return HAL_OK;
 }
 
+/* 从指定地址写入数据（页编程 0x02）。
+ * 自动按 W25QXX_PAGE_SIZE 分页：每页先 WREN 再编程，并等待编程完成
+ * （超时 W25QXX_PAGE_PROGRAM_MS）。注意写入前对应区域需已擦除。
+ * 越界返回 HAL_OVERFLOW；返回 HAL_INVALID_PARAM/HAL_OVERFLOW/HAL_TIMEOUT/HAL_IO_ERROR/HAL_OK。
+ */
 int w25qxx_write(w25qxx_handle_t *handle, uint32_t address, const void *data, size_t len)
 {
     const uint8_t *src = (const uint8_t *)data;
@@ -216,6 +239,10 @@ int w25qxx_write(w25qxx_handle_t *handle, uint32_t address, const void *data, si
     return HAL_OK;
 }
 
+/* 擦除一个扇区（4KB，命令 0x20）：地址自动向下对齐到扇区边界，
+ * 擦除前发送 WREN，擦除后等待 W25QXX_SECTOR_ERASE_MS。
+ * 返回 HAL_INVALID_PARAM/HAL_OVERFLOW/HAL_TIMEOUT/HAL_IO_ERROR/HAL_OK。
+ */
 int w25qxx_erase_sector(w25qxx_handle_t *handle, uint32_t address)
 {
     if (handle == NULL || !handle->initialized) {
@@ -240,6 +267,10 @@ int w25qxx_erase_sector(w25qxx_handle_t *handle, uint32_t address)
     return w25qxx_wait_busy(handle, W25QXX_SECTOR_ERASE_MS);
 }
 
+/* 擦除一个 64KB 块（命令 0xD8）：地址向下对齐到块边界，
+ * 擦除后等待 W25QXX_BLOCK_ERASE_MS。
+ * 返回 HAL_INVALID_PARAM/HAL_OVERFLOW/HAL_TIMEOUT/HAL_IO_ERROR/HAL_OK。
+ */
 int w25qxx_erase_block(w25qxx_handle_t *handle, uint32_t address)
 {
     if (handle == NULL || !handle->initialized) {
@@ -264,6 +295,9 @@ int w25qxx_erase_block(w25qxx_handle_t *handle, uint32_t address)
     return w25qxx_wait_busy(handle, W25QXX_BLOCK_ERASE_MS);
 }
 
+/* 整片擦除（命令 0xC7），耗时较长，等待上限 W25QXX_CHIP_ERASE_MS。
+ * 返回 HAL_INVALID_PARAM/HAL_TIMEOUT/HAL_IO_ERROR/HAL_OK。
+ */
 int w25qxx_erase_chip(w25qxx_handle_t *handle)
 {
     uint8_t cmd = W25QXX_CMD_CHIP_ERASE;

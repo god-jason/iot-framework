@@ -13,12 +13,14 @@ typedef struct {
     int erase_calls;
 } flash_sim_t;
 
+/* 模拟初始化：整片填 0xFF。 */
 static int sim_init(void *ctx)
 {
     memset(((flash_sim_t *)ctx)->mem, 0xFF, 64U);
     return 0;
 }
 
+/* 模拟读：越界返回 -1，否则拷贝数据。 */
 static int sim_read(void *ctx, uint32_t addr, void *data, uint32_t len)
 {
     flash_sim_t *s = (flash_sim_t *)ctx;
@@ -29,6 +31,7 @@ static int sim_read(void *ctx, uint32_t addr, void *data, uint32_t len)
     return 0;
 }
 
+/* 模拟写：越界返回 -1，否则覆盖目标区。 */
 static int sim_write(void *ctx, uint32_t addr, const void *data, uint32_t len)
 {
     flash_sim_t *s = (flash_sim_t *)ctx;
@@ -39,6 +42,7 @@ static int sim_write(void *ctx, uint32_t addr, const void *data, uint32_t len)
     return 0;
 }
 
+/* 模拟擦除：填 0xFF 并累计次数，供分发断言。 */
 static int sim_erase(void *ctx, uint32_t addr, uint32_t len)
 {
     flash_sim_t *s = (flash_sim_t *)ctx;
@@ -50,6 +54,13 @@ static int sim_erase(void *ctx, uint32_t addr, uint32_t len)
     return 0;
 }
 
+/*
+ * 存储注册表与 KV 用例。
+ * 覆盖：后端注册/注销、读写擦除分发、越界与未实现回调、KV 各类型存取、
+ *       类型不匹配、覆盖写、删除、clear/commit。
+ * 关键断言：未注册或回调缺失返回 -1；KV 类型不匹配与键不存在均失败；
+ *           覆盖写读到最新值，删除后读取失败。
+ */
 void ut_storage(void)
 {
     flash_sim_t flash;

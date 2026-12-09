@@ -3,6 +3,11 @@
 #include "ros.h"
 #include "common.h"
 
+/*
+ * 把模式枚举映射为 BH1750 操作码（连续/单次、高/低分辨率）。
+ * mode：模式枚举；未知模式回退为连续高分辨率（0x10）。
+ * 返回对应操作码。
+ */
 static uint8_t bh1750_mode_command(bh1750_mode_e mode)
 {
     switch (mode) {
@@ -23,6 +28,12 @@ static uint8_t bh1750_mode_command(bh1750_mode_e mode)
     }
 }
 
+/*
+ * 初始化 BH1750 光照传感器（I2C 地址默认 0x23，ADDR 接高为 0x5C）。
+ * 流程：探测器件 → 上电 0x01 → 设置连续高分辨率模式 0x10 → 等待首次转换 180ms。
+ * handle：驱动句柄；i2c：已初始化的 I2C 总线；address：器件地址，0 用默认值。
+ * 返回 HAL_OK；参数非法 HAL_INVALID_PARAM；无应答 HAL_NOT_FOUND；I2C 失败 HAL_IO_ERROR。
+ */
 int bh1750_init(bh1750_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
 {
     uint8_t cmd;
@@ -58,6 +69,10 @@ int bh1750_init(bh1750_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     return HAL_OK;
 }
 
+/*
+ * 反初始化 BH1750：发送掉电命令 0x00（写失败忽略），再解除绑定。
+ * handle：驱动句柄。返回 HAL_OK；handle 为空返回 HAL_INVALID_PARAM。
+ */
 int bh1750_deinit(bh1750_handle_t *handle)
 {
     uint8_t cmd = BH1750_CMD_POWER_DOWN;
@@ -73,6 +88,11 @@ int bh1750_deinit(bh1750_handle_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 切换测量模式并等待一次转换完成（180ms）。
+ * handle：驱动句柄；mode：目标模式。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR。
+ */
 int bh1750_set_mode(bh1750_handle_t *handle, bh1750_mode_e mode)
 {
     uint8_t cmd;
@@ -90,6 +110,12 @@ int bh1750_set_mode(bh1750_handle_t *handle, bh1750_mode_e mode)
     return HAL_OK;
 }
 
+/*
+ * 读取原始光照码值（2 字节大端）。
+ * 单次模式（ONE_*）每次读取前需重新触发一次转换并等待。
+ * handle：驱动句柄；raw：输出原始值。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR。
+ */
 int bh1750_read_raw(bh1750_handle_t *handle, uint16_t *raw)
 {
     uint8_t d[2];
@@ -114,6 +140,11 @@ int bh1750_read_raw(bh1750_handle_t *handle, uint16_t *raw)
     return HAL_OK;
 }
 
+/*
+ * 读取光照度（单位 lx）：lux = raw / 1.2。
+ * handle：驱动句柄；lux：输出光照度。
+ * 返回 HAL_OK；lux 为空 HAL_INVALID_PARAM，其余错误透传自 bh1750_read_raw()。
+ */
 int bh1750_read(bh1750_handle_t *handle, float *lux)
 {
     uint16_t raw = 0U;

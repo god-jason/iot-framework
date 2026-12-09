@@ -43,6 +43,11 @@ typedef struct {
 
 /* ============================== 路径处理 ============================== */
 
+/*
+ * path_unsafe - 检查路径中是否含 ".." 组件
+ * 返回: 1 含越界风险，0 安全。
+ * 注意: 仅匹配独立组件 ".."（前后为 '/' 或结尾），用于防止越出挂载根目录。
+ */
 /* 路径中是否含有 ".." 组件（越界保护） */
 static int path_unsafe(const char *path)
 {
@@ -59,6 +64,14 @@ static int path_unsafe(const char *path)
     return 0;
 }
 
+/*
+ * phys_path - VFS 路径转换为宿主物理路径（<root>/<path>）
+ * 参数 @path: VFS 相对路径（可带前导 '/'）
+ *      @out:  输出缓冲区
+ *      @cap:  缓冲区容量
+ * 返回: 0 成功，-1 失败（参数非法/含 ".."/缓冲区不足）
+ * 注意: 会跳过前导 '/'，但仍要求最终结果以 s_pc.root 为前缀。
+ */
 /* VFS 路径 -> 物理路径：<root>/<path>；成功返回 0 */
 static int phys_path(const char *path, char *out, uint32_t cap)
 {
@@ -91,6 +104,10 @@ static int phys_path(const char *path, char *out, uint32_t cap)
     return 0;
 }
 
+/*
+ * path_base - 取路径最后一段文件名
+ * 返回: 指向输入字符串内部的指针；无 '/' 时返回原字符串。调用者不得释放。
+ */
 /* 取文件名（不含目录） */
 static const char *path_base(const char *path)
 {
@@ -101,24 +118,42 @@ static const char *path_base(const char *path)
 
 /* ============================== 文件操作 ============================== */
 
+/*
+ * pc_op_format - format 回调：宿主目录后端不支持格式化
+ * 返回: 恒为 FS_ERR_NOTSUP。
+ */
 static int pc_op_format(void *ctx)
 {
     (void)ctx;
     return FS_ERR_NOTSUP;               /* 目录后端无格式化概念 */
 }
 
+/*
+ * pc_op_mount - mount 回调：宿主目录无需额外动作
+ * 返回: FS_OK。
+ */
 static int pc_op_mount(void *ctx)
 {
     (void)ctx;
     return FS_OK;
 }
 
+/*
+ * pc_op_unmount - unmount 回调：宿主目录无需额外动作
+ * 返回: FS_OK。
+ */
 static int pc_op_unmount(void *ctx)
 {
     (void)ctx;
     return FS_OK;
 }
 
+/*
+ * pc_op_statfs - statfs 回调：返回粗略容量信息
+ * 参数 @out: 输出结构，不能为 NULL
+ * 返回: FS_OK / FS_ERR_INVAL
+ * 注意: 宿主目录不做块统计，total/free 均置 0，仅给出 block_size=512。
+ */
 /* 宿主目录不做块统计：给出"未知"的容量信息 */
 static int pc_op_statfs(void *ctx, fs_statfs_t *out)
 {
@@ -131,6 +166,14 @@ static int pc_op_statfs(void *ctx, fs_statfs_t *out)
     return FS_OK;
 }
 
+/*
+ * pc_op_open - open 回调：用宿主 fopen 打开/创建文件
+ * 参数 @flags: FS_O_* 组合，映射为 fopen 模式（"rb"/"wb"/"rb+"/"ab+" 等）
+ *      @fp:    输出 FILE* 指针
+ * 返回: FS_OK / FS_ERR_INVAL / FS_ERR_EXIST / FS_ERR_NOENT / FS_ERR_IO
+ * 注意: O_CREAT|O_EXCL 先 stat 判存在；"rb+" 打开失败且带 O_CREAT 时回退 "wb+"，
+ *       以模拟“不存在则创建”的语义。
+ */
 static int pc_op_open(void *ctx, const char *path, uint32_t flags, void **fp)
 {
     char phys[FS_PC_PATH_MAX];
@@ -178,6 +221,10 @@ static int pc_op_open(void *ctx, const char *path, uint32_t flags, void **fp)
     return FS_OK;
 }
 
+/*
+ * pc_op_close - close 回调：关闭 FILE*
+ * 返回: FS_OK / FS_ERR_BADF / FS_ERR_IO（fclose 失败）
+ */
 static int pc_op_close(void *ctx, void *fp)
 {
     (void)ctx;
@@ -187,6 +234,10 @@ static int pc_op_close(void *ctx, void *fp)
     return (fclose((FILE *)fp) == 0) ? FS_OK : FS_ERR_IO;
 }
 
+/*
+ * pc_op_read - read 回调：从 FILE* 读取
+ * 返回: 实际读取字节数（0 表示 EOF）或 FS_ERR_BADF。
+ */
 static int32_t pc_op_read(void *ctx, void *fp, void *buf, uint32_t size)
 {
     size_t n;
@@ -199,6 +250,11 @@ static int32_t pc_op_read(void *ctx, void *fp, void *buf, uint32_t size)
     return (int32_t)n;                   /* 0 表示读到文件尾 */
 }
 
+/*
+ * pc_op_write - write 回调：写入 FILE* 并立即 fflush
+ * 返回: 实际写入字节数或 FS_ERR_BADF。
+ * 注意: 每次写后刷写，降低掉电丢数据风险，但会牺牲吞吐。
+ */
 static int32_t pc_op_write(void *ctx, void *fp, const void *buf, uint32_t size)
 {
     size_t n;
@@ -212,6 +268,11 @@ static int32_t pc_op_write(void *ctx, void *fp, const void *buf, uint32_t size)
     return (int32_t)n;
 }
 
+/*
+ * pc_op_seek - seek 回调：fseek 定位
+ * 参数 @whence: 1=CUR，2=END，其它按 SET 处理
+ * 返回: FS_OK / FS_ERR_BADF / FS_ERR_IO
+ */
 static int pc_op_seek(void *ctx, void *fp, int32_t offset, int whence)
 {
     int w;
@@ -224,6 +285,10 @@ static int pc_op_seek(void *ctx, void *fp, int32_t offset, int whence)
     return (fseek((FILE *)fp, (long)offset, w) == 0) ? FS_OK : FS_ERR_IO;
 }
 
+/*
+ * pc_op_tell - tell 回调：读取 FILE* 当前偏移
+ * 返回: 当前偏移或 FS_ERR_BADF。
+ */
 static int32_t pc_op_tell(void *ctx, void *fp)
 {
     long pos;
@@ -236,6 +301,11 @@ static int32_t pc_op_tell(void *ctx, void *fp)
     return (int32_t)pos;
 }
 
+/*
+ * pc_op_size - size 回调：通过 seek 到末尾测量文件大小
+ * 返回: 文件字节数；失败或句柄为空返回 0。
+ * 注意: 测量后会恢复原偏移，但若恢复失败不影响返回值。
+ */
 static uint32_t pc_op_size(void *ctx, void *fp)
 {
     FILE *f;
@@ -258,6 +328,11 @@ static uint32_t pc_op_size(void *ctx, void *fp)
 
 /* ============================== 属性与目录 ============================== */
 
+/*
+ * pc_op_stat - stat 回调：查询宿主文件元信息
+ * 返回: FS_OK / FS_ERR_INVAL / FS_ERR_NOENT / FS_ERR_IO
+ * 注意: name 取物理路径的最后一段；目录/文件类型由 st_mode 判断。
+ */
 static int pc_op_stat(void *ctx, const char *path, fs_stat_t *out)
 {
     char phys[FS_PC_PATH_MAX];
@@ -280,6 +355,11 @@ static int pc_op_stat(void *ctx, const char *path, fs_stat_t *out)
     return FS_OK;
 }
 
+/*
+ * pc_op_mkdir - mkdir 回调：创建宿主目录
+ * 返回: FS_OK / FS_ERR_INVAL / FS_ERR_EXIST / FS_ERR_IO
+ * 注意: Windows 用 _mkdir，POSIX 用 mkdir(0775)。
+ */
 static int pc_op_mkdir(void *ctx, const char *path)
 {
     char phys[FS_PC_PATH_MAX];
@@ -303,6 +383,10 @@ static int pc_op_mkdir(void *ctx, const char *path)
     return FS_OK;
 }
 
+/*
+ * pc_op_rmdir - rmdir 回调：删除宿主目录
+ * 返回: FS_OK / FS_ERR_INVAL / FS_ERR_NOENT / FS_ERR_IO
+ */
 static int pc_op_rmdir(void *ctx, const char *path)
 {
     char phys[FS_PC_PATH_MAX];
@@ -326,6 +410,10 @@ static int pc_op_rmdir(void *ctx, const char *path)
     return FS_OK;
 }
 
+/*
+ * pc_op_unlink - unlink 回调：删除宿主文件
+ * 返回: FS_OK / FS_ERR_INVAL / FS_ERR_NOENT / FS_ERR_IO
+ */
 static int pc_op_unlink(void *ctx, const char *path)
 {
     char phys[FS_PC_PATH_MAX];
@@ -343,6 +431,11 @@ static int pc_op_unlink(void *ctx, const char *path)
     return FS_OK;
 }
 
+/*
+ * pc_op_rename - rename 回调：重命名宿主文件/目录
+ * 返回: FS_OK / FS_ERR_INVAL / FS_ERR_NOENT / FS_ERR_IO
+ * 注意: 两个路径都要经过 phys_path 校验，防止越界。
+ */
 static int pc_op_rename(void *ctx, const char *oldpath, const char *newpath)
 {
     char phys_old[FS_PC_PATH_MAX];
@@ -362,6 +455,13 @@ static int pc_op_rename(void *ctx, const char *oldpath, const char *newpath)
     return FS_OK;
 }
 
+/*
+ * pc_op_opendir - opendir 回调：打开宿主目录
+ * 参数 @dp: 输出动态分配的 fs_pc_dir_t
+ * 返回: FS_OK / FS_ERR_INVAL / FS_ERR_NOMEM / FS_ERR_NOENT / FS_ERR_NOTDIR
+ * 内存: fs_pc_dir_t 由 calloc 分配，由 pc_op_closedir 释放；保存物理路径用于
+ *       后续给目录项 stat。
+ */
 static int pc_op_opendir(void *ctx, const char *path, void **dp)
 {
     char phys[FS_PC_PATH_MAX];
@@ -391,6 +491,12 @@ static int pc_op_opendir(void *ctx, const char *path, void **dp)
     return FS_OK;
 }
 
+/*
+ * pc_op_readdir - readdir 回调：读取下一个目录项
+ * 返回: 0 有效条目；1 遍历结束；FS_ERR_INVAL 参数非法。
+ * 注意: 跳过 "." 与 ".."；对每个条目 stat 以获得类型和大小；snprintf 越界时
+ *       保守保留 FS_TYPE_FILE 且 size=0。
+ */
 static int pc_op_readdir(void *ctx, void *dp, fs_dirent_t *entry)
 {
     fs_pc_dir_t *d = (fs_pc_dir_t *)dp;
@@ -426,6 +532,10 @@ static int pc_op_readdir(void *ctx, void *dp, fs_dirent_t *entry)
     }
 }
 
+/*
+ * pc_op_closedir - closedir 回调：关闭并释放目录句柄
+ * 返回: FS_OK / FS_ERR_BADF
+ */
 static int pc_op_closedir(void *ctx, void *dp)
 {
     fs_pc_dir_t *d = (fs_pc_dir_t *)dp;
@@ -466,6 +576,12 @@ static const fs_ops_t s_pc_ops = {
 
 /* ============================== 挂载 / 卸载 ============================== */
 
+/*
+ * fs_pc_init - 把宿主目录挂载到 VFS
+ * 参数 @cfg: 可选配置；mount/root 为空时使用 FS_PC_MOUNT / FS_PC_ROOT_DIR
+ * 返回: 0 成功，-1 失败（长度非法或 fs_mount 失败）
+ * 注意: 幂等；会去掉 root 末尾多余的 '/'（根 "/" 除外）。
+ */
 int fs_pc_init(const fs_pc_cfg_t *cfg)
 {
     const char *mount;
@@ -508,6 +624,10 @@ int fs_pc_init(const fs_pc_cfg_t *cfg)
     return 0;
 }
 
+/*
+ * fs_pc_deinit - 卸载 PC 目录后端
+ * 说明: 未挂载时直接返回；忽略 fs_umount 的返回值。
+ */
 void fs_pc_deinit(void)
 {
     if (s_pc.mounted == 0U) {
@@ -517,11 +637,19 @@ void fs_pc_deinit(void)
     s_pc.mounted = 0U;
 }
 
+/*
+ * fs_pc_ready - 查询 PC 目录后端是否已挂载
+ * 返回: 0 已挂载，-1 未挂载。
+ */
 int fs_pc_ready(void)
 {
     return (s_pc.mounted != 0U) ? 0 : -1;
 }
 
+/*
+ * fs_pc_root - 获取物理根目录路径
+ * 返回: 指向静态 s_pc.root 的指针，调用者不得修改或释放。
+ */
 const char *fs_pc_root(void)
 {
     return s_pc.root;

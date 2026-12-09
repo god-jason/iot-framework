@@ -28,7 +28,10 @@ typedef struct {
 
 static modbus_server_default_t s_default;
 
-/* 读取配置并做取值钳制；无记录时使用字段表默认值 */
+/* 读取配置并做取值钳制；无记录时使用字段表默认值
+ * config_load 返回的配置块由 ros_mem 分配（或为 NULL），拷贝后必须释放；
+ * 这里用 cc != &local 区分“来自堆”与“本地默认值”，避免误释放栈地址。
+ * 钳制目的：配置文件可能来自旧版本或手工编辑，非法值回落默认以保证串口可用。 */
 static int default_load_config(void)
 {
     modbus_server_cfg_t local;
@@ -75,7 +78,9 @@ static int default_load_config(void)
     return 0;
 }
 
-/* 按配置打开串口并包装为字节流 */
+/* 按配置打开串口并包装为字节流
+ * 注意 cfg.uart 是 1 基串口号，而 hal_uart_config_t.id 是 0 基编号，
+ * 这里做 -1 换算；失败返回 -1，由调用方映射为 MODBUS_ERR_TRANSPORT。 */
 static int default_open_uart(void)
 {
     hal_uart_config_t hw;
@@ -102,6 +107,14 @@ static int default_open_uart(void)
     return 0;
 }
 
+/*
+ * 初始化默认单例：读配置 -> 打开 UART -> 创建绑定该 UART 的实例。
+ * 已初始化时直接返回 0（幂等，便于多处调用）。
+ * 创建后立即设置地址与帧间静默，实例创建即进入可服务状态。
+ * 返回 0 / MODBUS_ERR_PARAM（配置加载失败） / MODBUS_ERR_TRANSPORT（串口）
+ * / MODBUS_ERR_NO_MEMORY（实例分配失败，已回滚关闭串口）。
+ * 需在 config_init 之后调用；非线程安全。
+ */
 int modbus_server_default_init(void)
 {
     if (s_default.srv != NULL) {
@@ -131,6 +144,8 @@ int modbus_server_default_init(void)
     return 0;
 }
 
+/* 周期驱动一次收发；未初始化时为空操作，便于上层无条件调用
+ * 内部走 modbus_server_tick()，本函数不阻塞（收字节用 NO_WAIT）。 */
 void modbus_server_default_tick(void)
 {
     if (s_default.srv == NULL) {
@@ -139,6 +154,10 @@ void modbus_server_default_tick(void)
     (void)modbus_server_tick(s_default.srv);
 }
 
+/*
+ * 停止默认单例：先销毁实例再关闭 UART（顺序不能反，实例仍引用该流）。
+ * 可重复调用；配置保留在静态区，可直接再次 init。
+ */
 void modbus_server_default_stop(void)
 {
     if (s_default.srv != NULL) {
@@ -151,22 +170,28 @@ void modbus_server_default_stop(void)
     }
 }
 
+/* stop + 清除配置就绪标志（配置内容仍在静态区，仅标记为失效） */
 void modbus_server_default_deinit(void)
 {
     modbus_server_default_stop();
     s_default.cfg_ready = false;
 }
 
+/* 实例存在即视为运行中（init 成功后到 stop 之前） */
 bool modbus_server_default_running(void)
 {
     return s_default.srv != NULL;
 }
 
+/* 返回最近一次成功 init 加载的配置指针；未初始化返回 NULL
+ * 指针指向静态存储，调用方不得释放；deinit 后返回 NULL。 */
 const modbus_server_cfg_t *modbus_server_default_config(void)
 {
     return s_default.cfg_ready ? &s_default.cfg : NULL;
 }
 
+/* 返回默认实例指针（用于注册寄存器区间）；未初始化返回 NULL
+ * 返回的指针在 stop 之前保持有效，stop 后即失效。 */
 modbus_server_t *modbus_server_default_instance(void)
 {
     return s_default.srv;

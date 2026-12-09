@@ -9,6 +9,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+/*
+ * http_url_parse - 解析 HTTP URL 为 host/port/path
+ * 参数 @url: 以 http:// 或 https:// 开头的完整 URL
+ *      @out: 输出结构（内部先清零，port 默认 80）
+ * 返回: NET_OK / NET_ERR_PARAM（协议不支持、主机为空/超长、端口非法、路径超长）
+ * 说明: 支持 http/https 前缀（不区分大小写），端口可省略；主机后必须为 ':'
+ *       或 '/' 或结尾；路径缺省为 "/"。
+ * 注意: 仅做字符串拆分，不做 DNS 解析；https 只置标志，不负责 TLS。
+ */
 int http_url_parse(const char *url, http_url_t *out)
 {
     const char *p;

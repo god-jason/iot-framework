@@ -3,6 +3,12 @@
 #include "ros.h"
 #include "common.h"
 
+/*
+ * 读取 BMP280 出厂校准系数（0x88 起 24 字节，小端）。
+ * 依次为 T1/T2/T3 与 P1..P9，其中 T2/T3、P2..P9 为有符号 16 位。
+ * handle：驱动句柄，结果写入 handle->calib。
+ * 返回 HAL_OK；I2C 读失败 HAL_IO_ERROR。
+ */
 static int bmp280_read_calib(bmp280_handle_t *handle)
 {
     uint8_t d[BMP280_CALIB_DATA_SIZE];
@@ -73,6 +79,15 @@ static uint32_t bmp280_compensate_pressure(bmp280_handle_t *handle, int32_t adc_
     return p;
 }
 
+/*
+ * 初始化 BMP280（I2C 地址默认 0x76，SDO 接高为 0x77）。
+ * 流程：校验 CHIP_ID(0x58) → 软复位 0xB6 等待 5ms → 读校准系数并检查有效性 →
+ * 写 config(0xF5) 与 ctrl_meas(0xF4)。
+ * handle：驱动句柄；i2c：已初始化的 I2C 总线；address：器件地址，0 用默认值。
+ * 返回 HAL_OK；参数非法或校准数据无效 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR；
+ * 器件 ID 不符 HAL_NOT_FOUND。
+ * 前置条件：i2c 总线已完成 HAL 层初始化。
+ */
 int bmp280_init(bmp280_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
 {
     uint8_t chip_id = 0U;
@@ -123,6 +138,10 @@ int bmp280_init(bmp280_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     return HAL_OK;
 }
 
+/*
+ * 反初始化 BMP280：写 ctrl_meas 进入 sleep 模式（失败忽略），再解除绑定。
+ * handle：驱动句柄。返回 HAL_OK；handle 为空返回 HAL_INVALID_PARAM。
+ */
 int bmp280_deinit(bmp280_handle_t *handle)
 {
     uint8_t value = BMP280_MODE_SLEEP;
@@ -138,6 +157,11 @@ int bmp280_deinit(bmp280_handle_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 读取芯片 ID 寄存器（0xD0），BMP280 固定为 0x58。
+ * handle：驱动句柄；chip_id：输出 ID。
+ * 返回 HAL_OK；参数非法或未绑定 I2C HAL_INVALID_PARAM；I2C 错误透传。
+ */
 int bmp280_get_chip_id(bmp280_handle_t *handle, uint8_t *chip_id)
 {
     if (handle == NULL || chip_id == NULL || handle->i2c.handle == NULL) {
@@ -146,6 +170,12 @@ int bmp280_get_chip_id(bmp280_handle_t *handle, uint8_t *chip_id)
     return hal_i2c_dev_read_reg(&handle->i2c, BMP280_REG_CHIP_ID, chip_id, 1U);
 }
 
+/*
+ * 读取压力和温度的 20 位原始 ADC 值。
+ * 数据寄存器 0xF7 起 6 字节：压力(3) + 温度(3)，均为 20 位左对齐。
+ * handle：驱动句柄；raw_temperature/raw_pressure：输出指针，可任一为 NULL。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR。
+ */
 int bmp280_read_raw(bmp280_handle_t *handle, int32_t *raw_temperature,
                     int32_t *raw_pressure)
 {
@@ -173,6 +203,13 @@ int bmp280_read_raw(bmp280_handle_t *handle, int32_t *raw_temperature,
     return HAL_OK;
 }
 
+/*
+ * 读取并补偿温度与气压。
+ * 温度先算以得到 t_fine；温度输出 = temp01 / 100 ℃，气压输出 Pa。
+ * 压力补偿失败（返回 0）时返回 HAL_ERROR。
+ * handle：驱动句柄；data：输出结构体。
+ * 返回 HAL_OK；data 为空 HAL_INVALID_PARAM；其它错误透传。
+ */
 int bmp280_read(bmp280_handle_t *handle, bmp280_data_t *data)
 {
     int32_t adc_p = 0;

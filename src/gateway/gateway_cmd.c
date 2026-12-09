@@ -21,6 +21,13 @@
 #include <stdio.h>
 
 /* 定点格式化（不依赖 printf 的 %f：newlib-nano 下 %f 不可用） */
+/*
+ * 把浮点值格式化为 3 位小数的定点文本（四舍五入，负数带符号）。
+ * 输出形如 "-1.234"，写入 out（容量 cap，str_printf 保证 NUL 结尾）。
+ * 为什么不用 %f：newlib-nano 默认未启用浮点 printf。
+ * 边界：先放大 1000 倍再取整，避免直接截断产生末位偏差；
+ *       ip==0 且为负（如 -0.5）时必须显式补 '-'，否则符号会丢失。
+ */
 static void fmt_value(float value, char *out, uint32_t cap)
 {
     double scaled = (double)value * 1000.0;
@@ -38,6 +45,10 @@ static void fmt_value(float value, char *out, uint32_t cap)
     }
 }
 
+/*
+ * 从 var_t 中提取数值（VAR_INT32 / VAR_FLOAT32）。
+ * 其它类型或空指针返回 0.0f：仅用于展示，不报错。
+ */
 static float value_as_float(const value_t *v)
 {
     if (v == NULL) {
@@ -52,6 +63,11 @@ static float value_as_float(const value_t *v)
     return 0.0f;
 }
 
+/*
+ * 打印设备值表，每行 "key 值 质量 ts [*]"（* 表示 dirty）。
+ * 质量数组 q[] 与 VALUE_Q_* 枚举顺序一一对应，越界值回退为 "?"。
+ * 值表为空时输出 "no values"，便于区分“无属性”与“属性全被过滤”。
+ */
 static void print_values(cmd_ctx_t *ctx, const gateway_dev_t *dev)
 {
     map_iter_t it;
@@ -80,6 +96,10 @@ static void print_values(cmd_ctx_t *ctx, const gateway_dev_t *dev)
 }
 
 /* 遍历主站/设备，打印匹配的设备 */
+/*
+ * dev_id 非空时只打印 id 完全匹配的设备；输出顺序与挂载顺序一致。
+ * 返回 void，供 dump/poll 子命令复用（只读，不加锁）。
+ */
 static void print_devs(cmd_ctx_t *ctx, const char *dev_id)
 {
     uint32_t i;
@@ -112,6 +132,13 @@ static void print_devs(cmd_ctx_t *ctx, const char *dev_id)
     }
 }
 
+/*
+ * gw 命令入口：解析子命令并分派。
+ * 返回：0 成功 / -1 失败（命令框架据此设置返回码）。
+ * 参数 args：子命令之后的部分，最多解析 4 个 token（abuf 128 字节，栈上）。
+ * 注意：str_icmp 返回 true 表示“相等”，故子命令为空时默认执行 status。
+ * 内存：buf[768] 用于 status 输出，位于栈上，不做动态分配。
+ */
 static int gateway_cmd_handler(cmd_ctx_t *ctx, const char *args)
 {
     char abuf[128];
@@ -196,6 +223,11 @@ static const cmd_t s_gateway_def = {
     gateway_cmd_handler, NULL, NULL, NULL, NULL
 };
 
+/*
+ * 注册 "gw" 调试命令。
+ * 返回：0 成功 / -1 注册失败。
+ * 用函数内静态 ready 保证只注册一次（幂等），避免重复注册导致命令表冲突。
+ */
 int gateway_cmd_register(void)
 {
     static bool ready;

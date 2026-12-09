@@ -3,6 +3,11 @@
 #include "ros.h"
 #include "common.h"
 
+/*
+ * 读取 16 位寄存器（大端：高字节在前）。
+ * handle：驱动句柄；reg：寄存器地址；value：输出值。
+ * 返回 HAL_OK；I2C 读失败 HAL_IO_ERROR。
+ */
 static int ina219_read_reg16(ina219_handle_t *handle, uint8_t reg, uint16_t *value)
 {
     uint8_t d[2];
@@ -14,6 +19,11 @@ static int ina219_read_reg16(ina219_handle_t *handle, uint8_t reg, uint16_t *val
     return HAL_OK;
 }
 
+/*
+ * 写 16 位寄存器（大端）。
+ * handle：驱动句柄；reg：寄存器地址；value：待写值。
+ * 返回 HAL_OK；I2C 写失败透传 HAL_IO_ERROR。
+ */
 static int ina219_write_reg16(ina219_handle_t *handle, uint8_t reg, uint16_t value)
 {
     uint8_t d[2];
@@ -23,6 +33,17 @@ static int ina219_write_reg16(ina219_handle_t *handle, uint8_t reg, uint16_t val
     return hal_i2c_dev_write_reg(&handle->i2c, reg, d, sizeof(d));
 }
 
+/*
+ * 初始化 INA219 电流/功率监测器（I2C 地址默认 0x40，可 0x40~0x4F）。
+ * current_lsb = max_current_a / 32768，power_lsb = 20 * current_lsb；
+ * 配置为 16V 总线、320mV 分流、12 位连续转换；
+ * 校准值 CAL = 0.04096 / (current_lsb * shunt_ohm)，限制在 1~65535。
+ * handle：驱动句柄；i2c：已初始化的 I2C 总线；address：器件地址，0 用默认值；
+ * shunt_ohm：分流电阻（欧姆）；max_current_a：满量程电流（A）。
+ * 返回 HAL_OK；参数非法 HAL_INVALID_PARAM；无应答 HAL_NOT_FOUND；
+ * 配置/校准写失败 HAL_IO_ERROR。
+ * 前置条件：i2c 总线已完成 HAL 层初始化。
+ */
 int ina219_init(ina219_handle_t *handle, hal_i2c_t *i2c, uint16_t address,
                 float shunt_ohm, float max_current_a)
 {
@@ -69,6 +90,10 @@ int ina219_init(ina219_handle_t *handle, hal_i2c_t *i2c, uint16_t address,
     return HAL_OK;
 }
 
+/*
+ * 反初始化 INA219：清除初始化标志并解除 I2C 绑定。
+ * handle：驱动句柄。返回 HAL_OK；handle 为空 HAL_INVALID_PARAM。
+ */
 int ina219_deinit(ina219_handle_t *handle)
 {
     if (handle == NULL) {
@@ -79,6 +104,12 @@ int ina219_deinit(ina219_handle_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 读取总线电压（V）：寄存器 bit15:3 有效，LSB 为 4mV，
+ * 因此 voltage = (raw & 0xFFF8) * 4mV / 8。
+ * handle：驱动句柄；voltage：输出电压。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR。
+ */
 int ina219_read_bus_voltage(ina219_handle_t *handle, float *voltage)
 {
     uint16_t raw = 0U;
@@ -95,6 +126,11 @@ int ina219_read_bus_voltage(ina219_handle_t *handle, float *voltage)
     return HAL_OK;
 }
 
+/*
+ * 读取电流（A）：寄存器为有符号 16 位，current = raw * current_lsb。
+ * handle：驱动句柄；current：输出电流。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR。
+ */
 int ina219_read_current(ina219_handle_t *handle, float *current)
 {
     uint16_t raw = 0U;
@@ -109,6 +145,11 @@ int ina219_read_current(ina219_handle_t *handle, float *current)
     return HAL_OK;
 }
 
+/*
+ * 读取功率（W）：power = raw * power_lsb_w（power_lsb = 20 * current_lsb）。
+ * handle：驱动句柄；power：输出功率。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR。
+ */
 int ina219_read_power(ina219_handle_t *handle, float *power)
 {
     uint16_t raw = 0U;
@@ -123,6 +164,11 @@ int ina219_read_power(ina219_handle_t *handle, float *power)
     return HAL_OK;
 }
 
+/*
+ * 一次性读取总线电压、电流与功率，任一失败即返回。
+ * handle：驱动句柄；data：输出结构体。
+ * 返回 HAL_OK；data 为空 HAL_INVALID_PARAM；其余错误透传。
+ */
 int ina219_read(ina219_handle_t *handle, ina219_data_t *data)
 {
     int ret;

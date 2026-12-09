@@ -63,6 +63,10 @@ static void stm32_uart_rx_arm(UART_HandleTypeDef *huart, uint8_t id)
     (void)HAL_UART_Receive_IT(huart, &s_rx_byte[id], 1U);
 }
 
+/*
+ * 通道编号 -> NVIC 中断号。
+ * 返回：对应 IRQn；id 越界时兜底返回 USART6_IRQn（调用方应先校验编号）。
+ */
 static IRQn_Type stm32_uart_irqn(uint8_t id)
 {
     switch (id) {
@@ -75,6 +79,11 @@ static IRQn_Type stm32_uart_irqn(uint8_t id)
     }
 }
 
+/*
+ * 使能某路 UART 的 NVIC 中断。
+ * 说明：抢占优先级固定为 5、子优先级 0；更高优先级的临界区会屏蔽 UART
+ *       接收中断，需保证环形缓冲足够深。
+ */
 static void stm32_uart_irq_enable(uint8_t id)
 {
     IRQn_Type irqn = stm32_uart_irqn(id);
@@ -116,6 +125,12 @@ static USART_TypeDef *const s_uart_inst[STM32_UART_COUNT] = {
 #endif
 };
 
+/*
+ * 取指定编号的静态 UART 句柄并填好 Instance。
+ * 参数：instance 0..5 依次对应 USART1..USART6。
+ * 返回：句柄指针；编号越界或芯片无该外设时返回 NULL。
+ * 注意：每次调用都 memset 句柄，会丢弃此前的配置与回调状态。
+ */
 static UART_HandleTypeDef *stm32_uart_instance(uint8_t instance)
 {
     UART_HandleTypeDef *huart;
@@ -129,6 +144,7 @@ static UART_HandleTypeDef *stm32_uart_instance(uint8_t instance)
     return huart;
 }
 
+/* 把公共模式的 TX/RX 组合映射为 Cube 的 UART_MODE_x；未知值按 TX_RX 处理。 */
 static uint32_t stm32_uart_mode(hal_uart_mode_e mode)
 {
     switch (mode) {
@@ -142,6 +158,15 @@ static uint32_t stm32_uart_mode(hal_uart_mode_e mode)
     }
 }
 
+/*
+ * 初始化指定编号的 UART。
+ * 参数：config - id/波特率/字长/停止位/校验/流控/模式/过采样。
+ * 返回：HAL_OK；参数非法（含 id 越界）HAL_INVALID_PARAM；7 位字长
+ *       HAL_NOT_SUPPORTED；已初始化 HAL_ALREADY_INIT；Cube 失败 HAL_ERROR。
+ * 前提：对应 USARTx 时钟与 GPIO 复用已由板级 MspInit 完成。
+ * 说明：成功后立即启动 1 字节中断接收并开 NVIC，环形缓冲由中断填充，
+ *       任务侧通过 hal_uart_receive() 取数据。
+ */
 int hal_uart_init(hal_uart_t *handle,
                              const hal_uart_config_t *config)
 {
@@ -219,6 +244,11 @@ int hal_uart_init(hal_uart_t *handle,
     return HAL_OK;
 }
 
+/*
+ * 反初始化 UART：关 NVIC、中止接收、清空环形缓冲后反初始化外设。
+ * 返回：HAL_OK；handle 为 NULL 返回 HAL_INVALID_PARAM。
+ * 说明：不释放 GPIO 复用与时钟；状态置 RESET，可再次 init。
+ */
 int hal_uart_deinit(hal_uart_t *handle)
 {
     UART_HandleTypeDef *huart;
@@ -245,6 +275,13 @@ int hal_uart_deinit(hal_uart_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 轮询方式发送（阻塞到发送完成或超时）。
+ * 返回：HAL_OK；参数非法 HAL_INVALID_PARAM；未初始化 HAL_NOT_READY；
+ *       同一路已有发送在途时 HAL_BUSY；Cube 状态经 ros_cube_status() 转换。
+ * 说明：Cube 的轮询发送共用句柄里的发送指针/计数，故用 s_tx_busy 拒绝并发，
+ *       避免两个上下文互相覆盖、从错误地址继续发送；发送过程本身不关中断。
+ */
 int hal_uart_transmit(hal_uart_t *handle, const uint8_t *data,
                                  size_t length, uint32_t timeout)
 {
@@ -297,6 +334,13 @@ int hal_uart_transmit(hal_uart_t *handle, const uint8_t *data,
     return ros_cube_status(status);
 }
 
+/*
+ * 从接收环形缓冲取数据（轮询，不直接读寄存器）。
+ * 参数：timeout - 等首字节的毫秒数，HAL_TIMEOUT_FOREVER 表示一直等。
+ * 返回：实际读到的字节数（可能小于 length）；超时且未取到数据时返回 0。
+ * 说明：一旦取到至少 1 字节且缓冲暂时为空就立即返回，不再等后续字节，
+ *       便于上层按“有多少取多少”的方式解析不定长帧。
+ */
 int hal_uart_receive(hal_uart_t *handle, uint8_t *data,
                                 size_t length, uint32_t timeout)
 {
@@ -348,6 +392,12 @@ int hal_uart_receive(hal_uart_t *handle, uint8_t *data,
     return (int)got;
 }
 
+/*
+ * 中断方式发送（非阻塞）。
+ * 返回：HAL_OK 并置 BUSY_TX；参数非法 HAL_INVALID_PARAM；未初始化
+ *       HAL_NOT_READY；Cube 忙/错误经 ros_cube_status() 转换。
+ * 注意：data 缓冲须在 TX_COMPLETE 回调前保持有效，不能是局部临时缓冲。
+ */
 int hal_uart_transmit_it(hal_uart_t *handle,
                                     const uint8_t *data, size_t length)
 {
@@ -374,6 +424,12 @@ int hal_uart_transmit_it(hal_uart_t *handle,
     return ros_cube_status(status);
 }
 
+/*
+ * 中断方式接收（非阻塞），收满 length 字节后触发 RX_COMPLETE 回调。
+ * 返回：HAL_OK 并置 BUSY_RX；参数非法/未初始化/Cube 转换后的状态码。
+ * 注意：同一句柄不能同时使用本函数与内部 1 字节环形缓冲接收，
+ *       二者都占用句柄的接收状态机；data 缓冲须在回调前保持有效。
+ */
 int hal_uart_receive_it(hal_uart_t *handle, uint8_t *data,
                                    size_t length)
 {
@@ -400,6 +456,12 @@ int hal_uart_receive_it(hal_uart_t *handle, uint8_t *data,
     return ros_cube_status(status);
 }
 
+/*
+ * DMA 方式发送（非阻塞）。
+ * 返回：HAL_OK 并置 BUSY_TX；参数非法/未初始化/Cube 转换后的状态码。
+ * 前提：DMA 通道与中断已由板级 Cube MspInit 配置。
+ * 注意：data 须位于 DMA 可访问的 RAM 且在完成回调前保持有效。
+ */
 int hal_uart_transmit_dma(hal_uart_t *handle,
                                      const uint8_t *data, size_t length)
 {
@@ -426,6 +488,11 @@ int hal_uart_transmit_dma(hal_uart_t *handle,
     return ros_cube_status(status);
 }
 
+/*
+ * DMA 方式接收（非阻塞），收满 length 字节后触发 RX_COMPLETE 回调。
+ * 返回：HAL_OK 并置 BUSY_RX；参数非法/未初始化/Cube 转换后的状态码。
+ * 注意：data 缓冲须在回调前保持有效；F4 无 D-Cache，无需额外维护一致性。
+ */
 int hal_uart_receive_dma(hal_uart_t *handle, uint8_t *data,
                                     size_t length)
 {
@@ -452,6 +519,11 @@ int hal_uart_receive_dma(hal_uart_t *handle, uint8_t *data,
     return ros_cube_status(status);
 }
 
+/*
+ * 空闲中断接收：本平台不支持。
+ * 返回：恒为 HAL_NOT_SUPPORTED（F4 Cube HAL 没有 ReceiveToIdle 接口）。
+ * 说明：参数仅为统一接口保留，全部忽略。
+ */
 int hal_uart_receive_to_idle(hal_uart_t *handle,
                                         uint8_t *data, size_t length,
                                         hal_transfer_mode_e mode)
@@ -464,6 +536,10 @@ int hal_uart_receive_to_idle(hal_uart_t *handle,
     return HAL_NOT_SUPPORTED;
 }
 
+/*
+ * 查询中断/DMA 接收已完成的字节数（RxXferSize - RxXferCount）。
+ * 返回：已收字节数；句柄无效或当前不在接收态返回 0。
+ */
 size_t hal_uart_get_rx_count(hal_uart_t *handle)
 {
     UART_HandleTypeDef *huart;
@@ -478,6 +554,10 @@ size_t hal_uart_get_rx_count(hal_uart_t *handle)
     return 0U;
 }
 
+/*
+ * 中止中断/DMA 发送，状态回到 READY。
+ * 返回：HAL_NOT_READY（句柄为空或未初始化）或 Cube 状态转换值。
+ */
 int hal_uart_abort_tx(hal_uart_t *handle)
 {
     UART_HandleTypeDef *huart;
@@ -493,6 +573,11 @@ int hal_uart_abort_tx(hal_uart_t *handle)
     return ros_cube_status(HAL_UART_AbortTransmit(huart));
 }
 
+/*
+ * 中止中断/DMA 接收，状态回到 READY。
+ * 返回：HAL_NOT_READY 或 Cube 状态转换值。
+ * 注意：会关闭句柄的接收状态机，若仍需接收须重新调用 receive_it/receive_dma。
+ */
 int hal_uart_abort_rx(hal_uart_t *handle)
 {
     UART_HandleTypeDef *huart;
@@ -508,6 +593,7 @@ int hal_uart_abort_rx(hal_uart_t *handle)
     return ros_cube_status(HAL_UART_AbortReceive(huart));
 }
 
+/* 中止全部收发（发送与接收），状态回到 READY。返回 HAL_NOT_READY / Cube 状态。 */
 int hal_uart_abort(hal_uart_t *handle)
 {
     UART_HandleTypeDef *huart;
@@ -523,16 +609,24 @@ int hal_uart_abort(hal_uart_t *handle)
     return ros_cube_status(HAL_UART_Abort(huart));
 }
 
+/* 返回 HAL 层状态；handle 为 NULL 时按 RESET 处理。 */
 hal_state_e hal_uart_get_state(hal_uart_t *handle)
 {
     return (handle != NULL) ? handle->base.state : HAL_STATE_RESET;
 }
 
+/* 返回缓存的错误码；handle 为 NULL 时返回 HAL_INVALID_PARAM。 */
 int hal_uart_get_error(hal_uart_t *handle)
 {
     return (handle != NULL) ? handle->base.error : HAL_INVALID_PARAM;
 }
 
+/*
+ * 注册 PORT 层事件回调（发送/接收完成、错误）。
+ * 参数：callback - 回调函数，可为 NULL（仅取消回调）；user_data - 透传指针。
+ * 返回：HAL_OK；handle 为 NULL 返回 HAL_INVALID_PARAM。
+ * 说明：回调在中断上下文执行，必须短小且不可阻塞。
+ */
 int hal_uart_register_callback(hal_uart_t *handle,
                                           hal_uart_callback_t callback,
                                           void *user_data)
@@ -627,12 +721,14 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
     stm32_uart_rx_arm(huart, (uint8_t)idx);
 }
 
+/* USART1 中断入口：统一转交 Cube HAL 处理。 */
 void USART1_IRQHandler(void)
 {
     HAL_UART_IRQHandler(&s_huart[0]);
 }
 
 #ifdef USART2
+/* USART2 中断入口：统一转交 Cube HAL 处理。 */
 void USART2_IRQHandler(void)
 {
     HAL_UART_IRQHandler(&s_huart[1]);
@@ -640,6 +736,7 @@ void USART2_IRQHandler(void)
 #endif
 
 #ifdef USART3
+/* USART3 中断入口：统一转交 Cube HAL 处理。 */
 void USART3_IRQHandler(void)
 {
     HAL_UART_IRQHandler(&s_huart[2]);
@@ -647,6 +744,7 @@ void USART3_IRQHandler(void)
 #endif
 
 #ifdef UART4
+/* UART4 中断入口：统一转交 Cube HAL 处理。 */
 void UART4_IRQHandler(void)
 {
     HAL_UART_IRQHandler(&s_huart[3]);
@@ -654,6 +752,7 @@ void UART4_IRQHandler(void)
 #endif
 
 #ifdef UART5
+/* UART5 中断入口：统一转交 Cube HAL 处理。 */
 void UART5_IRQHandler(void)
 {
     HAL_UART_IRQHandler(&s_huart[4]);
@@ -661,6 +760,7 @@ void UART5_IRQHandler(void)
 #endif
 
 #ifdef USART6
+/* USART6 中断入口：统一转交 Cube HAL 处理。 */
 void USART6_IRQHandler(void)
 {
     HAL_UART_IRQHandler(&s_huart[5]);

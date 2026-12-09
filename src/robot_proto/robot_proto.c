@@ -24,6 +24,12 @@ enum {
     RP_CRC1
 };
 
+/*
+ * CRC16-CCITT-FALSE：初值 0xFFFF、多项式 0x1021、不反射、无最终异或。
+ * data 为 NULL 时直接返回初值（用于空指针防御）。
+ * 帧内校验范围为 seq..payload（不含帧头与 CRC 自身），
+ * 与标准向量 "123456789" -> 0x29B1 一致。
+ */
 uint16_t robot_crc16(const uint8_t *data, uint32_t len)
 {
     uint16_t crc = 0xFFFFU;
@@ -47,6 +53,14 @@ uint16_t robot_crc16(const uint8_t *data, uint32_t len)
     return crc;
 }
 
+/*
+ * 编码一帧到 out：
+ *   | AA 55 | seq | cmd | len_lo len_hi | payload | crc_lo crc_hi |
+ * len 与 CRC 均为小端；CRC 覆盖 seq/cmd/len/payload。
+ * 返回帧总长（6 + len + 2）；payload 超过 ROBOT_PROTO_MAX_PAYLOAD、
+ * cap 不足或参数为空返回 -1。
+ * 不检查 out 与 frame 是否重叠，调用方需保证两者不重叠。
+ */
 int robot_frame_encode(const robot_frame_t *frame, uint8_t *out, uint32_t cap)
 {
     uint32_t total;
@@ -82,6 +96,7 @@ int robot_frame_encode(const robot_frame_t *frame, uint8_t *out, uint32_t cap)
     return (int)total;
 }
 
+/* 复位解析器状态机；parser 为空时直接返回，可重复调用 */
 void robot_parser_init(robot_parser_t *parser)
 {
     if (parser == NULL) {
@@ -91,6 +106,20 @@ void robot_parser_init(robot_parser_t *parser)
     parser->state = RP_SYNC0;
 }
 
+/*
+ * 逐字节推进解析状态机：帧头 -> seq -> cmd -> len -> payload -> crc。
+ *
+ * 返回：
+ *    1 收到完整且 CRC 正确的帧（out 非空时写入）；
+ *    0 仍需继续输入；
+ *   -1 本帧失败（长度超上限或 CRC 不符），状态已复位为等待帧头。
+ *
+ * 任意阶段失败都回到 RP_SYNC0，因此噪声后能重新同步；
+ * 若 SYNC1 阶段又收到 0xAA，则保留该同步字节，避免丢失新帧头。
+ * 帧内 len 声明超过 ROBOT_PROTO_MAX_PAYLOAD 会立即失败，防止写越界。
+ * 易错点：RP_CRC1 分支在栈上构造 4 + 最大负载的校验缓冲（约 68B），
+ * 不要在极小任务栈里高频调用；校验失败时不写 out。
+ */
 int robot_parser_feed(robot_parser_t *parser, uint8_t byte, robot_frame_t *out)
 {
     if (parser == NULL) {
@@ -187,6 +216,7 @@ int robot_parser_feed(robot_parser_t *parser, uint8_t byte, robot_frame_t *out)
     return 0;
 }
 
+/* 清空命令表（ROBOT_CMD_TABLE_MAX 个槽位全部标记为未使用） */
 void robot_cmd_table_init(robot_cmd_table_t *table)
 {
     if (table == NULL) {
@@ -195,6 +225,12 @@ void robot_cmd_table_init(robot_cmd_table_t *table)
     memset(table, 0, sizeof(*table));
 }
 
+/*
+ * 注册命令处理函数：先查重（同一命令字只允许一个处理器），
+ * 再取第一个空槽写入。cmd 为 8 位命令字，fn 不能为空。
+ * 返回 0 成功；-1 表示参数非法、命令字重复或表已满。
+ * 不动态分配内存，注册数量受 ROBOT_CMD_TABLE_MAX 限制。
+ */
 int robot_cmd_register(robot_cmd_table_t *table, uint8_t cmd,
                        robot_cmd_fn fn, void *user)
 {
@@ -220,6 +256,13 @@ int robot_cmd_register(robot_cmd_table_t *table, uint8_t cmd,
     return -1;
 }
 
+/*
+ * 查找并调用命令处理函数。
+ * request 为已解析的请求帧；response 交给处理函数填写（可为 NULL）。
+ * 返回处理函数的返回值（约定 0 表示已处理）；
+ * 未注册的命令或参数为空返回 -1。
+ * 分发过程不加锁：命令表的注册应在启动阶段完成。
+ */
 int robot_cmd_dispatch(robot_cmd_table_t *table, const robot_frame_t *request,
                        robot_frame_t *response)
 {

@@ -6,6 +6,11 @@
 /* 压力转换时间，下标为 oss（0..3） */
 static const uint32_t bmp180_press_delay_ms[BMP180_OSS_COUNT] = { 5U, 8U, 14U, 26U };
 
+/*
+ * 读取 BMP180 出厂校准系数（E2PROM 0xAA 起 22 字节，11 个 16 位大端系数）。
+ * handle：驱动句柄，结果写入 handle->calib。
+ * 返回 HAL_OK；I2C 读失败 HAL_IO_ERROR。
+ */
 static int bmp180_read_calib(bmp180_handle_t *handle)
 {
     uint8_t d[BMP180_CALIB_DATA_SIZE];
@@ -30,6 +35,11 @@ static int bmp180_read_calib(bmp180_handle_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 读取未补偿温度 UT：写转换命令 0x2E，等待 5ms 后从 0xF6 读 2 字节大端。
+ * handle：驱动句柄；ut：输出 UT 原始值。
+ * 返回 HAL_OK；I2C 失败 HAL_IO_ERROR。
+ */
 static int bmp180_read_ut(bmp180_handle_t *handle, int32_t *ut)
 {
     uint8_t cmd = BMP180_CMD_TEMP;
@@ -47,6 +57,12 @@ static int bmp180_read_ut(bmp180_handle_t *handle, int32_t *ut)
     return HAL_OK;
 }
 
+/*
+ * 读取未补偿压力 UP：命令 0x34 | (oss << 6)，按 oss 查表等待转换（5/8/14/26ms），
+ * 从 0xF6 读 3 字节；结果为 19 位左对齐，需右移 (8 - oss) 得到 UP。
+ * handle：驱动句柄；up：输出 UP 原始值。
+ * 返回 HAL_OK；I2C 失败 HAL_IO_ERROR。
+ */
 static int bmp180_read_up(bmp180_handle_t *handle, int32_t *up)
 {
     uint8_t cmd = BMP180_CMD_PRESS(handle->oversampling);
@@ -136,6 +152,15 @@ static uint32_t bmp180_compensate_pressure(bmp180_handle_t *handle, int32_t up)
     return (uint32_t)p;
 }
 
+/*
+ * 初始化 BMP180（I2C 地址默认 0x77，SDO 接低为 0x76）。
+ * 流程：校验 CHIP_ID(0x55) → 软复位 0xB6 等待 5ms → 读校准系数并校验
+ * ac5/ac6/md 非零 → 置默认过采样档位。
+ * handle：驱动句柄；i2c：已初始化的 I2C 总线；address：器件地址，0 用默认值。
+ * 返回 HAL_OK；参数非法或校准数据无效 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR；
+ * 器件 ID 不符 HAL_NOT_FOUND。
+ * 前置条件：i2c 总线已完成 HAL 层初始化。
+ */
 int bmp180_init(bmp180_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
 {
     uint8_t chip_id = 0U;
@@ -177,6 +202,10 @@ int bmp180_init(bmp180_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     return HAL_OK;
 }
 
+/*
+ * 反初始化 BMP180：清除初始化标志并解除 I2C 绑定。
+ * handle：驱动句柄。返回 HAL_OK；handle 为空返回 HAL_INVALID_PARAM。
+ */
 int bmp180_deinit(bmp180_handle_t *handle)
 {
     if (handle == NULL) {
@@ -187,6 +216,11 @@ int bmp180_deinit(bmp180_handle_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 设置压力过采样档位 oss（0~3，越高精度越高、转换越慢）。
+ * handle：驱动句柄；oss：过采样档位。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM。
+ */
 int bmp180_set_oversampling(bmp180_handle_t *handle, uint8_t oss)
 {
     if (handle == NULL || !handle->initialized || oss >= BMP180_OSS_COUNT) {
@@ -196,6 +230,11 @@ int bmp180_set_oversampling(bmp180_handle_t *handle, uint8_t oss)
     return HAL_OK;
 }
 
+/*
+ * 读取芯片 ID 寄存器（0xD0），BMP180 固定为 0x55。
+ * handle：驱动句柄；chip_id：输出 ID。
+ * 返回 HAL_OK；参数非法或未绑定 I2C HAL_INVALID_PARAM；I2C 错误透传。
+ */
 int bmp180_get_chip_id(bmp180_handle_t *handle, uint8_t *chip_id)
 {
     if (handle == NULL || chip_id == NULL || handle->i2c.handle == NULL) {
@@ -204,6 +243,12 @@ int bmp180_get_chip_id(bmp180_handle_t *handle, uint8_t *chip_id)
     return hal_i2c_dev_read_reg(&handle->i2c, BMP180_REG_CHIP_ID, chip_id, 1U);
 }
 
+/*
+ * 依次读取未补偿温度 UT 与压力 UP（两者可任选一个输出为 NULL）。
+ * 注意必须先读温度，压力读取的延时较长，且调用方后续补偿依赖此顺序。
+ * handle：驱动句柄；ut/up：输出原始值。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；I2C 失败 HAL_IO_ERROR。
+ */
 int bmp180_read_raw(bmp180_handle_t *handle, int32_t *ut, int32_t *up)
 {
     int32_t raw_t = 0;
@@ -235,6 +280,13 @@ int bmp180_read_raw(bmp180_handle_t *handle, int32_t *ut, int32_t *up)
     return HAL_OK;
 }
 
+/*
+ * 读取并补偿温度与气压。
+ * 温度必须先算以得到 B5，压力补偿依赖 B5；温度输出 = temp01 / 10 ℃，气压输出 Pa。
+ * 气压超出 30000~110000Pa 视为异常并返回 HAL_ERROR。
+ * handle：驱动句柄；data：输出结构体。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM；其它错误透传。
+ */
 int bmp180_read(bmp180_handle_t *handle, bmp180_data_t *data)
 {
     int32_t ut = 0;

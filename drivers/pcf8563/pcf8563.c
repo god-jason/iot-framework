@@ -3,16 +3,22 @@
 #include "ros.h"
 #include "common.h"
 
+/* 二进制转 BCD：高 4 位为十位，低 4 位为个位。 */
 static uint8_t pcf8563_bin_to_bcd(uint8_t value)
 {
     return (uint8_t)(((value / 10U) << 4) | (value % 10U));
 }
 
+/* BCD 转二进制：十位 * 10 + 个位。 */
 static uint8_t pcf8563_bcd_to_bin(uint8_t value)
 {
     return (uint8_t)(((value >> 4) & 0x0FU) * 10U + (value & 0x0FU));
 }
 
+/* 初始化 PCF8563（I2C 默认地址 0x51，地址位受掩码限制）。
+ * 上电等待 POWER_ON_DELAY_MS 后探测器件，再清 CONTROL1 的 TEST 与 STOP 位，
+ * 使时钟正常计数。返回 HAL_INVALID_PARAM/HAL_NOT_FOUND/HAL_IO_ERROR/HAL_OK。
+ */
 int pcf8563_init(pcf8563_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
 {
     uint8_t control = 0U;
@@ -48,6 +54,9 @@ int pcf8563_init(pcf8563_handle_t *handle, hal_i2c_t *i2c, uint16_t address)
     return HAL_OK;
 }
 
+/* 反初始化：仅解除 I2C 绑定，不修改芯片运行状态。
+ * 未初始化时返回 HAL_NOT_READY。
+ */
 int pcf8563_deinit(pcf8563_handle_t *handle)
 {
     if (handle == NULL) {
@@ -61,6 +70,7 @@ int pcf8563_deinit(pcf8563_handle_t *handle)
     return HAL_OK;
 }
 
+/* 读寄存器透传接口：从 reg 起连续读 len 字节，返回 HAL 错误码。 */
 int pcf8563_read(pcf8563_handle_t *handle, uint8_t reg, uint8_t *data, size_t len)
 {
     if (handle == NULL || data == NULL || !handle->initialized || len == 0U) {
@@ -69,6 +79,7 @@ int pcf8563_read(pcf8563_handle_t *handle, uint8_t reg, uint8_t *data, size_t le
     return hal_i2c_dev_read_reg(&handle->i2c, reg, data, len);
 }
 
+/* 写寄存器透传接口：从 reg 起连续写 len 字节，返回 HAL 错误码。 */
 int pcf8563_write(pcf8563_handle_t *handle, uint8_t reg, const uint8_t *data, size_t len)
 {
     if (handle == NULL || data == NULL || !handle->initialized || len == 0U) {
@@ -77,6 +88,11 @@ int pcf8563_write(pcf8563_handle_t *handle, uint8_t reg, const uint8_t *data, si
     return hal_i2c_dev_write_reg(&handle->i2c, reg, data, len);
 }
 
+/* 设置时间：一次写入 0x02 起 7 字节（秒/分/时/日/星期/月/年，均为 BCD）。
+ * 年份支持 2000..2199，>=2100 时置月字节的世纪位；
+ * 写入前清 STOP 位以确保立即走时。参数越界返回 HAL_INVALID_PARAM。
+ * 返回 HAL_INVALID_PARAM/HAL_IO_ERROR/HAL_OK。
+ */
 int pcf8563_set_time(pcf8563_handle_t *handle, const pcf8563_time_t *time)
 {
     uint8_t buf[7];
@@ -117,6 +133,11 @@ int pcf8563_set_time(pcf8563_handle_t *handle, const pcf8563_time_t *time)
     return HAL_OK;
 }
 
+/* 读取时间：一次读 0x02 起 7 字节并做 BCD 解码；
+ * 世纪位决定年份加 100（2000..2199）。
+ * 秒寄存器 VL=1 表示曾掉电、时间可能失效，此时仍回填数据但返回 HAL_NOT_READY。
+ * 返回 HAL_INVALID_PARAM/HAL_IO_ERROR/HAL_NOT_READY/HAL_OK。
+ */
 int pcf8563_get_time(pcf8563_handle_t *handle, pcf8563_time_t *time)
 {
     uint8_t buf[7];
@@ -153,6 +174,9 @@ int pcf8563_get_time(pcf8563_handle_t *handle, pcf8563_time_t *time)
     return HAL_OK;
 }
 
+/* 设置 CLKOUT 输出：freq 为分频编码 0..3（对应 32.768k/1k/32/1Hz），
+ * freq=0xFF 表示关闭输出（FE=0）；其他值返回 HAL_INVALID_PARAM。
+ */
 int pcf8563_set_clkout(pcf8563_handle_t *handle, uint8_t freq)
 {
     uint8_t value;

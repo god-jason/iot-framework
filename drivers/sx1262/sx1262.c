@@ -3,8 +3,12 @@
 #include "sx1262_register.h"
 #include "ros.h"
 #include "common.h"
+/* 句柄有效性检查宏：空指针或未初始化时直接返回 HAL_INVALID_PARAM。 */
 #define SX126X_CHECK(h) \
     do { if ((h) == NULL || !(h)->initialized) { return (int)HAL_INVALID_PARAM; } } while (0)
+/* 等待 BUSY 引脚变为低电平（芯片空闲）；busy 未接时直接成功。
+ * 超时 h->timeout_ms 返回 HAL_TIMEOUT，引脚读取失败返回 HAL_IO_ERROR。
+ */
 static int sx1262_wait_busy(sx1262_handle_t *h)
 {
     uint32_t start = hal_tick_get();
@@ -22,6 +26,10 @@ static int sx1262_wait_busy(sx1262_handle_t *h)
     }
 }
 
+/* 发送命令：opcode + 最多 8 字节参数，单次片选内完成。
+ * 发送前需等 BUSY 变低；参数超长返回 HAL_INVALID_PARAM。
+ * 返回 HAL_OK/HAL_TIMEOUT/HAL_INVALID_PARAM/HAL_IO_ERROR。
+ */
 static int sx1262_cmd(sx1262_handle_t *h, uint8_t opcode, const uint8_t *params, size_t len)
 {
     uint8_t buf[9];
@@ -48,12 +56,15 @@ static int sx1262_rd(sx1262_handle_t *h, uint8_t opcode, uint8_t *data, size_t l
     return HAL_OK;
 }
 
+/* 清除全部中断标志（写 0xFFFF）。 */
 static int sx1262_clear_irq(sx1262_handle_t *h)
 {
     static const uint8_t all[2] = { 0xFFU, 0xFFU };
     return sx1262_cmd(h, SX126X_CLEAR_IRQ_STATUS, all, 2U);
 }
 
+/* 图像校准：按工作频段选择校准频点参数并下发 CalibrateImage，
+ * 默认 863..870MHz，实际频段需在 set_frequency 前确定。 */
 static void sx1262_calibrate_image(sx1262_handle_t *h)
 {
     uint8_t cal[2] = { 0xD7U, 0xDBU };   /* 863..870MHz 默认 */
@@ -64,6 +75,7 @@ static void sx1262_calibrate_image(sx1262_handle_t *h)
     (void)sx1262_cmd(h, SX126X_CALIBRATE_IMAGE, cal, 2U);
 }
 
+/* 将毫秒超时编码为 24 位、单位 15.625us 的计数值，饱和到 0xFFFFFF。 */
 static void sx1262_timeout_code(uint32_t ms, uint8_t out[3])
 {
     uint32_t units = ms * 64U;   /* 单位 15.625us */
@@ -71,6 +83,10 @@ static void sx1262_timeout_code(uint32_t ms, uint8_t out[3])
     out[0] = (uint8_t)(units >> 16); out[1] = (uint8_t)(units >> 8); out[2] = (uint8_t)units;
 }
 
+/* 设置射频频率：寄存器值 = freq_hz * 2^25 / 32MHz（大端 4 字节）。
+ * 有效范围按变体区分（SX1262/868MHz 与 SX1268/433MHz）。
+ * 返回 HAL_INVALID_PARAM/HAL_IO_ERROR/HAL_OK。
+ */
 int sx1262_set_frequency(sx1262_handle_t *h, uint32_t frequency_hz)
 {
     uint8_t p[4];
@@ -92,6 +108,10 @@ int sx1262_set_frequency(sx1262_handle_t *h, uint32_t frequency_hz)
     return HAL_OK;
 }
 
+/* 设置 LoRa 调制参数：扩频因子 5..12、带宽 125/250/500kHz、编码率 1..4。
+ * SF>=11 且带宽 125kHz 时自动打开 LDRO（低数据率优化）。
+ * 返回 HAL_INVALID_PARAM/HAL_IO_ERROR/HAL_OK。
+ */
 int sx1262_set_modulation(sx1262_handle_t *h, uint8_t sf, uint32_t bw_hz, uint8_t cr)
 {
     uint8_t p[4];
@@ -112,6 +132,9 @@ int sx1262_set_modulation(sx1262_handle_t *h, uint8_t sf, uint32_t bw_hz, uint8_
     return HAL_OK;
 }
 
+/* 切换芯片模式：STANDBY_RC、SLEEP（warm start）、TX（按 timeout_ms 超时）、
+ * RX 连续接收（0xFFFFFF 表示不超时）。其他模式返回 HAL_INVALID_PARAM。
+ */
 int sx1262_set_mode(sx1262_handle_t *h, sx1262_mode_e mode)
 {
     uint8_t p[3] = { 0U, 0U, 0U };
@@ -132,6 +155,12 @@ int sx1262_set_mode(sx1262_handle_t *h, sx1262_mode_e mode)
     return (int)HAL_INVALID_PARAM;
 }
 
+/* 发送一包 LoRa 数据（len 不超过 SX126X_PAYLOAD_MAX）。
+ * 流程：STDBY_RC -> WriteBuffer(offset=0) -> SetPacketParams（前导码、显式头、
+ * 长度、CRC 开）-> 清中断 -> SetTx -> 轮询 IRQ：TX_DONE 成功、TIMEOUT 超时；
+ * 软件超时为 timeout_ms + 50ms 余量。
+ * 返回 HAL_INVALID_PARAM/HAL_TIMEOUT/HAL_IO_ERROR/HAL_OK。
+ */
 int sx1262_send(sx1262_handle_t *h, const uint8_t *data, size_t len)
 {
     uint8_t p[8];
@@ -186,6 +215,11 @@ int sx1262_send(sx1262_handle_t *h, const uint8_t *data, size_t len)
     }
 }
 
+/* 非阻塞收包：先查 IRQ，TIMEOUT 返回 HAL_TIMEOUT，无 RX_DONE 返回 HAL_NOT_READY，
+ * CRC 错误返回 HAL_CRC_ERROR；随后读 RX 缓冲状态（长度 + 起始偏移），
+ * 缓冲不足返回 HAL_OVERFLOW，否则按偏移读回数据并清中断。
+ * 返回 HAL_INVALID_PARAM/HAL_NOT_READY/HAL_TIMEOUT/HAL_CRC_ERROR/HAL_OVERFLOW/HAL_IO_ERROR/HAL_OK。
+ */
 int sx1262_poll(sx1262_handle_t *h, uint8_t *data, size_t len, size_t *received)
 {
     uint8_t irq[2] = { 0U, 0U };
@@ -228,6 +262,15 @@ int sx1262_poll(sx1262_handle_t *h, uint8_t *data, size_t len, size_t *received)
     return HAL_OK;
 }
 
+/* 按指定芯片变体初始化 SX1262/SX1268（SPI 接口）。
+ * spi：SPI 设备；cs：片选（0 由 SPI 外设管理）；busy/reset：必须提供；
+ * dio1：中断引脚（可选）；variant：决定默认频段（433.92MHz 或 868MHz）。
+ * 流程：配置引脚 -> 硬复位（1ms 低/10ms 高）并等 BUSY -> 设 DC-DC 供电、
+ * DIO2 驱动射频开关、STDBY_RC、图像校准、LoRa 包类型（回读自检）
+ * -> PA 配置/缓冲基址/DIO 中断映射/TX 功率与 200us 上升沿
+ * -> 设置默认频率与调制参数。
+ * 返回 HAL_INVALID_PARAM/HAL_NOT_FOUND/HAL_IO_ERROR/HAL_OK。
+ */
 int sx1262_init_variant(sx1262_handle_t *handle, hal_spi_t *spi, uint16_t cs,
                         uint16_t busy, uint16_t reset, uint16_t dio1,
                         sx1262_variant_e variant)
@@ -294,12 +337,14 @@ int sx1262_init_variant(sx1262_handle_t *handle, hal_spi_t *spi, uint16_t cs,
     return HAL_OK;
 }
 
+/* 以 SX1262 变体初始化（默认 868MHz 频段），参数含义见 init_variant。 */
 int sx1262_init(sx1262_handle_t *handle, hal_spi_t *spi, uint16_t cs,
                 uint16_t busy, uint16_t reset, uint16_t dio1)
 {
     return sx1262_init_variant(handle, spi, cs, busy, reset, dio1, SX1262_VARIANT_SX1262);
 }
 
+/* 反初始化：进入睡眠（warm start）并清除初始化标志。 */
 int sx1262_deinit(sx1262_handle_t *handle)
 {
     if (handle == NULL) { return (int)HAL_INVALID_PARAM; }

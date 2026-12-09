@@ -12,11 +12,22 @@
 
 #include <string.h>
 
+/* 单帧载荷上限：经典 CAN 8 字节，CAN-FD 最多 64 字节（字节流写接口一次最多一帧）。 */
 #define CAN_STREAM_CLASSIC_MAX  8U
 #define CAN_STREAM_FD_MAX       64U
 
 /* ============================== 字节流回调 ============================== */
 
+/*
+ * 字节流读回调：把 CAN 帧载荷摊平后按 len 拷出。
+ * 返回值遵循 stream_t 契约：>0 实际字节数；0 超时（本轮无数据）；
+ * <0 未打开/参数错误/控制器错误/收到空帧。
+ * 优先消费 cs->rx 中上一帧的剩余载荷，耗尽后才以 timeout_ms 调
+ * hal_can_receive 取下一帧；dlc 会钳制到 rx 缓冲大小（64）。
+ * 一帧可能大于 len，剩余部分留在 rx 中，下次读继续。
+ * 空帧返回 -1 而非 0，避免上层把“无进展”当成超时反复空转。
+ * 非重入：同一个 can_stream_t 不能并发读；是否阻塞由 timeout_ms 决定。
+ */
 static int cs_read(stream_t *s, void *buf, uint32_t len, uint32_t timeout_ms)
 {
     can_stream_t *cs = (can_stream_t *)s;
@@ -68,6 +79,13 @@ static int cs_read(stream_t *s, void *buf, uint32_t len, uint32_t timeout_ms)
     }
 }
 
+/*
+ * 字节流写回调：把 buf 按 tx_id 组装成“一帧”发出。
+ * 返回实际发送的字节数（可能小于 len：经典 CAN 最多 8、FD 最多 64）；
+ * len 为 0 返回 0；未打开/参数错误/发送失败返回 -1。
+ * 只发一帧、不循环拆分，调用方需根据返回值处理剩余数据。
+ * 发送等待上限为 cs->timeout_ms；非重入。
+ */
 static int cs_write(stream_t *s, const void *buf, uint32_t len)
 {
     can_stream_t *cs = (can_stream_t *)s;
@@ -95,6 +113,7 @@ static int cs_write(stream_t *s, const void *buf, uint32_t len)
                                                                      : -1;
 }
 
+/* stream_t close 适配：转调 can_stream_close，总是返回 0（关闭幂等）。 */
 static int cs_close_cb(stream_t *s)
 {
     can_stream_close((can_stream_t *)s);
@@ -103,6 +122,13 @@ static int cs_close_cb(stream_t *s)
 
 /* ============================== 绑定 ============================== */
 
+/*
+ * 公共绑定逻辑：填充控制器指针、发送标识、超时与流回调表。
+ * owns 决定 close 时是否 stop/deinit 控制器；fd 自动读取控制器配置，
+ * 保证经典/FD 的单帧长度上限一致。
+ * 清空接收帧状态（rx_len/rx_pos），避免复用同一结构体时读到旧帧数据。
+ * 要求 can 非 NULL（由调用方保证）；不分配内存。
+ */
 static void cs_bind(can_stream_t *cs, hal_can_t *can, uint32_t tx_id,
                     hal_can_id_type_e id_type, uint32_t timeout_ms, bool owns)
 {
@@ -121,6 +147,12 @@ static void cs_bind(can_stream_t *cs, hal_can_t *can, uint32_t tx_id,
     cs->base.user = cs;
 }
 
+/*
+ * 初始化并启动自有的 CAN 控制器，然后绑定为字节流。
+ * 返回 0 成功；cs/cfg 为 NULL、hal_can_init/start 失败返回 -1。
+ * start 失败时会回滚 deinit，避免控制器停留在半初始化状态。
+ * 成功后 cs->owned 归本对象所有，close 时释放；不拷贝 cfg。
+ */
 int can_stream_open(can_stream_t *cs, const hal_can_config_t *cfg,
                     uint32_t tx_id, hal_can_id_type_e id_type,
                     uint32_t timeout_ms)
@@ -140,6 +172,12 @@ int can_stream_open(can_stream_t *cs, const hal_can_config_t *cfg,
     return 0;
 }
 
+/*
+ * 绑定一个已初始化并启动的外部控制器（不接管所有权，close 只解绑）。
+ * 返回 0 成功；cs/can 为 NULL 返回 -1。
+ * 注意：会 memset 整个 cs，若此前已 open 且 owns=true，将丢失自有控制器
+ * 的释放入口；复用前应先 can_stream_close。
+ */
 int can_stream_attach(can_stream_t *cs, hal_can_t *can, uint32_t tx_id,
                       hal_can_id_type_e id_type, uint32_t timeout_ms)
 {
@@ -151,6 +189,7 @@ int can_stream_attach(can_stream_t *cs, hal_can_t *can, uint32_t tx_id,
     return 0;
 }
 
+/* 修改发送标识符（可在运行期切换，如响应不同从站）；cs 为 NULL 时忽略。 */
 void can_stream_set_tx_id(can_stream_t *cs, uint32_t tx_id)
 {
     if (cs != NULL) {
@@ -158,11 +197,18 @@ void can_stream_set_tx_id(can_stream_t *cs, uint32_t tx_id)
     }
 }
 
+/* 查询是否已绑定并可用；cs 为 NULL 返回 false。 */
 bool can_stream_opened(const can_stream_t *cs)
 {
     return (cs != NULL) && cs->opened;
 }
 
+/*
+ * 关闭流：仅当当前为 opened 状态时生效，可重复调用。
+ * owns=true 时先 hal_can_stop + hal_can_deinit 释放控制器，再解绑；
+ * attach 来的外部控制器只清指针，不影响其生命周期。
+ * 不释放 cs 本身；rx 缓冲内容不清理（opened=false 已阻止后续读取）。
+ */
 void can_stream_close(can_stream_t *cs)
 {
     if (cs == NULL || !cs->opened) {
@@ -179,6 +225,11 @@ void can_stream_close(can_stream_t *cs)
 
 /* ============================== 帧接口 ============================== */
 
+/*
+ * 直接发送一整帧（不经字节缓冲），保留 id/fd/dlc 等原始字段。
+ * 返回 0 成功；未打开/参数错误/HAL 失败返回 -1；使用 cs->timeout_ms 等待。
+ * 不修改调用方的 frame。
+ */
 int can_stream_send_frame(can_stream_t *cs, const hal_can_frame_t *frame)
 {
     if (cs == NULL || !cs->opened || cs->can == NULL || frame == NULL) {
@@ -188,6 +239,11 @@ int can_stream_send_frame(can_stream_t *cs, const hal_can_frame_t *frame)
                                                                       : -1;
 }
 
+/*
+ * 直接接收一整帧（不经字节缓冲）。
+ * 返回 0 成功；1 表示超时（无帧，*frame 不变，用于与成功区分）；-1 错误。
+ * 成功时同步更新 rx_id，便于随后通过 can_stream_rx_id 查询。
+ */
 int can_stream_recv_frame(can_stream_t *cs, hal_can_frame_t *frame)
 {
     int rc;
@@ -206,6 +262,7 @@ int can_stream_recv_frame(can_stream_t *cs, hal_can_frame_t *frame)
     return 0;
 }
 
+/* 返回最近一帧的标识符；未收到过或 cs 为 NULL 时返回 0。 */
 uint32_t can_stream_rx_id(const can_stream_t *cs)
 {
     return (cs != NULL) ? cs->rx_id : 0U;

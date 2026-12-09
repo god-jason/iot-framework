@@ -4,6 +4,10 @@
 #include "ros.h"
 #include "common.h"
 
+/*
+ * 统一参数检查：句柄为空或未初始化时直接返回 HAL_INVALID_PARAM。
+ * 仅用于返回 int 的函数；宏体用反斜杠续行，说明只能写在宏定义上方。
+ */
 #define IR_CHECK(h) \
     do { if ((h) == NULL || !(h)->initialized) { return (int)HAL_INVALID_PARAM; } } while (0)
 
@@ -39,6 +43,11 @@ static void ir_space(ir_remote_handle_t *h, uint32_t duration_us)
     hal_delay_us(duration_us);
 }
 
+/*
+ * 设置发射载波频率（典型 38kHz），仅影响 ir_mark() 的调制周期。
+ * h：驱动句柄；carrier_khz：载波频率，仅接受 20~60kHz。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM。
+ */
 int ir_remote_set_carrier(ir_remote_handle_t *h, uint16_t carrier_khz)
 {
     IR_CHECK(h);
@@ -47,12 +56,23 @@ int ir_remote_set_carrier(ir_remote_handle_t *h, uint16_t carrier_khz)
     return HAL_OK;
 }
 
+/*
+ * 发送一个 NEC 数据位：560us 载波 mark + 560us（0）或 1690us（1）空闲 space。
+ * h：驱动句柄；bit：位值。
+ */
 static void ir_send_bit(ir_remote_handle_t *h, uint8_t bit)
 {
     ir_mark(h, IR_NEC_BIT_MARK);
     ir_space(h, (bit != 0U) ? IR_NEC_ONE_SPACE : IR_NEC_ZERO_SPACE);
 }
 
+/*
+ * 按 NEC 协议发送一帧：9ms 引导 mark + 4.5ms space，然后依次发送
+ * 地址、地址反码、命令、命令反码共 4 字节（每字节 LSB 先），最后 560us 结束 mark。
+ * h：驱动句柄（需已配置 tx_pin）；address：8 位地址；command：8 位命令。
+ * 返回 HAL_OK；参数非法 HAL_INVALID_PARAM；未配置发送引脚 HAL_NOT_SUPPORTED。
+ * 该函数为忙等发射，整帧约 67.5ms，期间占用 CPU。
+ */
 int ir_remote_send_nec(ir_remote_handle_t *h, uint8_t address, uint8_t command)
 {
     uint8_t bytes[4];
@@ -76,6 +96,12 @@ int ir_remote_send_nec(ir_remote_handle_t *h, uint8_t address, uint8_t command)
     return HAL_OK;
 }
 
+/*
+ * 把 NEC 帧编码为电平持续时间数组（单位 us），供外部用定时器/PWM 回放。
+ * 数组布局：引导 mark、引导 space、32 组（mark, space）、结束 mark。
+ * frame：待编码帧；timings：输出数组；max_timings：数组容量；count：输出实际长度。
+ * 返回 HAL_OK；参数为空或未初始化 HAL_INVALID_PARAM；容量不足 HAL_OVERFLOW。
+ */
 int ir_remote_encode_nec(const ir_remote_frame_t *frame, uint16_t *timings,
                          size_t max_timings, size_t *count)
 {
@@ -105,6 +131,12 @@ int ir_remote_encode_nec(const ir_remote_frame_t *frame, uint16_t *timings,
     return HAL_OK;
 }
 
+/*
+ * 解码 NEC 时序数组：校验引导 mark/space 与每位 mark/space 的容差范围，
+ * 并按 LSB 先还原 4 字节；要求命令与其反码异或为 0xFF。
+ * timings：时序数组；count：元素个数；frame：输出解码结果。
+ * 返回 HAL_OK；参数非法 HAL_INVALID_PARAM；时序/校验不符 HAL_CRC_ERROR。
+ */
 int ir_remote_decode_nec(const uint16_t *timings, size_t count, ir_remote_frame_t *frame)
 {
     uint8_t bytes[4] = { 0U, 0U, 0U, 0U };
@@ -134,6 +166,15 @@ int ir_remote_decode_nec(const uint16_t *timings, size_t count, ir_remote_frame_
     return HAL_OK;
 }
 
+/*
+ * 从接收头采样一帧时序：先等待引导 mark（接收头闲置为高，收到载波拉低），
+ * 再以 IR_POLL_US 为步长逐段测量电平持续时间，遇到超过 IR_IDLE_US 的空闲或
+ * 缓冲写满即结束。
+ * h：驱动句柄（需已配置 rx_pin）；timings：输出时序数组；max_timings：容量；
+ * count：输出实际段数；timeout_ms：等待引导 mark 的超时。
+ * 返回 HAL_OK；参数非法 HAL_INVALID_PARAM；未配置接收引脚 HAL_NOT_SUPPORTED；
+ * 等待超时或有效段不足 HAL_TIMEOUT；GPIO 读失败 HAL_IO_ERROR。
+ */
 int ir_remote_recv(ir_remote_handle_t *h, uint16_t *timings, size_t max_timings,
                    size_t *count, uint32_t timeout_ms)
 {
@@ -176,6 +217,12 @@ int ir_remote_recv(ir_remote_handle_t *h, uint16_t *timings, size_t max_timings,
     return (n >= IR_NEC_TIMINGS_MIN) ? HAL_OK : (int)HAL_TIMEOUT;
 }
 
+/*
+ * 初始化红外收发驱动：清零句柄，记录收发引脚，默认载波 38kHz、超时 100ms；
+ * tx_pin 配置为低电平输出，rx_pin 配置为上拉输入。引脚为 0 表示该方向不使用。
+ * handle：驱动句柄；tx_pin：发送引脚；rx_pin：接收引脚（两者不能同时为 0）。
+ * 返回 HAL_OK；参数非法 HAL_INVALID_PARAM；GPIO 配置失败 HAL_IO_ERROR。
+ */
 int ir_remote_init(ir_remote_handle_t *handle, uint16_t tx_pin, uint16_t rx_pin)
 {
     if (handle == NULL || (tx_pin == 0U && rx_pin == 0U)) {
@@ -196,6 +243,10 @@ int ir_remote_init(ir_remote_handle_t *handle, uint16_t tx_pin, uint16_t rx_pin)
     return HAL_OK;
 }
 
+/*
+ * 反初始化红外驱动：发送引脚拉低（若已配置）并清除初始化标志。
+ * handle：驱动句柄。返回 HAL_OK；handle 为空 HAL_INVALID_PARAM。
+ */
 int ir_remote_deinit(ir_remote_handle_t *handle)
 {
     if (handle == NULL) { return (int)HAL_INVALID_PARAM; }

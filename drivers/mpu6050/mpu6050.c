@@ -17,6 +17,9 @@ static const float s_gyro_lsb_per_dps[MPU6050_GYRO_RANGE_COUNT] = {
     MPU6050_GYRO_LSB_PER_DPS_2000
 };
 
+/* 写单个寄存器（I2C 寄存器写），失败时打印寄存器地址。
+ * 返回 HAL_OK 或 HAL_IO_ERROR。
+ */
 static int mpu6050_write_reg(mpu6050_handle_t *handle, uint8_t reg, uint8_t value)
 {
     if (hal_i2c_dev_write_reg(&handle->i2c, reg, &value, 1U) != HAL_OK) {
@@ -26,6 +29,7 @@ static int mpu6050_write_reg(mpu6050_handle_t *handle, uint8_t reg, uint8_t valu
     return HAL_OK;
 }
 
+/* 读单个寄存器（I2C 寄存器读），返回 HAL_OK 或 HAL_IO_ERROR。 */
 static int mpu6050_read_reg(mpu6050_handle_t *handle, uint8_t reg, uint8_t *value)
 {
     if (hal_i2c_dev_read_reg(&handle->i2c, reg, value, 1U) != HAL_OK) {
@@ -35,6 +39,10 @@ static int mpu6050_read_reg(mpu6050_handle_t *handle, uint8_t reg, uint8_t *valu
 }
 
 /* 写入量程并回读校验，作为写通路自检 */
+/* 写入陀螺/加速度量程并回读 FS 位自检，同时更新灵敏度系数。
+ * 量程位分别位于 GYRO_CONFIG[4:3]、ACCEL_CONFIG[4:3]。
+ * 回读不一致返回 HAL_HW_ERROR，写/读失败返回 HAL_IO_ERROR。
+ */
 static int mpu6050_apply_range(mpu6050_handle_t *handle)
 {
     uint8_t gyro_cfg = (uint8_t)((uint8_t)handle->gyro_range << MPU6050_GYRO_FS_SHIFT);
@@ -65,6 +73,9 @@ static int mpu6050_apply_range(mpu6050_handle_t *handle)
     return HAL_OK;
 }
 
+/* 设置数字低通滤波带宽（CONFIG 寄存器 DLPF_CFG），枚举值 0..6。
+ * 前提：句柄已绑定 I2C 设备；返回 HAL_INVALID_PARAM/HAL_IO_ERROR/HAL_OK。
+ */
 int mpu6050_set_dlpf(mpu6050_handle_t *handle, mpu6050_dlpf_e dlpf)
 {
     if (handle == NULL || handle->i2c.handle == NULL ||
@@ -78,6 +89,9 @@ int mpu6050_set_dlpf(mpu6050_handle_t *handle, mpu6050_dlpf_e dlpf)
     return HAL_OK;
 }
 
+/* 设置采样率：SMPLRT_DIV = 1kHz / rate_hz - 1，rate_hz 有效范围 4..1000Hz。
+ * 前提：句柄已绑定 I2C 设备；返回 HAL_INVALID_PARAM/HAL_IO_ERROR/HAL_OK。
+ */
 int mpu6050_set_sample_rate(mpu6050_handle_t *handle, uint16_t rate_hz)
 {
     uint32_t div;
@@ -99,6 +113,13 @@ int mpu6050_set_sample_rate(mpu6050_handle_t *handle, uint16_t rate_hz)
     return mpu6050_write_reg(handle, MPU6050_REG_SMPLRT_DIV, (uint8_t)div);
 }
 
+/* 初始化 MPU6050（I2C 地址默认 0x68，AD0 拉高为 0x69）。
+ * accel_range/gyro_range：量程枚举，越界返回 HAL_INVALID_PARAM。
+ * 流程：软复位（等待 RESET_DELAY_MS）-> WHO_AM_I 校验（应为 0x68）
+ * -> 唤醒并选 X 轴陀螺 PLL 时钟 -> DLPF 44Hz -> 量程自检 -> 100Hz
+ * -> 使能数据就绪中断。
+ * 返回 HAL_INVALID_PARAM/HAL_IO_ERROR/HAL_NOT_FOUND/HAL_HW_ERROR/HAL_OK。
+ */
 int mpu6050_init(mpu6050_handle_t *handle, hal_i2c_t *i2c, uint16_t address,
                  mpu6050_accel_range_e accel_range, mpu6050_gyro_range_e gyro_range)
 {
@@ -161,6 +182,7 @@ int mpu6050_init(mpu6050_handle_t *handle, hal_i2c_t *i2c, uint16_t address,
     return HAL_OK;
 }
 
+/* 进入睡眠模式并解除 I2C 绑定，保留量程等标定参数。 */
 int mpu6050_deinit(mpu6050_handle_t *handle)
 {
     if (handle == NULL) {
@@ -174,6 +196,7 @@ int mpu6050_deinit(mpu6050_handle_t *handle)
     return HAL_OK;
 }
 
+/* 读取 INT_STATUS 寄存器，调用方可据此判断数据就绪等中断源。 */
 int mpu6050_get_status(mpu6050_handle_t *handle, uint8_t *int_status)
 {
     if (handle == NULL || int_status == NULL || !handle->initialized) {
@@ -182,6 +205,11 @@ int mpu6050_get_status(mpu6050_handle_t *handle, uint8_t *int_status)
     return mpu6050_read_reg(handle, MPU6050_REG_INT_STATUS, int_status);
 }
 
+/* 从 0x3B（ACCEL_XOUT_H）起连续读 14 字节原始数据。
+ * 数据为大端：ax,ay,az,temp,gx,gy,gz，每项 2 字节（有符号）。
+ * temperature_raw 可为 NULL。全 0 或全 -1 视为总线无效数据，
+ * 返回 HAL_HW_ERROR；读写失败返回 HAL_IO_ERROR。
+ */
 int mpu6050_read_raw(mpu6050_handle_t *handle, int16_t accel[3], int16_t gyro[3],
                      int16_t *temperature_raw)
 {
@@ -218,6 +246,11 @@ int mpu6050_read_raw(mpu6050_handle_t *handle, int16_t accel[3], int16_t gyro[3]
     return HAL_OK;
 }
 
+/* 读取并换算物理量：加速度 g、角速度 dps、温度 ℃。
+ * 换算：accel_g = raw / lsb_per_g；gyro_dps = raw / lsb_per_dps；
+ * temperature_c = raw / 340 + 36.53。
+ * 返回 HAL_INVALID_PARAM 或 read_raw 的错误码。
+ */
 int mpu6050_read(mpu6050_handle_t *handle, mpu6050_data_t *data)
 {
     int16_t accel[3];

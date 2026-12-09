@@ -3,6 +3,11 @@
 #include "ros.h"
 #include "common.h"
 
+/*
+ * 校验 LDR 句柄是否可用。
+ * handle：驱动句柄，要求已绑定 ADC 实例。
+ * 返回 HAL_OK；句柄/ADC 为空 HAL_INVALID_PARAM；未初始化 HAL_NOT_READY。
+ */
 static int ldr_check(const ldr_handle_t *handle)
 {
     if (handle == NULL || handle->adc == NULL) {
@@ -14,6 +19,13 @@ static int ldr_check(const ldr_handle_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 初始化 LDR 光敏电阻采样：配置 ADC 通道（rank=1，采样时间由平台默认），
+ * 并载入默认基准电压、暗/亮校准电压。
+ * handle：驱动句柄；adc：已初始化的 ADC 实例；channel：ADC 通道号。
+ * 返回 HAL_OK；参数为空 HAL_INVALID_PARAM；通道配置失败 HAL_IO_ERROR。
+ * 前置条件：adc 已完成 HAL 层初始化。
+ */
 int ldr_init(ldr_handle_t *handle, hal_adc_t *adc, uint8_t channel)
 {
     hal_adc_channel_config_t cfg;
@@ -46,6 +58,10 @@ int ldr_init(ldr_handle_t *handle, hal_adc_t *adc, uint8_t channel)
     return HAL_OK;
 }
 
+/*
+ * 反初始化 LDR：解除 ADC 绑定并清除初始化标志。
+ * handle：驱动句柄。返回 HAL_OK；handle 为空 HAL_INVALID_PARAM。
+ */
 int ldr_deinit(ldr_handle_t *handle)
 {
     if (handle == NULL) {
@@ -56,6 +72,12 @@ int ldr_deinit(ldr_handle_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 读取一次 ADC 原始码值，单次读取超时为 LDR_ADC_TIMEOUT_MS。
+ * handle：驱动句柄；raw：输出原始值。
+ * 返回 HAL_OK；句柄无效/未初始化返回对应错误码；raw 为空 HAL_INVALID_PARAM；
+ * ADC 读取失败 HAL_IO_ERROR。
+ */
 int ldr_read_raw(ldr_handle_t *handle, uint32_t *raw)
 {
     int ret = ldr_check(handle);
@@ -73,6 +95,14 @@ int ldr_read_raw(ldr_handle_t *handle, uint32_t *raw)
     return HAL_OK;
 }
 
+/*
+ * 读取并换算光照百分比（0~100）。
+ * 换算：mv = raw * vref_mv / adc_max；percent = (mv - dark_mv) * 100 / (bright_mv - dark_mv)，
+ * 超出校准区间的结果会被限幅到 0~100 并告警。
+ * handle：驱动句柄；data：输出结构体（原始值与百分比）。
+ * 返回 HAL_OK；data 为空 HAL_INVALID_PARAM；校准区间无效 HAL_HW_ERROR；
+ * 其余错误透传自 ldr_read_raw()。
+ */
 int ldr_read(ldr_handle_t *handle, ldr_data_t *data)
 {
     float mv;
@@ -112,6 +142,11 @@ int ldr_read(ldr_handle_t *handle, ldr_data_t *data)
     return HAL_OK;
 }
 
+/*
+ * 设置暗/亮两点校准电压（mV），两者跨度不能小于 LDR_MIN_SPAN_MV。
+ * handle：驱动句柄；dark_mv：遮光时电压；bright_mv：强光时电压。
+ * 返回 HAL_OK；参数非法或未初始化 HAL_INVALID_PARAM。
+ */
 int ldr_set_calibration(ldr_handle_t *handle, float dark_mv, float bright_mv)
 {
     float span;
@@ -131,6 +166,11 @@ int ldr_set_calibration(ldr_handle_t *handle, float dark_mv, float bright_mv)
     return HAL_OK;
 }
 
+/*
+ * 设置 ADC 参考电压与满量程码值，用于 mV 换算。
+ * handle：驱动句柄；vref_mv：参考电压（必须 > 0）；adc_max：满量程码值（必须 > 0）。
+ * 返回 HAL_OK 或 HAL_INVALID_PARAM。不要求句柄已初始化。
+ */
 int ldr_set_reference(ldr_handle_t *handle, float vref_mv, uint32_t adc_max)
 {
     if (handle == NULL || vref_mv <= 0.0f || adc_max == 0U) {

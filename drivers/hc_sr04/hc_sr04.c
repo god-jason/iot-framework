@@ -4,6 +4,11 @@
 
 #define HC_SR04_TAG "hc_sr04"
 
+/*
+ * 校验 HC-SR04 句柄是否已初始化。
+ * handle：驱动句柄。
+ * 返回 HAL_OK；句柄为空或未初始化 HAL_INVALID_PARAM。
+ */
 static int hc_sr04_check(const hc_sr04_handle_t *handle)
 {
     if (handle == NULL || !handle->initialized) {
@@ -38,6 +43,12 @@ static int hc_sr04_wait_level(const hc_sr04_handle_t *handle, int level,
     }
 }
 
+/*
+ * 初始化 HC-SR04：TRIG 配置为低电平输出，ECHO 配置为下拉输入，
+ * 默认回响超时 HC_SR04_TIMEOUT_DEFAULT_US（30ms）。
+ * handle：驱动句柄；trig/echo：引脚，不能为 0 且不能相同。
+ * 返回 HAL_OK；参数非法 HAL_INVALID_PARAM；GPIO 配置失败 HAL_IO_ERROR。
+ */
 int hc_sr04_init(hc_sr04_handle_t *handle, uint16_t trig, uint16_t echo)
 {
     if (handle == NULL || trig == 0U || echo == 0U || trig == echo) {
@@ -63,6 +74,10 @@ int hc_sr04_init(hc_sr04_handle_t *handle, uint16_t trig, uint16_t echo)
     return HAL_OK;
 }
 
+/*
+ * 反初始化 HC-SR04：TRIG 拉低并清除初始化标志。
+ * handle：驱动句柄。返回 HAL_OK；handle 为空 HAL_INVALID_PARAM。
+ */
 int hc_sr04_deinit(hc_sr04_handle_t *handle)
 {
     if (handle == NULL) {
@@ -75,6 +90,11 @@ int hc_sr04_deinit(hc_sr04_handle_t *handle)
     return HAL_OK;
 }
 
+/*
+ * 设置回响等待超时（单位 us），用于初判上升沿与测量高电平宽度。
+ * handle：驱动句柄；timeout_us：超时，最小 100us。
+ * 返回 HAL_OK；句柄无效/未初始化或超时过小 HAL_INVALID_PARAM。
+ */
 int hc_sr04_set_timeout(hc_sr04_handle_t *handle, uint32_t timeout_us)
 {
     int ret = hc_sr04_check(handle);
@@ -89,6 +109,14 @@ int hc_sr04_set_timeout(hc_sr04_handle_t *handle, uint32_t timeout_us)
     return HAL_OK;
 }
 
+/*
+ * 测量一次回响高电平宽度（单位 us）。
+ * 流程：检查 ECHO 是否仍为高（是则返回忙）→ TRIG 低 2us + 高 10us 触发 →
+ * 等待上升沿 → 测量高电平持续时间。等待期间按 1us 步进忙等。
+ * handle：驱动句柄；echo_us：输出高电平宽度。
+ * 返回 HAL_OK；参数非法 HAL_INVALID_PARAM；回响未结束 HAL_BUSY；
+ * 无上升沿或回声卡高 HAL_TIMEOUT；GPIO 读失败 HAL_IO_ERROR。
+ */
 int hc_sr04_read_us(hc_sr04_handle_t *handle, uint32_t *echo_us)
 {
     uint32_t high_us = 0U;
@@ -142,6 +170,12 @@ int hc_sr04_read_us(hc_sr04_handle_t *handle, uint32_t *echo_us)
     return HAL_OK;
 }
 
+/*
+ * 测量距离（单位 cm）：distance = echo_us / 58（声速往返换算）。
+ * 超过 HC_SR04_MAX_RANGE_CM 视为超量程并返回 HAL_OVERFLOW。
+ * handle：驱动句柄；distance_cm：输出距离。
+ * 返回 HAL_OK；参数非法 HAL_INVALID_PARAM；其它错误透传自 hc_sr04_read_us()。
+ */
 int hc_sr04_read(hc_sr04_handle_t *handle, float *distance_cm)
 {
     uint32_t echo_us = 0U;
@@ -163,6 +197,11 @@ int hc_sr04_read(hc_sr04_handle_t *handle, float *distance_cm)
     return HAL_OK;
 }
 
+/*
+ * 多次测量取平均（丢弃失败样本），相邻两次测量间隔 60ms 以等待回响余波消散。
+ * handle：驱动句柄；samples：采样次数 1~HC_SR04_AVG_MAX_SAMPLES；distance_cm：输出均值。
+ * 返回 HAL_OK；参数非法 HAL_INVALID_PARAM；全部样本失败 HAL_TIMEOUT。
+ */
 int hc_sr04_read_average(hc_sr04_handle_t *handle, uint8_t samples, float *distance_cm)
 {
     float sum = 0.0f;
