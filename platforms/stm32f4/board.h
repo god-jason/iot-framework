@@ -30,7 +30,7 @@ void board_init(void);
 #define BOARD_NAME              "stm32f4xx"
 #define BOARD_APP_VECTOR_BASE   0x08040000U     /* APP 区基址（256KB） */
 #define BOARD_BLINK_STACK_SIZE  1024U
-#define BOARD_APP_STACK_SIZE    2048U
+#define BOARD_APP_STACK_SIZE    8192U
 
 /* 初始化 USART1（收发）并返回框架 UART 句柄 */
 void board_uart_init(uint32_t baudrate);

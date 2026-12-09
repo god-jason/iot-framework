@@ -361,7 +361,7 @@ int gateway_start(void)
     s_start_done = false;
     s_start_result = GATEWAY_OK;
     s_task = ros_task_create_dynamic("gateway", 6U, gateway_task_entry, NULL,
-                                     4096U);
+                                     8192U);
     if (s_task == NULL) {
         LOG_E("gw", "collect task create failed");
         return GATEWAY_ERR_IO;

@@ -1,8 +1,8 @@
 ﻿/*
  * modbus_server_default.c - 从站默认单例（配置 + UART + 单步 tick）
  *
- * init：读配置 -> 打开 UART 流 -> 创建实例；
- * start：标记运行；tick：由调用方任务周期调用，内部走 modbus_server_tick()；
+ * init：读配置 -> 打开 UART 流 -> 创建实例（创建即进入运行态）；
+ * tick：由调用方任务周期调用，内部走 modbus_server_tick()；
  * stop：销毁实例 -> 关闭 UART。
  */
 
@@ -24,7 +24,6 @@ typedef struct {
     bool uart_ready;
 
     modbus_server_t *srv;
-    bool started;                       /* start() 之后由调用方周期 tick */
 } modbus_server_default_t;
 
 static modbus_server_default_t s_default;
@@ -132,18 +131,9 @@ int modbus_server_default_init(void)
     return 0;
 }
 
-int modbus_server_default_start(void)
-{
-    if (s_default.srv == NULL) {
-        return MODBUS_ERR_PARAM;
-    }
-    s_default.started = true;
-    return 0;
-}
-
 void modbus_server_default_tick(void)
 {
-    if (!s_default.started || s_default.srv == NULL) {
+    if (s_default.srv == NULL) {
         return;
     }
     (void)modbus_server_tick(s_default.srv);
@@ -151,7 +141,6 @@ void modbus_server_default_tick(void)
 
 void modbus_server_default_stop(void)
 {
-    s_default.started = false;
     if (s_default.srv != NULL) {
         modbus_server_destroy(s_default.srv);
         s_default.srv = NULL;
@@ -170,7 +159,7 @@ void modbus_server_default_deinit(void)
 
 bool modbus_server_default_running(void)
 {
-    return s_default.started;
+    return s_default.srv != NULL;
 }
 
 const modbus_server_cfg_t *modbus_server_default_config(void)

@@ -52,7 +52,7 @@
 #include "master.h"
 #include "modbus_server_default.h"
 #include "net.h"
-#include "app_modbus.h"
+#include "config_modbus.h"
 #include "terminal_default.h"
 #include "uart_stream.h"
 #include "modbus_protocol.h"
@@ -115,6 +115,37 @@ static void app_register_commands(void)
 
     /* 应用自有命令 */
     (void)cmd_register(&s_quit_def);    /* quit */
+}
+
+/* Modbus RTU 从站：按配置打开串口，并把配置项映射到保持寄存器 */
+static void app_modbus_init(void)
+{
+    modbus_server_t *srv;
+    modbus_reg_range_t range = {0};
+
+    if (modbus_server_default_init() != 0) {
+        LOG_E("modbus", "rtu server init failed");
+        return;
+    }
+    srv = modbus_server_default_instance();
+    if (srv == NULL) {
+        return;
+    }
+
+    /* 整段保持寄存器（0..65534）交给配置映射回调 */
+    range.type = MODBUS_REG_HOLDING;
+    range.addr = 0U;
+    range.qty = 0xFFFFU;
+    range.read_cb = config_modbus_read_regs;
+    range.write_cb = config_modbus_write_regs;
+    if (modbus_server_register_range(srv, &range) != 0) {
+        LOG_E("modbus", "register cfg range failed");
+        return;
+    }
+
+    LOG_I("modbus", "rtu slave running (uart%u addr=%u)",
+          (unsigned)modbus_server_default_config()->uart,
+          (unsigned)modbus_server_address(srv));
 }
 
 void app_main(void *arg)

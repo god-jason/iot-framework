@@ -6,8 +6,7 @@
  *
  * 在 modbus_server_t 之上提供一个"开箱即用"的默认实例（由调用方任务驱动）：
  *   modbus_server_default_init()  读取配置 MODBUS_SERVER_CFG_KEY、按参数
- *                                 打开 UART，并创建绑定该 UART 的实例；
- *   modbus_server_default_start() 标记为运行（不创建任务）；
+ *                                 打开 UART 并创建绑定该 UART 的实例（创建即运行）；
  *   modbus_server_default_tick()  由调用方任务周期调用，完成收包/处理/应答；
  *   modbus_server_default_stop()  停止、销毁实例并关闭 UART；
  *   modbus_server_default_deinit() stop + 清除已加载配置。
@@ -28,17 +27,15 @@ extern "C" {
 
 /*
  * 读取配置并打开 UART，创建默认实例（可重复调用，已初始化时直接返回 0）。
+ * 创建成功后即可周期调用 tick。
  * 需在 config_init 之后调用。
  * 返回 0 成功；MODBUS_ERR_PARAM / MODBUS_ERR_TRANSPORT / MODBUS_ERR_NO_MEMORY。
  */
 int  modbus_server_default_init(void);
 
-/* 标记为运行（不创建任务，需调用方周期调用 tick）；未 init 返回 MODBUS_ERR_PARAM */
-int  modbus_server_default_start(void);
-
 /*
  * 驱动一次收发（收字节 -> 帧间静默判帧 -> 处理 -> 应答）。
- * 未 start 或实例不可用时为空操作。
+ * 未 init 或实例不可用时为空操作。
  */
 void modbus_server_default_tick(void);
 

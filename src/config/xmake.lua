@@ -4,5 +4,6 @@
 -- config_cmd.c 提供 cfg 命令（依赖 terminal/command）
 ros_object("ros-config", {
     scope = "both",
-    files = { "config.c", "config_cmd.c", "config_fkv.c", "config_vfs.c" },
+    files = { "config.c", "config_cmd.c", "config_fkv.c", "config_vfs.c",
+              "config_modbus.c" },
 })
