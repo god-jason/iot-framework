@@ -18,7 +18,7 @@
  *   str_dup                     ← strdup（改用 ros_mem_malloc）
  *   str_to_upper / str_to_lower ← toupper / tolower 循环（仅 ASCII）
  *   str_split                   ← strtok / strtok_r（可重入）
- *   str_vsnprintf / str_printf  ← vsnprintf / snprintf（不链接 newlib）
+ *   str_vsnprintf / str_snprintf ← vsnprintf / snprintf（不链接 newlib）
  *
  * 约定：所有接口对 NULL 入参安全（除明确要求可写的缓冲外）；
  *       需要写入的接口在 size 为 0 时不做任何写入。
@@ -28,7 +28,9 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdarg.h>
+#include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -79,7 +81,7 @@ uint32_t str_copy(char *dst, uint32_t size, const char *src);
  * 复制字符串到堆（等价 strdup）。
  * 替代：libc strdup；内存来自 ros_mem_malloc，避免与 libc malloc/free 混用。
  * 返回新分配的 '\0' 结尾副本；s 为 NULL 或内存不足时返回 NULL。
- * 注意：调用者必须使用 ros_mem_free() 手动释放。
+ * 注意：调用者必须使用 free() 手动释放。
  */
 char *str_dup(const char *s);
 
@@ -157,11 +159,43 @@ uint32_t str_split(char *s, char delim, char **items, uint32_t max_items);
  */
 int str_vsnprintf(char *buf, uint32_t cap, const char *fmt, va_list ap);
 
-/* str_vsnprintf 的可变参数版本；替代 libc snprintf。 */
-int str_printf(char *buf, uint32_t cap, const char *fmt, ...);
+/* str_vsnprintf 的可变参数版本；是宏 snprintf 的实际实现。 */
+int str_snprintf(char *buf, uint32_t cap, const char *fmt, ...);
 
 #ifdef __cplusplus
 }
+#endif
+
+/*
+ * str_sprintf - sprintf 的安全替代（宏实现）
+ *
+ * 标准 sprintf 没有容量参数，这里用 sizeof(buf) 推导缓冲区大小，再转发到
+ * str_snprintf。仅适用于数组缓冲：若 buf 是指针，sizeof 得到的是指针大小，
+ * 输出会被截断（不会越界）；指针缓冲请直接用 str_snprintf(buf, cap, ...)。
+ */
+#define str_sprintf(buf, ...) \
+    str_snprintf((buf), (uint32_t)sizeof(buf), __VA_ARGS__)
+
+/*
+ * 标准库同名接口重定向（默认开启）
+ *
+ * 实现名为 str_vsnprintf / str_snprintf / str_dup；业务代码统一写标准库
+ * 名字，由下面的宏重定向到工程实现，避免链接 newlib 的格式化引擎和
+ * libc malloc：
+ *   vsnprintf  → str_vsnprintf
+ *   snprintf   → str_snprintf
+ *   sprintf    → str_sprintf（sizeof 推导容量，仅数组安全）
+ *   strdup     → str_dup（内存由 ros_mem_malloc 分配，必须 ros_mem_free）
+ *
+ * 需要保留标准库名字时，在包含本头文件前定义 STRINGS_NO_LIBC_REDIRECT。
+ * <stdio.h>/<string.h>/<stdlib.h> 已在文件顶部包含，后续重复包含会被
+ * 头文件保护宏跳过，不会与这些宏产生声明冲突。
+ */
+#ifndef STRINGS_NO_LIBC_REDIRECT
+#define vsnprintf str_vsnprintf
+#define snprintf  str_snprintf
+#define sprintf   str_sprintf
+#define strdup    str_dup
 #endif
 
 #endif /* STRINGS_H */

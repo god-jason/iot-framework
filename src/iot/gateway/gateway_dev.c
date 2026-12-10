@@ -3,6 +3,7 @@
  */
 
 #include "gateway_dev.h"
+#include "common.h"
 #include "gateway.h"
 
 #include "ros.h"
@@ -20,7 +21,7 @@ static void value_free(void *p)
 {
     if (p != NULL) {
         var_free(&((value_t *)p)->value);
-        ros_mem_free(p);
+        free(p);
     }
 }
 
@@ -31,7 +32,7 @@ static void value_free(void *p)
  */
 static value_t *value_new(uint8_t qual)
 {
-    value_t *v = (value_t *)ros_mem_calloc(1U, sizeof(value_t));
+    value_t *v = (value_t *)calloc(1U, sizeof(value_t));
 
     if (v != NULL) {
         var_init(&v->value);

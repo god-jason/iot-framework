@@ -174,7 +174,7 @@ void app_main(void *arg)
      * 再启动网关服务，采集任务随之持续轮询 */
     /* 采集网关：内部加载配置并创建采集任务 */
     if (gateway_start() != GATEWAY_OK) {
-        ros_printf("gateway: start failed\n");
+        printf("gateway: start failed\n");
     }
 
     /* 终端：uart0（PC 映射 stdin/stdout），shell 与网关互不占用 */
@@ -194,7 +194,7 @@ void app_main(void *arg)
         if (hal_uart_init(&s_uart, &ucfg) != HAL_OK ||
             uart_stream_attach(&s_term_stream, &s_uart, 3000U) != 0 ||
             terminal_default_init((stream_t *)&s_term_stream) != 0) {
-            ros_printf("term: init failed\n");
+            printf("term: init failed\n");
             app_set_exit_code(1);
             return;
         }

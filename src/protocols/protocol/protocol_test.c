@@ -6,6 +6,7 @@
  */
 
 #include "test.h"
+#include "common.h"
 #include "protocol.h"
 #include "ros_mem.h"
 
@@ -23,7 +24,7 @@ static void *fake_create(stream_t *io, var_t *config)
     (void)io;
     (void)config;
     s_ctx_alive++;
-    return ros_mem_calloc(1U, 8U);
+    return calloc(1U, 8U);
 }
 
 static int fake_read(void *ctx, uint16_t address, uint16_t reg, uint16_t len,
@@ -69,7 +70,7 @@ static int fake_decode(void *ctx, thing_model_t *model, void *data, uint16_t len
 static int fake_destroy(void *ctx)
 {
     s_ctx_destroyed++;
-    ros_mem_free(ctx);
+    free(ctx);
     return PROTOCOL_OK;
 }
 

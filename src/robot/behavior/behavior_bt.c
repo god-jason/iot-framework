@@ -40,14 +40,14 @@ static int bt_ensure(void)
         return 0;
     }
     if (s_nodes == NULL) {
-        s_nodes = (behavior_bt_node_t *)ros_mem_calloc(BEHAVIOR_BT_MAX_NODES, sizeof(*s_nodes));
+        s_nodes = (behavior_bt_node_t *)calloc(BEHAVIOR_BT_MAX_NODES, sizeof(*s_nodes));
     }
     if (s_used == NULL) {
-        s_used = (bool *)ros_mem_calloc(BEHAVIOR_BT_MAX_NODES, sizeof(*s_used));
+        s_used = (bool *)calloc(BEHAVIOR_BT_MAX_NODES, sizeof(*s_used));
     }
     if (s_nodes == NULL || s_used == NULL) {
-        ros_mem_free(s_nodes);
-        ros_mem_free(s_used);
+        free(s_nodes);
+        free(s_used);
         s_nodes = NULL;
         s_used = NULL;
         return -1;                  /* 分配失败：清空便于后续重试 */

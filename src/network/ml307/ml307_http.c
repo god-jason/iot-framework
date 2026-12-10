@@ -154,9 +154,9 @@ static int ml307_http_create(const http_url_t *u)
     int n;
 
     if (u->port == 80U) {
-        n = str_printf(host, sizeof(host), "http://%s", u->host);
+        n = snprintf(host, sizeof(host), "http://%s", u->host);
     } else {
-        n = str_printf(host, sizeof(host), "http://%s:%u", u->host,
+        n = snprintf(host, sizeof(host), "http://%s:%u", u->host,
                      (unsigned)u->port);
     }
     if (n <= 0 || n >= (int)sizeof(host)) {
@@ -165,7 +165,7 @@ static int ml307_http_create(const http_url_t *u)
     /* 模组可能残留上次会话的实例，先删掉 */
     (void)at_exec("AT+MHTTPDEL=0", 3000U);
 
-    if (str_printf(s_cmd, sizeof(s_cmd), "AT+MHTTPCREATE=\"%s\"", host) <= 0) {
+    if (snprintf(s_cmd, sizeof(s_cmd), "AT+MHTTPCREATE=\"%s\"", host) <= 0) {
         return NET_ERR_PARAM;
     }
     if (at_exec(s_cmd, 10000U) != AT_RESULT_OK) {
@@ -194,7 +194,7 @@ static int ml307_http_header(int id, const char *name, const char *value)
         strpbrk(name, "\"\r\n") != NULL || strpbrk(value, "\"\r\n") != NULL) {
         return NET_ERR_PARAM;
     }
-    n = str_printf(s_cmd, sizeof(s_cmd), "AT+MHTTPHEADER=%d,0,0,\"%s: %s\"",
+    n = snprintf(s_cmd, sizeof(s_cmd), "AT+MHTTPHEADER=%d,0,0,\"%s: %s\"",
                    id, name, value);
     if (n <= 0 || n >= (int)sizeof(s_cmd)) {
         return NET_ERR_PARAM;
@@ -207,7 +207,7 @@ static int ml307_http_content(int id, const void *body, uint32_t len)
 {
     at_request_t phase;
 
-    if (str_printf(s_cmd, sizeof(s_cmd), "AT+MHTTPCONTENT=%d,0,%u",
+    if (snprintf(s_cmd, sizeof(s_cmd), "AT+MHTTPCONTENT=%d,0,%u",
                    id, (unsigned)len) <= 0) {
         return NET_ERR_PARAM;
     }
@@ -262,7 +262,7 @@ static const char *ml307_http_read(int id, int type, uint32_t read_len,
     int un;
     int dl;
 
-    if (str_printf(s_cmd, sizeof(s_cmd), "AT+MHTTPREAD=%d,%d,%u",
+    if (snprintf(s_cmd, sizeof(s_cmd), "AT+MHTTPREAD=%d,%d,%u",
                    id, type, (unsigned)read_len) <= 0) {
         return NULL;
     }
@@ -392,7 +392,7 @@ static int ml307_http_request(const char *method, const char *url,
     s_http_id = id;
 
     /* 缓存模式：请求完成后 +MHTTPURC: "recv" 上报状态与长度 */
-    if (str_printf(s_cmd, sizeof(s_cmd), "AT+MHTTPCFG=\"cached\",%d,1,8192",
+    if (snprintf(s_cmd, sizeof(s_cmd), "AT+MHTTPCFG=\"cached\",%d,1,8192",
                    id) <= 0 ||
         at_exec(s_cmd, 5000U) != AT_RESULT_OK) {
         goto fail;
@@ -421,7 +421,7 @@ static int ml307_http_request(const char *method, const char *url,
     s_recv_code = 0;
     s_recv_len = 0;
 
-    if (str_printf(s_cmd, sizeof(s_cmd), "AT+MHTTPREQUEST=%d,%d,0,\"%s\"",
+    if (snprintf(s_cmd, sizeof(s_cmd), "AT+MHTTPREQUEST=%d,%d,0,\"%s\"",
                    id, method_id, u.path) <= 0 ||
         at_exec(s_cmd, 5000U) != AT_RESULT_OK) {
         goto fail;
@@ -457,15 +457,15 @@ static int ml307_http_request(const char *method, const char *url,
         ml307_http_emit(id, cb, user);
     }
 
-    (void)str_printf(s_cmd, sizeof(s_cmd), "AT+MHTTPDEL=%d", id);
+    (void)snprintf(s_cmd, sizeof(s_cmd), "AT+MHTTPDEL=%d", id);
     (void)at_exec(s_cmd, 3000U);
     s_http_id = -1;
     return NET_OK;
 
 fail:
-    (void)str_printf(s_cmd, sizeof(s_cmd), "AT+MHTTPTERM=%d", id);
+    (void)snprintf(s_cmd, sizeof(s_cmd), "AT+MHTTPTERM=%d", id);
     (void)at_exec(s_cmd, 3000U);
-    (void)str_printf(s_cmd, sizeof(s_cmd), "AT+MHTTPDEL=%d", id);
+    (void)snprintf(s_cmd, sizeof(s_cmd), "AT+MHTTPDEL=%d", id);
     (void)at_exec(s_cmd, 3000U);
     s_http_id = -1;
     return NET_ERR_IO;

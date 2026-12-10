@@ -11,6 +11,7 @@
  */
 
 #include "roshell_fs.h"
+#include "common.h"
 #include "roshell_interp.h"
 #include "fs.h"
 #include "fs.h"
@@ -149,7 +150,7 @@ int rs_exec_file(roshell_t *rs, const char *path, rs_err_t *err)
     }
 
     /* 行偏移表按上限一次分配：4 * 256 = 1KB，与脚本字节数无关 */
-    off = (uint32_t *)ros_mem_malloc((size_t)RS_FILE_LINES_MAX * sizeof(uint32_t));
+    off = (uint32_t *)malloc((size_t)RS_FILE_LINES_MAX * sizeof(uint32_t));
     if (off == NULL) {
         rs_err0(err, RS_ERR_RESOURCE, "out of memory");
         return RS_ERR_RESOURCE;
@@ -158,7 +159,7 @@ int rs_exec_file(roshell_t *rs, const char *path, rs_err_t *err)
     memset(&f, 0, sizeof(f));
     rc = fs_open(path, FS_O_RDONLY, &f);
     if (rc != FS_OK) {
-        ros_mem_free(off);
+        free(off);
         rs_err0(err, RS_ERR_NOT_FOUND, "open failed");
         return RS_ERR_NOT_FOUND;
     }
@@ -166,7 +167,7 @@ int rs_exec_file(roshell_t *rs, const char *path, rs_err_t *err)
     n = rs_build_index(&f, size, off, (uint16_t)RS_FILE_LINES_MAX);
     if (n < 0) {
         (void)fs_close(&f);
-        ros_mem_free(off);
+        free(off);
         rs_err0(err, (int)n, ((int)n == RS_ERR_LIMIT) ? "too many lines"
                                                       : "read failed");
         return (int)n;
@@ -181,6 +182,6 @@ int rs_exec_file(roshell_t *rs, const char *path, rs_err_t *err)
         rc = rs_exec_src(rs, rs_file_line, &src, lines, err);
     }
     (void)fs_close(&f);
-    ros_mem_free(off);
+    free(off);
     return rc;
 }

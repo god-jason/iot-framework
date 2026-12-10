@@ -7,6 +7,7 @@
  */
 
 #include "config_modbus.h"
+#include "common.h"
 #include "config.h"
 
 #include "ros_mem.h"
@@ -74,7 +75,7 @@ static bool config_modbus_item_load(const config_item_t *item, uint8_t *buf)
 
     if (loaded != NULL) {
         memcpy(buf, loaded, item->size);
-        ros_mem_free(loaded);
+        free(loaded);
         return true;
     }
     return config_modbus_item_defaults(item, buf);

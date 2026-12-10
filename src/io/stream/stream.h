@@ -112,7 +112,15 @@ int stream_println(stream_t *s, const char *str);       /* 输出字符串+换�
 int stream_printf(stream_t *s, const char *fmt, ...);
 int stream_vprintf(stream_t *s, const char *fmt, va_list ap);  /* 变参版本 */
 int stream_getchar(stream_t *s);                        /* 读 1 字节，无数据时等待 */
-int stream_gets(stream_t *s, char *buf, uint32_t cap);  /* 读一行（去 CR/LF） */
+/* 读一行（去 CR/LF）的内部实现，需显式给容量 */
+int stream_gets_cap(stream_t *s, char *buf, uint32_t cap);
+
+/*
+ * 读一行（去 CR/LF），返回行长；输入结束且无数据时返回 -1。
+ * 宏形式：用 sizeof(buf) 推导容量，仅适用于数组缓冲；
+ * 指针缓冲请直接调用 stream_gets_cap(s, buf, cap)。
+ */
+#define stream_gets(s, buf) stream_gets_cap((s), (buf), (uint32_t)sizeof(buf))
 int stream_scanf(stream_t *s, const char *fmt, ...);
 int stream_vscanf(stream_t *s, const char *fmt, va_list ap);   /* 变参版本 */
 

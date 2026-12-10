@@ -15,7 +15,7 @@ int g_log_level = LOG_LEVEL;
 
 /*
  * 格式化一条日志并输出（LOG_* 宏的最终落点）。
- * 先格式化到栈上 line，按 str_vsnprintf 的 C99 语义判断是否截断，再交给
+ * 先格式化到栈上 line，按 vsnprintf 的 C99 语义判断是否截断，再交给
  * ros_puts 一次性写出（换行由 ros_puts 追加，格式串不要自带换行）。
  * 参数：fmt 为 printf 风格格式串，NULL 时直接返回；变参按格式消费。
  * 无返回值；n<0（格式化失败）直接返回，超长则输出截断后的内容。
@@ -32,7 +32,7 @@ void log_printf(const char *fmt, ...)
         return;
     }
     va_start(ap, fmt);
-    n = str_vsnprintf(line, sizeof(line), fmt, ap);
+    n = vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
     if (n < 0) {
         return;
@@ -41,7 +41,7 @@ void log_printf(const char *fmt, ...)
         n = (int)sizeof(line) - 1;      /* 超长：已按缓冲上限截断 */
     }
     line[n] = '\0';
-    (void)ros_puts(line);               /* ros_puts 内部追加换行 */
+    (void)puts(line);               /* ros_puts 内部追加换行 */
 }
 
 /* 等级数值 -> 单字符前缀 */
@@ -87,7 +87,7 @@ void log_hexdump(int level, const char *tag, const void *data, uint32_t len)
 
     /* 整行拼到本地缓冲后一次性输出，避免逐段 ros_printf 被其他日志打断 */
     for (offset = 0U; offset < len; offset += LOG_HEX_PER_LINE) {
-        int off = str_printf(line, sizeof(line), "[%c][%s] %04lX:",
+        int off = snprintf(line, sizeof(line), "[%c][%s] %04lX:",
                            log_level_char(level), (tag != NULL) ? tag : "-",
                            (unsigned long)offset);
         uint32_t i;
@@ -99,7 +99,7 @@ void log_hexdump(int level, const char *tag, const void *data, uint32_t len)
             off = (int)sizeof(line) - 1;
         }
         for (i = 0U; i < LOG_HEX_PER_LINE && (offset + i) < len; i++) {
-            int n = str_printf(&line[off], (uint32_t)(sizeof(line) - (size_t)off),
+            int n = snprintf(&line[off], (uint32_t)(sizeof(line) - (size_t)off),
                              " %02X", (unsigned)p[offset + i]);
 
             if (n < 0 || (size_t)n >= sizeof(line) - (size_t)off) {
@@ -112,6 +112,6 @@ void log_hexdump(int level, const char *tag, const void *data, uint32_t len)
             line[off++] = '\n';
             line[off] = '\0';
         }
-        ros_printf("%s", line);
+        printf("%s", line);
     }
 }

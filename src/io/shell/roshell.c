@@ -51,18 +51,18 @@ static void rs_prog_free(rs_prog_t *p)
     vec_deinit(&p->funcs);
     map_deinit(&p->func_map);
     if (p->text != NULL) {
-        ros_mem_free(p->text);
+        free(p->text);
     }
     if (p->line_off != NULL) {
-        ros_mem_free(p->line_off);
+        free(p->line_off);
     }
     if (p->end_of != NULL) {
-        ros_mem_free(p->end_of);
+        free(p->end_of);
     }
     if (p->line_kind != NULL) {
-        ros_mem_free(p->line_kind);
+        free(p->line_kind);
     }
-    ros_mem_free(p);
+    free(p);
 }
 
 void rs_prog_release(rs_prog_t *p)
@@ -159,17 +159,17 @@ static rs_prog_t *rs_scan_impl(roshell_t *rs, const char *script,
         }
         nlines = lines;
     }
-    p = (rs_prog_t *)ros_mem_calloc(1U, sizeof(*p));
+    p = (rs_prog_t *)calloc(1U, sizeof(*p));
     if (p != NULL) {
         if (script != NULL) {
-            p->text = (char *)ros_mem_malloc(len + 1U);
-            p->line_off = (uint16_t *)ros_mem_malloc((size_t)(nlines + 1U) * sizeof(uint16_t));
+            p->text = (char *)malloc(len + 1U);
+            p->line_off = (uint16_t *)malloc((size_t)(nlines + 1U) * sizeof(uint16_t));
         } else {
             p->src = src;
             p->src_ctx = ctx;
         }
-        p->end_of = (uint16_t *)ros_mem_calloc((size_t)(nlines + 1U), sizeof(uint16_t));
-        p->line_kind = (uint8_t *)ros_mem_calloc((size_t)(nlines + 1U), sizeof(uint8_t));
+        p->end_of = (uint16_t *)calloc((size_t)(nlines + 1U), sizeof(uint16_t));
+        p->line_kind = (uint8_t *)calloc((size_t)(nlines + 1U), sizeof(uint8_t));
     }
     if (p == NULL ||
         (script != NULL && (p->text == NULL || p->line_off == NULL)) ||
@@ -488,7 +488,7 @@ rs_prog_t *rs_scan_src(roshell_t *rs, rs_line_src_t src, void *ctx,
 
 roshell_t *rs_create(void)
 {
-    roshell_t *rs = (roshell_t *)ros_mem_calloc(1U, sizeof(*rs));
+    roshell_t *rs = (roshell_t *)calloc(1U, sizeof(*rs));
     if (rs == NULL) {
         return NULL;
     }
@@ -506,7 +506,7 @@ void rs_destroy(roshell_t *rs)
     }
     rs_vars_release(&rs->top);
     vec_deinit(&rs->top.toks);
-    ros_mem_free(rs);
+    free(rs);
 }
 
 /* 执行一个已扫描好的程序对象（内部调用，负责帧保存/恢复与引用释放） */
@@ -716,7 +716,7 @@ static void rs_out_printf(roshell_t *rs, const char *fmt, ...)
     int n;
 
     va_start(ap, fmt);
-    n = str_vsnprintf(buf, sizeof(buf), fmt, ap);
+    n = vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
     if (n > 0) {
         (void)stream_write(out, buf, (uint32_t)n);

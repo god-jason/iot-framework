@@ -6,6 +6,7 @@
  */
 
 #include "test.h"
+#include "common.h"
 #include "var.h"
 #include "ros_mem.h"
 
@@ -186,8 +187,8 @@ void ut_var(void)
 
     /* ARRAY：容器与元素由 ros_mem 分配 */
     {
-        vec_t *heap_arr = (vec_t *)ros_mem_malloc(sizeof(vec_t));
-        var_t *items = (var_t *)ros_mem_malloc(sizeof(var_t) * 2U);
+        vec_t *heap_arr = (vec_t *)malloc(sizeof(vec_t));
+        var_t *items = (var_t *)malloc(sizeof(var_t) * 2U);
 
         TF_CHECK(heap_arr != NULL && items != NULL);
         if (heap_arr != NULL && items != NULL) {
@@ -207,7 +208,7 @@ void ut_var(void)
 
     /* OBJECT：容器由 ros_mem 分配 */
     {
-        map_t *heap_obj = (map_t *)ros_mem_malloc(sizeof(map_t));
+        map_t *heap_obj = (map_t *)malloc(sizeof(map_t));
 
         TF_CHECK(heap_obj != NULL);
         if (heap_obj != NULL) {

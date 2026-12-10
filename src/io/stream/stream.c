@@ -78,7 +78,7 @@ int stream_vprintf(stream_t *s, const char *fmt, va_list ap)
     if (fmt == NULL) {
         return -1;
     }
-    n = str_vsnprintf(buf, sizeof(buf), fmt, ap);
+    n = vsnprintf(buf, sizeof(buf), fmt, ap);
     if (n < 0) {
         return -1;
     }
@@ -109,7 +109,7 @@ int stream_getchar(stream_t *s)
  * 读一行：丢弃 '\r'，遇 '\n' 结束；超长部分被截断（buf 始终以 '\0' 结尾）。
  * 返回行长，输入结束且没有任何字节时返回 -1。
  */
-int stream_gets(stream_t *s, char *buf, uint32_t cap)
+int stream_gets_cap(stream_t *s, char *buf, uint32_t cap)
 {
     uint32_t n = 0U;
 
@@ -150,7 +150,7 @@ int stream_vscanf(stream_t *s, const char *fmt, va_list ap)
     const char *p;
     int assigned = 0;
 
-    if (fmt == NULL || stream_gets(s, line, sizeof(line)) < 0) {
+    if (fmt == NULL || stream_gets(s, line) < 0) {
         return -1;
     }
 

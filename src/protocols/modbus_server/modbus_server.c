@@ -8,6 +8,7 @@
  */
 
 #include "modbus_server.h"
+#include "common.h"
 
 #include "ros.h"
 #include "ros_mem.h"
@@ -71,7 +72,7 @@ modbus_server_t *modbus_server_create(stream_t *io)
     if (io == NULL) {
         return NULL;
     }
-    srv = (modbus_server_t *)ros_mem_calloc(1U, MODBUS_SERVER_ALLOC_SIZE);
+    srv = (modbus_server_t *)calloc(1U, MODBUS_SERVER_ALLOC_SIZE);
     if (srv == NULL) {
         return NULL;
     }
@@ -94,7 +95,7 @@ void modbus_server_destroy(modbus_server_t *srv)
         return;
     }
     modbus_server_deinit(srv);
-    ros_mem_free(srv);                      /* srv 为分配块首地址 */
+    free(srv);                      /* srv 为分配块首地址 */
 }
 
 /* ============================== 地址与统计 ============================== */

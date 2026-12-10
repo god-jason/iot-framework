@@ -3,6 +3,7 @@
  */
 
 #include "modbus_protocol.h"
+#include "common.h"
 
 #include "modbus.h"
 #include "ros_mem.h"
@@ -95,7 +96,7 @@ static int build_pollers(thing_model_t *model)
     if (n == 0U) {
         return PROTOCOL_OK;
     }
-    ord = (poller_order_t *)ros_mem_malloc(n * sizeof(*ord));
+    ord = (poller_order_t *)malloc(n * sizeof(*ord));
     if (ord == NULL) {
         return PROTOCOL_ERR_NOMEM;
     }
@@ -169,11 +170,11 @@ static int build_pollers(thing_model_t *model)
             np.addr = ord[i].addr;
             np.len = ord[i].span;
             if (np.len == 0U || np.len > MODBUS_POLLER_MAX_REGS) {
-                ros_mem_free(ord);
+                free(ord);
                 return PROTOCOL_ERR_PARAM;
             }
             if (vec_push(pollers, &np) != 0) {
-                ros_mem_free(ord);
+                free(ord);
                 return PROTOCOL_ERR_NOMEM;
             }
             cur = (int)(vec_size(pollers) - 1U);
@@ -181,7 +182,7 @@ static int build_pollers(thing_model_t *model)
         }
     }
 
-    ros_mem_free(ord);
+    free(ord);
     return PROTOCOL_OK;
 }
 
@@ -203,7 +204,7 @@ static void *mb_create(stream_t *io, var_t *config)
     uint32_t timeout_ms;
     uint32_t gap_ms;
 
-    c = (modbus_master_t *)ros_mem_calloc(1U, sizeof(*c));
+    c = (modbus_master_t *)calloc(1U, sizeof(*c));
     if (c == NULL) {
         return NULL;
     }
@@ -213,7 +214,7 @@ static void *mb_create(stream_t *io, var_t *config)
     gap_ms = (uint32_t)cfg_num(config, "gap_ms", (float)MODBUS_RTU_GAP_MS);
 
     if (modbus_master_init(c, addr, io, timeout_ms) != 0) {
-        ros_mem_free(c);
+        free(c);
         return NULL;
     }
     modbus_master_set_gap(c, gap_ms);
@@ -362,7 +363,7 @@ static int mb_encode(void *ctx, thing_model_t *model, var_t *obj, void *data,
 static int mb_destroy(void *ctx)
 {
     if (ctx != NULL) {
-        ros_mem_free(ctx);
+        free(ctx);
     }
     return PROTOCOL_OK;
 }

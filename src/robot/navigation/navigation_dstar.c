@@ -46,22 +46,22 @@ static int dstar_ensure(void)
         return 0;
     }
     if (g == NULL) {
-        g = (uint32_t *)ros_mem_calloc(NAVIGATION_MAX_CELLS, sizeof(*g));
+        g = (uint32_t *)calloc(NAVIGATION_MAX_CELLS, sizeof(*g));
     }
     if (rhs == NULL) {
-        rhs = (uint32_t *)ros_mem_calloc(NAVIGATION_MAX_CELLS, sizeof(*rhs));
+        rhs = (uint32_t *)calloc(NAVIGATION_MAX_CELLS, sizeof(*rhs));
     }
     if (vec_data(&u_list) == NULL) {
         (void)vec_init(&u_list, sizeof(uint32_t), NAVIGATION_MAX_CELLS);
     }
     if (u_in == NULL) {
-        u_in = (uint8_t *)ros_mem_calloc(NAVIGATION_MAX_CELLS, sizeof(*u_in));
+        u_in = (uint8_t *)calloc(NAVIGATION_MAX_CELLS, sizeof(*u_in));
     }
     if (g == NULL || rhs == NULL || vec_data(&u_list) == NULL || u_in == NULL) {
-        ros_mem_free(g);
-        ros_mem_free(rhs);
+        free(g);
+        free(rhs);
         vec_deinit(&u_list);
-        ros_mem_free(u_in);
+        free(u_in);
         g = NULL;
         rhs = NULL;
         u_in = NULL;

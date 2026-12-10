@@ -6,6 +6,7 @@
  */
 
 #include "config_fkv.h"
+#include "common.h"
 
 #include "config.h"
 #include "ros_mem.h"
@@ -51,13 +52,13 @@ static void *fkv_store_get(const config_item_t *item)
     if (rc != FKV_OK) {
         return NULL;
     }
-    out = ros_mem_malloc(item->size);
+    out = malloc(item->size);
     if (out == NULL) {
         return NULL;
     }
     memset(out, 0, item->size);
     if (item->unflatten(out, buf, len) < 0) {
-        ros_mem_free(out);
+        free(out);
         return NULL;
     }
     return out;

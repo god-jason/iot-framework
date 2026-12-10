@@ -51,13 +51,13 @@ int ringbuf_init(ringbuf_t *rb, void *buffer, uint32_t size)
 uint32_t ringbuf_write(ringbuf_t *rb, const void *data, uint32_t len)
 {
     const uint8_t *src = (const uint8_t *)data;
-    uint32_t free, n, idx, first;
+    uint32_t avail, n, idx, first;
 
     if (rb == NULL || data == NULL || len == 0) {
         return 0;
     }
-    free = ringbuf_free(rb);
-    n = (len < free) ? len : free;   /* 取请求量与空闲量的较小值 */
+    avail = ringbuf_free(rb);
+    n = (len < avail) ? len : avail;   /* 取请求量与空闲量的较小值 */
     if (n == 0U) {
         return 0;
     }

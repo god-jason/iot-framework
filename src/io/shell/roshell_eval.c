@@ -7,6 +7,7 @@
  */
 
 #include "roshell.h"
+#include "common.h"
 #include "roshell_interp.h"
 #include "roshell_func.h"
 #include "ros.h"
@@ -44,7 +45,7 @@ void rs_vars_release(rs_unit_t *ctx)
     }
     map_iter_begin(&ctx->vars, &it);
     while (map_iter_next(&it, &item)) {
-        ros_mem_free(item.value);
+        free(item.value);
     }
     map_deinit(&ctx->vars);
 }
@@ -108,12 +109,12 @@ rs_var_t *rs_var_alloc(rs_unit_t *ctx, const char *name, uint16_t len)
     if (!rs_vars_ensure(ctx)) {
         return NULL;
     }
-    v = (rs_var_t *)ros_mem_calloc(1U, sizeof(*v));
+    v = (rs_var_t *)calloc(1U, sizeof(*v));
     if (v == NULL) {
         return NULL;
     }
     if (!map_put(&ctx->vars, key, v)) {
-        ros_mem_free(v);
+        free(v);
         return NULL;
     }
     return v;

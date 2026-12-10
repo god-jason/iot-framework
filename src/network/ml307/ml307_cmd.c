@@ -44,33 +44,33 @@ static int run_sim(void)
     int16_t csq = 0;
     int16_t ber = 0;
 
-    ros_puts("--- SIM / module info ---");
+    puts("--- SIM / module info ---");
     if (ml307_get_iccid(buf, sizeof(buf)) == 0) {
-        ros_printf("iccid : %s\n", buf);
+        printf("iccid : %s\n", buf);
     } else {
-        ros_puts("iccid : n/a");
+        puts("iccid : n/a");
     }
     if (ml307_get_imei(buf, sizeof(buf)) == 0) {
-        ros_printf("imei  : %s\n", buf);
+        printf("imei  : %s\n", buf);
     } else {
-        ros_puts("imei  : n/a");
+        puts("imei  : n/a");
     }
     if (ml307_get_imsi(buf, sizeof(buf)) == 0) {
-        ros_printf("imsi  : %s\n", buf);
+        printf("imsi  : %s\n", buf);
     } else {
-        ros_puts("imsi  : n/a");
+        puts("imsi  : n/a");
     }
     if (ml307_get_csq(&csq, &ber) == 0) {
-        ros_printf("csq   : %d, ber=%d\n", (int)csq, (int)ber);
+        printf("csq   : %d, ber=%d\n", (int)csq, (int)ber);
     } else {
-        ros_puts("csq   : n/a");
+        puts("csq   : n/a");
     }
-    ros_printf("reg   : %s\n", ml307_network_is_registered() ? "registered"
+    printf("reg   : %s\n", ml307_network_is_registered() ? "registered"
                                                              : "not registered");
     if (ml307_get_ip(buf, sizeof(buf)) == 0) {
-        ros_printf("ip    : %s\n", buf);
+        printf("ip    : %s\n", buf);
     } else {
-        ros_puts("ip    : n/a");
+        puts("ip    : n/a");
     }
     return 0;
 }
@@ -86,9 +86,9 @@ static void demo_ping_reply(uint32_t seq, uint32_t rtt_ms, bool ok, void *user)
 {
     (void)user;
     if (ok) {
-        ros_printf("ping: seq=%u time=%u ms\n", (unsigned)seq, (unsigned)rtt_ms);
+        printf("ping: seq=%u time=%u ms\n", (unsigned)seq, (unsigned)rtt_ms);
     } else {
-        ros_printf("ping: seq=%u timeout\n", (unsigned)seq);
+        printf("ping: seq=%u timeout\n", (unsigned)seq);
     }
 }
 
@@ -102,15 +102,15 @@ static int run_ping(const char *host, uint32_t count)
     net_ping_stat_t stat;
     int rc;
 
-    ros_printf("--- PING %s ---\n", host);
+    printf("--- PING %s ---\n", host);
     memset(&stat, 0, sizeof(stat));
     /* 模组 MPING 直接接受域名，内部自行解析，无需先做 DNS */
     rc = net_ping(host, count, 1000U, 1000U, demo_ping_reply, NULL, &stat);
     if (rc != NET_OK) {
-        ros_printf("ping: failed (%d)\n", rc);
+        printf("ping: failed (%d)\n", rc);
         return -1;
     }
-    ros_printf("ping: sent=%u recv=%u min/avg/max=%u/%u/%u ms\n",
+    printf("ping: sent=%u recv=%u min/avg/max=%u/%u/%u ms\n",
                (unsigned)stat.sent, (unsigned)stat.received,
                (unsigned)stat.min_ms, (unsigned)stat.avg_ms,
                (unsigned)stat.max_ms);
@@ -134,7 +134,7 @@ static int http_show(const uint8_t *data, uint32_t len, void *user)
         n = *left;
     }
     if (n > 0U) {
-        ros_printf("%.*s", (int)n, (const char *)data);
+        printf("%.*s", (int)n, (const char *)data);
     }
     *left -= n;
     return (*left == 0U) ? 1 : 0;    /* 非 0：中止接收 */
@@ -151,14 +151,14 @@ static int run_http(const char *url)
     uint32_t left = 160U;
     int rc;
 
-    ros_printf("--- HTTP GET %s ---\n", url);
+    printf("--- HTTP GET %s ---\n", url);
     memset(&rsp, 0, sizeof(rsp));
     rc = http_get(url, NULL, 0U, &rsp, http_show, &left, 30000U);
     if (rc != NET_OK) {
-        ros_printf("http: failed (%d)\n", rc);
+        printf("http: failed (%d)\n", rc);
         return -1;
     }
-    ros_printf("\nhttp: status=%d len=%u type=%s\n", rsp.status,
+    printf("\nhttp: status=%d len=%u type=%s\n", rsp.status,
                (unsigned)rsp.content_length,
                (rsp.content_type[0] != '\0') ? rsp.content_type : "-");
     return (rsp.status == 200) ? 0 : -1;
@@ -180,20 +180,20 @@ static int run_net(const char *host, uint16_t port)
     int n;
     uint32_t i;
 
-    ros_printf("--- TCP %s:%u ---\n", host, (unsigned)port);
+    printf("--- TCP %s:%u ---\n", host, (unsigned)port);
     if (net_open(&sock, NET_TCP, host, port, 15000U) != NET_OK) {
-        ros_puts("net: open failed");
+        puts("net: open failed");
         return -1;
     }
-    (void)str_printf(req, sizeof(req), "HEAD / HTTP/1.0\r\nHost: %s\r\n\r\n", host);
+    (void)snprintf(req, sizeof(req), "HEAD / HTTP/1.0\r\nHost: %s\r\n\r\n", host);
     if (net_send(&sock, req, (uint32_t)strlen(req)) <= 0) {
-        ros_puts("net: send failed");
+        puts("net: send failed");
         (void)net_close(&sock);
         return -1;
     }
     n = net_recv(&sock, rx, sizeof(rx), 8000U);
     if (n <= 0) {
-        ros_printf("net: recv %s (%d)\n", (n == 0) ? "timeout" : "error", n);
+        printf("net: recv %s (%d)\n", (n == 0) ? "timeout" : "error", n);
         (void)net_close(&sock);
         return -1;
     }
@@ -202,7 +202,7 @@ static int run_net(const char *host, uint16_t port)
             break;
         }
     }
-    ros_printf("net: rx %d bytes, status=[%.*s]\n", n, (int)i, (const char *)rx);
+    printf("net: rx %d bytes, status=[%.*s]\n", n, (int)i, (const char *)rx);
     (void)net_close(&sock);
     return 0;
 }
@@ -219,7 +219,7 @@ static void mqtt_on_message(const char *topic, const uint8_t *payload,
                             uint32_t len, void *user)
 {
     (void)user;
-    ros_printf("mqtt: %s = %.*s\n", topic, (int)len, (const char *)payload);
+    printf("mqtt: %s = %.*s\n", topic, (int)len, (const char *)payload);
 }
 
 /*
@@ -234,35 +234,35 @@ static int run_mqtt(const char *host, uint16_t port)
     int i;
     int rc;
 
-    ros_printf("--- MQTT %s:%u ---\n", host, (unsigned)port);
+    printf("--- MQTT %s:%u ---\n", host, (unsigned)port);
     memset(&opt, 0, sizeof(opt));
     opt.client_id = DEMO_MQTT_CLIENT_ID;
     opt.keepalive_s = 60U;
     opt.clean_session = true;
 
     (void)mqtt_client_init(&s_mqtt, mqtt_on_message, NULL);
-    ros_puts("mqtt: connecting...");
+    puts("mqtt: connecting...");
     rc = mqtt_connect(&s_mqtt, host, port, &opt, 20000U);
     if (rc != NET_OK) {
-        ros_printf("mqtt: connect failed (%d)\n", rc);
+        printf("mqtt: connect failed (%d)\n", rc);
         return -1;
     }
-    ros_puts("mqtt: connected");
+    puts("mqtt: connected");
     if (mqtt_subscribe(&s_mqtt, DEMO_MQTT_TOPIC, 0U) == NET_OK) {
-        ros_puts("mqtt: subscribe ok");
+        puts("mqtt: subscribe ok");
     } else {
-        ros_puts("mqtt: subscribe failed");
+        puts("mqtt: subscribe failed");
     }
     if (mqtt_publish(&s_mqtt, DEMO_MQTT_TOPIC, "hello", 5U, 0U, false) == NET_OK) {
-        ros_puts("mqtt: publish ok");
+        puts("mqtt: publish ok");
     } else {
-        ros_puts("mqtt: publish failed");
+        puts("mqtt: publish failed");
     }
     for (i = 0; i < 50; i++) {
         (void)mqtt_poll(&s_mqtt, 100U);
     }
     (void)mqtt_disconnect(&s_mqtt);
-    ros_puts("mqtt: done");
+    puts("mqtt: done");
     return 0;
 }
 
@@ -281,7 +281,7 @@ static int cmd_all(cmd_ctx_t *ctx, const char *args)
     (void)run_http(DEMO_HTTP_URL);
     (void)run_net(DEMO_TCP_HOST, (uint16_t)DEMO_TCP_PORT);
     (void)run_mqtt(DEMO_MQTT_HOST, (uint16_t)DEMO_MQTT_PORT);
-    ros_puts("ml307: all tests done");
+    puts("ml307: all tests done");
     return 0;
 }
 

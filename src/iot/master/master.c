@@ -171,7 +171,7 @@ static void make_id(char *out, uint32_t cap)
     uint32_t t = ros_tick_get();
     uint32_t s = ++s_m.next_seq;
 
-    (void)str_printf(out, cap, "%08lx-%04lx-4%03lx-8%03lx-%08lx%04lx",
+    (void)snprintf(out, cap, "%08lx-%04lx-4%03lx-8%03lx-%08lx%04lx",
                      (unsigned long)t, (unsigned long)(s & 0xFFFFU),
                      (unsigned long)((t >> 8) & 0x0FFFU),
                      (unsigned long)((s >> 4) & 0x0FFFU),
@@ -232,7 +232,7 @@ static int publish_suffix_var(const char *suffix, const var_t *root)
     if (suffix == NULL) {
         return -1;
     }
-    if ((size_t)str_printf(topic, sizeof(topic), "%s/%s",
+    if ((size_t)snprintf(topic, sizeof(topic), "%s/%s",
                            s_m.prefix, suffix) >= sizeof(topic)) {
         return -1;
     }
@@ -247,7 +247,7 @@ static int publish_payload(const char *suffix, const char *payload,
     if (suffix == NULL || payload == NULL) {
         return -1;
     }
-    if ((size_t)str_printf(topic, sizeof(topic), "%s/%s",
+    if ((size_t)snprintf(topic, sizeof(topic), "%s/%s",
                            s_m.prefix, suffix) >= sizeof(topic)) {
         return -1;
     }
@@ -424,14 +424,14 @@ static int master_load_config(void)
 
         if (master_auth_password(s_m.model_id, s_m.device_id,
                                  s_m.model_secret, s_m.password) != 0 ||
-            (size_t)str_printf(s_m.prefix, sizeof(s_m.prefix), "$thing/%s",
+            (size_t)snprintf(s_m.prefix, sizeof(s_m.prefix), "$thing/%s",
                                s_m.device_id) >= sizeof(s_m.prefix)) {
             rc = -1;
         }
     }
 
     if (cc != &local) {
-        ros_mem_free(cc);
+        free(cc);
     }
     return rc;
 }
@@ -473,7 +473,7 @@ int master_start(void)
                                 sizeof(k_down_suffix[0])); i++) {
         char topic[96];
 
-        if ((size_t)str_printf(topic, sizeof(topic), "%s/%s",
+        if ((size_t)snprintf(topic, sizeof(topic), "%s/%s",
                                s_m.prefix, k_down_suffix[i]) >= sizeof(topic)) {
             failures++;
             continue;
@@ -646,7 +646,7 @@ int master_reply(const char *topic, const var_t *req, int ret,
     if (topic == NULL) {
         return -1;
     }
-    if ((size_t)str_printf(resp_topic, sizeof(resp_topic), "%s/response",
+    if ((size_t)snprintf(resp_topic, sizeof(resp_topic), "%s/response",
                            topic) >= sizeof(resp_topic)) {
         return -1;
     }

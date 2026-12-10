@@ -714,9 +714,9 @@ uint8_t gateway_online_count(void)
 
 /*
  * 生成多行状态文本到 buf（调用方已持锁）。
- * 返回写入字节数（不含结尾 NUL，str_printf 语义）；负值表示参数非法或缓冲区不足。
+ * 返回写入字节数（不含结尾 NUL，snprintf 语义）；负值表示参数非法或缓冲区不足。
  * 内容：汇总行（主站/模型/设备/在线数）+ 每个主站一行 + 每台设备一行。
- * 边界：每轮拼接前判断 n < cap，str_printf 返回负值即停止，
+ * 边界：每轮拼接前判断 n < cap，snprintf 返回负值即停止，
  *       保证不会写出 buf 之外。
  */
 static int gateway_status_impl(char *buf, uint32_t cap)
@@ -727,7 +727,7 @@ static int gateway_status_impl(char *buf, uint32_t cap)
     if (buf == NULL || cap == 0U) {
         return GATEWAY_ERR_PARAM;
     }
-    n = str_printf(buf, cap,
+    n = snprintf(buf, cap,
                    "gateway: dir=%s masters=%u models=%u devices=%u online=%u\n",
                    GATEWAY_DEFAULT_DIR, (unsigned)gateway_master_count(),
                    (unsigned)thing_model_count(),
@@ -744,7 +744,7 @@ static int gateway_status_impl(char *buf, uint32_t cap)
         if (m == NULL) {
             continue;
         }
-        x = str_printf(buf + n, cap - (uint32_t)n,
+        x = snprintf(buf + n, cap - (uint32_t)n,
                        "  [m%u] %s devs=%u polls=%u err=%u\n",
                        (unsigned)i,
                        (m->proto != NULL) ? m->proto->name : "?",
@@ -762,7 +762,7 @@ static int gateway_status_impl(char *buf, uint32_t cap)
             if (d == NULL) {
                 continue;
             }
-            y = str_printf(buf + n, cap - (uint32_t)n,
+            y = snprintf(buf + n, cap - (uint32_t)n,
                            "       %-12s product=%-12s addr=%u values=%u "
                            "polls=%u err=%u %s\n",
                            d->base.id, d->base.product_id,

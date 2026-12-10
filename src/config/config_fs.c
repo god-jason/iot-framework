@@ -7,6 +7,7 @@
  */
 
 #include "config_fs.h"
+#include "common.h"
 
 #ifdef FS_ENABLE
 
@@ -33,7 +34,7 @@ static int cfg_path(const char *key, char *buf, uint32_t cap)
         return -1;
     }
     sep = (s_dir[0] != '\0' && s_dir[strlen(s_dir) - 1U] == '/') ? "" : "/";
-    if ((uint32_t)str_printf(buf, cap, "%s%s%s.json", s_dir, sep, key) >= cap) {
+    if ((uint32_t)snprintf(buf, cap, "%s%s%s.json", s_dir, sep, key) >= cap) {
         return -1;
     }
     return 0;
@@ -82,19 +83,19 @@ static void *fs_store_get(const config_item_t *item)
     if (fs_exists(path) != 1) {
         return NULL;
     }
-    out = ros_mem_malloc(item->size);
+    out = malloc(item->size);
     if (out == NULL) {
         return NULL;
     }
     memset(out, 0, item->size);
     if (file_stream_open_read(&fs, path) != 0) {
-        ros_mem_free(out);
+        free(out);
         return NULL;
     }
     ok = item->from_json_stream(out, (stream_t *)&fs);
     file_stream_close(&fs);
     if (!ok) {
-        ros_mem_free(out);
+        free(out);
         return NULL;
     }
     return out;
@@ -138,7 +139,7 @@ int config_fs_init(const char *dir)
     if (dir == NULL || dir[0] == '\0') {
         dir = "/cfg";
     }
-    if ((uint32_t)str_printf(s_dir, sizeof(s_dir), "%s", dir) >=
+    if ((uint32_t)snprintf(s_dir, sizeof(s_dir), "%s", dir) >=
         (uint32_t)sizeof(s_dir)) {
         return -1;
     }

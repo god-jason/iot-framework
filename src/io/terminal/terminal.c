@@ -501,7 +501,7 @@ int terminal_exec_script(terminal_t *term, const char *script)
     in = (stream_t *)&ss;
 
     for (;;) {
-        int n = stream_gets(in, line, sizeof(line));
+        int n = stream_gets(in, line);
         int r;
 
         if (n < 0) {

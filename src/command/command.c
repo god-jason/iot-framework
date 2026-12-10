@@ -376,12 +376,12 @@ void cmd_ctx_debug(const cmd_t *cmd, const cmd_ctx_t *ctx, char *buf, uint32_t c
         return;
     }
     if (cmd == NULL) {
-        (void)str_printf(buf, cap, "state=%s remain=%u%s res=%d",
+        (void)snprintf(buf, cap, "state=%s remain=%u%s res=%d",
                          cmd_state_name(ctx->state), (unsigned)ctx->remain,
                          ctx->paused ? " [paused]" : "", ctx->result);
         return;
     }
-    (void)str_printf(buf, cap, "%s state=%s remain=%u%s%s res=%d",
+    (void)snprintf(buf, cap, "%s state=%s remain=%u%s%s res=%d",
                      cmd->name, cmd_state_name(ctx->state),
                      (unsigned)ctx->remain,
                      ctx->paused ? " [paused]" : "",

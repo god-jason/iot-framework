@@ -7,6 +7,7 @@
  */
 
 #include "version.h"
+#include "common.h"
 #include "ros.h"
 #include "strings.h"
 #include "vec.h"
@@ -103,7 +104,7 @@ void version_print(void)
         const version_item_t *it = (const version_item_t *)vec_at(&s_items, i);
 
         if (it != NULL) {
-            ros_printf("%s: %s\n", it->name, it->value);
+            printf("%s: %s\n", it->name, it->value);
         }
     }
 }
@@ -128,7 +129,7 @@ int version_format(char *buf, size_t cap)
         if (it == NULL || pos >= (uint32_t)cap - 1U) {
             continue;
         }
-        w = str_printf(&buf[pos], (uint32_t)(cap - pos), "%s: %s\n",
+        w = snprintf(&buf[pos], (uint32_t)(cap - pos), "%s: %s\n",
                        it->name, it->value);
         if (w < 0) {
             break;

@@ -130,7 +130,7 @@ void app_main(void *arg)
     app_register_commands();
 
     if (app_config_init() != 0) {
-        ros_puts("app: config init failed");
+        puts("app: config init failed");
     }
 
     /* Modbus RTU 从站（按配置打开串口）+ 协议注册 */
@@ -139,13 +139,13 @@ void app_main(void *arg)
 
     /* 采集网关：加载配置并创建采集任务 */
     if (gateway_start() != GATEWAY_OK) {
-        ros_printf("gateway: start failed\n");
+        printf("gateway: start failed\n");
     }
 
     /* 终端：UART1（app_uart_console）包装成 stream，由主循环 tick 驱动 */
     if (uart_stream_attach(&s_term_stream, app_uart_console(), 3000U) != 0 ||
         terminal_default_init((stream_t *)&s_term_stream) != 0) {
-        ros_printf("term: init failed\n");
+        printf("term: init failed\n");
     }
 
     /* ML307：与 f407ve 相同的初始化方式（AT 引擎 + PDP），失败只跑本地功能 */

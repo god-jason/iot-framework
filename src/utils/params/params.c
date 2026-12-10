@@ -193,9 +193,9 @@ static int params_fmt_value(char *buf, uint32_t size, float v)
         fp = 0U;
     }
     if (decimals == 0U) {
-        return str_printf(buf, size, "%s%u", neg ? "-" : "", (unsigned)ip);
+        return snprintf(buf, size, "%s%u", neg ? "-" : "", (unsigned)ip);
     }
-    n = str_printf(buf, size, "%s%u.%0*u", neg ? "-" : "", (unsigned)ip,
+    n = snprintf(buf, size, "%s%u.%0*u", neg ? "-" : "", (unsigned)ip,
                    (int)decimals, (unsigned)fp);
     dot = strchr(buf, '.');
     if (dot != NULL) {
@@ -243,7 +243,7 @@ int params_serialize(const param_store_t *store, char *buf, uint32_t size)
         if (params_fmt_value(val, sizeof(val), store->items[i].value) < 0) {
             return -1;
         }
-        n = str_printf(buf + off, (uint32_t)remain, "%s=%s\n",
+        n = snprintf(buf + off, (uint32_t)remain, "%s=%s\n",
                        store->items[i].name, val);
         if (n < 0 || n >= remain) {
             return -1;

@@ -144,7 +144,7 @@ void app_main(void *arg)
 
     app_register_commands();
 
-    ros_puts("ml307 demo app ready: type 'help' for commands\r\n");
+    puts("ml307 demo app ready: type 'help' for commands\r\n");
 
     (void)fs_mfs_init(&s_fs_cfg);
 
@@ -154,13 +154,13 @@ void app_main(void *arg)
 
     /* 采集网关：加载配置并创建采集任务 */
     if (gateway_start() != GATEWAY_OK) {
-        ros_printf("gateway: start failed\n");
+        printf("gateway: start failed\n");
     }
 
     /* 终端：UART1（board_uart1）包装成 stream，由主循环 tick 驱动 */
     if (uart_stream_attach(&s_term_stream, board_uart1(), 3000U) != 0 ||
         terminal_default_init((stream_t *)&s_term_stream) != 0) {
-        ros_printf("term: init failed\n");
+        printf("term: init failed\n");
     }
 
     /* ML307：AT 引擎 + PDP；失败只跑本地功能 */

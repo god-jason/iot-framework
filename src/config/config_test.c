@@ -6,6 +6,7 @@
  */
 
 #include "test.h"
+#include "common.h"
 #include "config.h"
 #include "ros_mem.h"
 
@@ -116,13 +117,13 @@ static void *t_get(const config_item_t *item)
     if (slot == NULL) {
         return NULL;
     }
-    out = ros_mem_malloc(item->size);
+    out = malloc(item->size);
     if (out == NULL) {
         return NULL;
     }
     memset(out, 0, item->size);
     if (item->unflatten(out, slot->value, slot->len) < 0) {
-        ros_mem_free(out);
+        free(out);
         return NULL;
     }
     return out;
@@ -203,7 +204,7 @@ static int load_value(uint32_t *value)
         return CONFIG_NONE;
     }
     *value = s->value;
-    ros_mem_free(s);
+    free(s);
     return CONFIG_OK;
 }
 
@@ -258,7 +259,7 @@ void ut_config(void)
         TF_CHECK(raw != NULL);
         if (raw != NULL) {
             TF_CHECK_INT(raw->value, 22U);
-            ros_mem_free(raw);
+            free(raw);
         }
     }
     tf_end();

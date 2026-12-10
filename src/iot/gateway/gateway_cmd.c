@@ -23,7 +23,7 @@
 /* 定点格式化（不依赖 printf 的 %f：newlib-nano 下 %f 不可用） */
 /*
  * 把浮点值格式化为 3 位小数的定点文本（四舍五入，负数带符号）。
- * 输出形如 "-1.234"，写入 out（容量 cap，str_printf 保证 NUL 结尾）。
+ * 输出形如 "-1.234"，写入 out（容量 cap，snprintf 保证 NUL 结尾）。
  * 为什么不用 %f：newlib-nano 默认未启用浮点 printf。
  * 边界：先放大 1000 倍再取整，避免直接截断产生末位偏差；
  *       ip==0 且为负（如 -0.5）时必须显式补 '-'，否则符号会丢失。
@@ -39,9 +39,9 @@ static void fmt_value(float value, char *out, uint32_t cap)
         fp = -fp;
     }
     if (mv < 0 && ip == 0) {
-        (void)str_printf(out, cap, "-%ld.%03ld", ip, fp);
+        (void)snprintf(out, cap, "-%ld.%03ld", ip, fp);
     } else {
-        (void)str_printf(out, cap, "%ld.%03ld", ip, fp);
+        (void)snprintf(out, cap, "%ld.%03ld", ip, fp);
     }
 }
 

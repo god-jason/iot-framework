@@ -17,7 +17,7 @@
  *   config_init(&s_ops);
  *   my_cfg_t *cfg = config_load(KEY);      // ros_mem 分配
  *   ...
- *   ros_mem_free(cfg);
+ *   free(cfg);
  *   config_save(KEY, &my_cfg, sizeof(my_cfg));
  */
 

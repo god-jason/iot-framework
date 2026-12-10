@@ -6,6 +6,7 @@
  */
 
 #include "gateway_load.h"
+#include "common.h"
 #include "gateway.h"
 
 #include "config.h"
@@ -32,17 +33,17 @@ static devices_t s_devices;
 /* dir + "/" + name；dir 为空或以 '/' 结尾时不重复加分隔符 */
 /*
  * dir 为空时按根目录拼成 "/name"；只处理 '/' 分隔符（VFS 风格）。
- * 输出始终 NUL 结尾，超长会被 str_printf 截断（不做错误上报）。
+ * 输出始终 NUL 结尾，超长会被 snprintf 截断（不做错误上报）。
  */
 static void gw_path_join(char *out, uint32_t cap, const char *dir,
                          const char *name)
 {
     if (dir == NULL || dir[0] == '\0') {
-        (void)str_printf(out, cap, "/%s", name);
+        (void)snprintf(out, cap, "/%s", name);
     } else if (dir[strlen(dir) - 1U] == '/') {
-        (void)str_printf(out, cap, "%s%s", dir, name);
+        (void)snprintf(out, cap, "%s%s", dir, name);
     } else {
-        (void)str_printf(out, cap, "%s/%s", dir, name);
+        (void)snprintf(out, cap, "%s/%s", dir, name);
     }
 }
 #endif
@@ -102,7 +103,7 @@ int gateway_load_link_config(void)
     gateway_load_reset();
     s_links = *cfg;                 /* 接管 vec 所有权 */
     memset(cfg, 0, sizeof(*cfg));
-    ros_mem_free(cfg);
+    free(cfg);
 
     for (i = 0U; i < vec_size(&s_links.links); i++) {
         const link_t *l = (const link_t *)vec_at(&s_links.links, i);
@@ -201,19 +202,19 @@ int gateway_load_model_json(const char *dir, const char *pid)
     if (thing_model_find(pid) != NULL) {
         return GATEWAY_OK;
     }
-    m = (thing_model_t *)ros_mem_calloc(1U, sizeof(*m));
+    m = (thing_model_t *)calloc(1U, sizeof(*m));
     if (m == NULL) {
         return GATEWAY_ERR_LIMIT;
     }
-    (void)str_printf(name, sizeof(name), "%s.json", pid);
+    (void)snprintf(name, sizeof(name), "%s.json", pid);
     gw_path_join(path, sizeof(path), dir, name);
     if (thing_model_from_json_file(m, pid, path) != 0) {
-        ros_mem_free(m);
+        free(m);
         return GATEWAY_OK;          /* 模型缺失：设备保留，暂不取值 */
     }
     if (gw_model_register_new(m) != GATEWAY_OK) {
         STRUCT_FREE(thing_model_t, m);
-        ros_mem_free(m);
+        free(m);
         return GATEWAY_ERR_LIMIT;
     }
     return GATEWAY_OK;
@@ -252,7 +253,7 @@ int gateway_load_model_config(const char *pid)
     rc = gw_model_register_new(m);
     if (rc != GATEWAY_OK) {
         STRUCT_FREE(thing_model_t, m);
-        ros_mem_free(m);
+        free(m);
     }
     return rc;
 }
@@ -370,7 +371,7 @@ int gateway_load_devices_config(void)
     gw_devices_free();
     s_devices = *cfg;               /* 接管 vec 所有权 */
     memset(cfg, 0, sizeof(*cfg));
-    ros_mem_free(cfg);
+    free(cfg);
 
     rc = gw_devices_attach_all();
     gw_devices_free();

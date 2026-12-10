@@ -3,6 +3,7 @@
  */
 
 #include "thing.h"
+#include "common.h"
 
 #include "map.h"
 #include "ros.h"
@@ -265,7 +266,7 @@ void thing_model_free_all(void)
 
         if (m != NULL) {
             STRUCT_FREE(thing_model_t, m);
-            ros_mem_free(m);
+            free(m);
         }
     }
     map_clear(&s_models);

@@ -146,7 +146,7 @@ char *str_dup(const char *s)
         return NULL;
     }
     len = strlen(s);
-    p = (char *)ros_mem_malloc(len + 1U);
+    p = (char *)malloc(len + 1U);
     if (p == NULL) {
         return NULL;
     }
@@ -236,7 +236,8 @@ uint32_t str_to_lower(char *s)
  * 返回实际段数；s/items 为 NULL 或 max_items 为 0 时返回 0。
  * 不分配内存：items 指向 s 内部，s 必须保持可写且生命周期覆盖 items。
  */
-/* ---------------- 切分 ---------------- */uint32_t str_split(char *s, char delim, char **items, uint32_t max_items)
+/* ---------------- 切分 ---------------- */
+uint32_t str_split(char *s, char delim, char **items, uint32_t max_items)
 {
     uint32_t count = 0U;
     char *p;
@@ -576,8 +577,8 @@ int str_vsnprintf(char *buf, uint32_t cap, const char *fmt, va_list ap)
     return f.total;
 }
 
-/* str_vsnprintf 的可变参数包装：参数与返回值语义完全一致。 */
-int str_printf(char *buf, uint32_t cap, const char *fmt, ...)
+/* str_vsnprintf 的可变参数包装：参数与返回值语义完全一致；宏 snprintf 的实现。 */
+int str_snprintf(char *buf, uint32_t cap, const char *fmt, ...)
 {
     va_list ap;
     int n;

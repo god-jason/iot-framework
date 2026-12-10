@@ -11,6 +11,7 @@
  */
 
 #include "var_json.h"
+#include "common.h"
 #include "json_in.h"
 #include "json_out.h"
 
@@ -182,7 +183,7 @@ char *var_to_json(const var_t *v)
     if (need == UINT32_MAX) {
         return NULL;                    /* need + 1 会回绕 */
     }
-    text = (char *)ros_mem_malloc(need + 1U);
+    text = (char *)malloc(need + 1U);
     if (text == NULL) {
         return NULL;
     }
@@ -190,7 +191,7 @@ char *var_to_json(const var_t *v)
         json_out_init(&o, (stream_t *)&ss) != JSON_OUT_OK ||
         !var_json_write(v, &o, 0U) ||
         json_out_deinit(&o) != JSON_OUT_OK) {
-        ros_mem_free(text);
+        free(text);
         return NULL;
     }
     return text;
@@ -204,7 +205,7 @@ char *var_to_json(const var_t *v)
 void var_free_json(char *text)
 {
     if (text != NULL) {
-        ros_mem_free(text);
+        free(text);
     }
 }
 

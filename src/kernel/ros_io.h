@@ -88,11 +88,12 @@ static inline int ros_getchar(void)
     return stream_getchar(ros_stdio());
 }
 
-/* 读一行（去掉 CR/LF），返回长度 */
-static inline int ros_gets(char *buf, uint32_t cap)
-{
-    return stream_gets(ros_stdio(), buf, cap);
-}
+/*
+ * 读一行（去掉 CR/LF），返回长度。
+ * 宏形式：容量由 stream_gets 用 sizeof(buf) 推导，仅适用于数组缓冲；
+ * 指针缓冲请直接调用 stream_gets_cap(ros_stdio(), buf, cap)。
+ */
+#define ros_gets(buf) stream_gets(ros_stdio(), (buf))
 
 /* 支持 %d %u %x %s %c %%（实现见 ros_io.c，转发 stream_vscanf） */
 int ros_scanf(const char *fmt, ...);

@@ -81,7 +81,7 @@ static uint32_t ros_mem_size32(size_t size)
  * 物理布局：内存池被切分为连续的块，每块头包含：
  *   size      块总大小（含头），低 1 位标记是否空闲
  *   prev_phys 物理前一块指针（首块为 NULL）
- *   u.free    空闲时挂入两级空闲链表
+ *   u.free_list 空闲时挂入两级空闲链表
  *   u.used    已分配时保存用户辅助指针
  *
  * 空闲块索引（两级位图）：
@@ -102,7 +102,7 @@ typedef struct mem_block {
         struct {
             struct mem_block *next;
             struct mem_block *prev;
-        } free;
+        } free_list;
         struct {
             void *data;             /* 用户辅助信息 */
         } used;
@@ -236,10 +236,10 @@ static void mem_list_insert(mem_block_t *b)
     int sl;
 
     mem_mapping(MEM_GET_SIZE(b), &fl, &sl);
-    b->u.free.prev = NULL;
-    b->u.free.next = s_free[fl][sl];
-    if (b->u.free.next != NULL) {
-        b->u.free.next->u.free.prev = b;
+    b->u.free_list.prev = NULL;
+    b->u.free_list.next = s_free[fl][sl];
+    if (b->u.free_list.next != NULL) {
+        b->u.free_list.next->u.free_list.prev = b;
     }
     s_free[fl][sl] = b;
     s_fl_bitmap |= ((uint32_t)1U << (unsigned)fl);
@@ -252,16 +252,16 @@ static void mem_list_remove(mem_block_t *b)
     int sl;
 
     mem_mapping(MEM_GET_SIZE(b), &fl, &sl);
-    if (b->u.free.prev != NULL) {
-        b->u.free.prev->u.free.next = b->u.free.next;
+    if (b->u.free_list.prev != NULL) {
+        b->u.free_list.prev->u.free_list.next = b->u.free_list.next;
     } else {
-        s_free[fl][sl] = b->u.free.next;
+        s_free[fl][sl] = b->u.free_list.next;
     }
-    if (b->u.free.next != NULL) {
-        b->u.free.next->u.free.prev = b->u.free.prev;
+    if (b->u.free_list.next != NULL) {
+        b->u.free_list.next->u.free_list.prev = b->u.free_list.prev;
     }
-    b->u.free.next = NULL;
-    b->u.free.prev = NULL;
+    b->u.free_list.next = NULL;
+    b->u.free_list.prev = NULL;
 
     if (s_free[fl][sl] == NULL) {
         s_sl_bitmap[fl] &= ~((uint32_t)1U << (unsigned)sl);
@@ -326,8 +326,8 @@ static void mem_trim(mem_block_t *b, size_t want)
     rest = (mem_block_t *)((uint8_t *)b + want);
     rest->size = (cur - want) | MEM_FLAG_FREE;
     rest->prev_phys = b;
-    rest->u.free.next = NULL;
-    rest->u.free.prev = NULL;
+    rest->u.free_list.next = NULL;
+    rest->u.free_list.prev = NULL;
     b->size = want;
 
     /* 收缩产生的空闲块可能与后面的空闲块相邻，先合并 */
@@ -365,7 +365,7 @@ static mem_block_t *mem_find(size_t want)
                 if (MEM_GET_SIZE(b) >= want) {
                     return b;
                 }
-                b = b->u.free.next;
+                b = b->u.free_list.next;
             }
             sl_map &= ~((uint32_t)1U << (unsigned)idx);
         }
@@ -405,8 +405,8 @@ static int mem_init(void *pool, size_t size)
     s_heap_end = (uint8_t *)end;
     s_heap->size = total | MEM_FLAG_FREE;
     s_heap->prev_phys = NULL;
-    s_heap->u.free.next = NULL;
-    s_heap->u.free.prev = NULL;
+    s_heap->u.free_list.next = NULL;
+    s_heap->u.free_list.prev = NULL;
     s_ready = true;
     mem_list_insert(s_heap);
     return 0;
@@ -475,8 +475,8 @@ static void mem_free(void *ptr)
     if (next != NULL) {
         next->prev_phys = b;
     }
-    b->u.free.next = NULL;
-    b->u.free.prev = NULL;
+    b->u.free_list.next = NULL;
+    b->u.free_list.prev = NULL;
     mem_list_insert(b);
 }
 

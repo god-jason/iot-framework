@@ -214,7 +214,7 @@ static ml307_net_socket_t *ml307_net_alloc(int *id_out)
         if (s_sock_by_id[i] != NULL) {
             continue;
         }
-        s = (ml307_net_socket_t *)ros_mem_calloc(1U, sizeof(*s));
+        s = (ml307_net_socket_t *)calloc(1U, sizeof(*s));
         if (s == NULL) {
             return NULL;
         }
@@ -239,7 +239,7 @@ static void ml307_net_free(int id)
     s_sock_by_id[id] = NULL;
     ros_port_critical_exit();
     if (s != NULL) {
-        ros_mem_free(s);
+        free(s);
     }
 }
 
@@ -323,7 +323,7 @@ int net_deinit(void)
         if (s_sock_by_id[i] != NULL) {
             char cmd[32];
 
-            str_printf(cmd, sizeof(cmd), "AT+MIPCLOSE=%d", i);
+            snprintf(cmd, sizeof(cmd), "AT+MIPCLOSE=%d", i);
             (void)at_exec(cmd, 3000);
             ml307_net_free(i);
         }
@@ -368,10 +368,10 @@ int net_open(net_sock_t *sock, net_type_t type, const char *host,
     s_open_result = -1;
 
     /* 模组可能残留同 id 的连接（例如上次异常退出），先关掉 */
-    (void)str_printf(cmd, sizeof(cmd), "AT+MIPCLOSE=%d", id);
+    (void)snprintf(cmd, sizeof(cmd), "AT+MIPCLOSE=%d", id);
     (void)at_exec(cmd, 3000U);
 
-    str_printf(cmd, sizeof(cmd), "AT+MIPOPEN=%d,\"%s\",\"%s\",%u",
+    snprintf(cmd, sizeof(cmd), "AT+MIPOPEN=%d,\"%s\",\"%s\",%u",
              id, proto, host, (unsigned)port);
     if (at_exec(cmd, wait) != AT_RESULT_OK) {
         ml307_net_free(id);
@@ -387,7 +387,7 @@ int net_open(net_sock_t *sock, net_type_t type, const char *host,
     }
     if (!s_open_done || s_open_id != id || s_open_result != 0) {
         /* 清掉模组侧半开连接 */
-        (void)str_printf(cmd, sizeof(cmd), "AT+MIPCLOSE=%d", id);
+        (void)snprintf(cmd, sizeof(cmd), "AT+MIPCLOSE=%d", id);
         (void)at_exec(cmd, 3000U);
         ml307_net_free(id);
         return NET_ERR_IO;
@@ -429,7 +429,7 @@ int net_send(net_sock_t *sock, const void *data, uint32_t len)
         return 0;
     }
 
-    str_printf(cmd, sizeof(cmd), "AT+MIPSEND=%d,%u", id, (unsigned)len);
+    snprintf(cmd, sizeof(cmd), "AT+MIPSEND=%d,%u", id, (unsigned)len);
 
     memset(&phase, 0, sizeof(phase));
     phase.command = cmd;
@@ -505,7 +505,7 @@ int net_close(net_sock_t *sock)
     }
     if (net_is_open(sock)) {
         s = (ml307_net_socket_t *)sock->user;
-        str_printf(cmd, sizeof(cmd), "AT+MIPCLOSE=%d", s->id);
+        snprintf(cmd, sizeof(cmd), "AT+MIPCLOSE=%d", s->id);
         (void)at_exec(cmd, 3000);
         ml307_net_free(s->id);
     }
@@ -534,7 +534,7 @@ int net_dns_resolve(const char *host, char *ip, uint32_t size)
     s_dns_done = false;
     s_dns_ip[0] = '\0';
 
-    str_printf(cmd, sizeof(cmd), "AT+MDNSGIP=\"%s\"", host);
+    snprintf(cmd, sizeof(cmd), "AT+MDNSGIP=\"%s\"", host);
     if (at_exec(cmd, 30000U) != AT_RESULT_OK) {
         return NET_ERR_IO;
     }

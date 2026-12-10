@@ -122,27 +122,27 @@ static int nav_ensure(void)
         return 0;
     }
     if (s_g == NULL) {
-        s_g = (uint32_t *)ros_mem_calloc(NAVIGATION_MAX_CELLS, sizeof(*s_g));
+        s_g = (uint32_t *)calloc(NAVIGATION_MAX_CELLS, sizeof(*s_g));
     }
     if (s_parent == NULL) {
-        s_parent = (int32_t *)ros_mem_calloc(NAVIGATION_MAX_CELLS, sizeof(*s_parent));
+        s_parent = (int32_t *)calloc(NAVIGATION_MAX_CELLS, sizeof(*s_parent));
     }
     if (s_closed == NULL) {
-        s_closed = (uint8_t *)ros_mem_calloc(NAVIGATION_MAX_CELLS, sizeof(*s_closed));
+        s_closed = (uint8_t *)calloc(NAVIGATION_MAX_CELLS, sizeof(*s_closed));
     }
     if (vec_data(&s_open) == NULL) {
         (void)vec_init(&s_open, sizeof(uint32_t), NAVIGATION_MAX_CELLS);
     }
     if (s_in_open == NULL) {
-        s_in_open = (uint8_t *)ros_mem_calloc(NAVIGATION_MAX_CELLS, sizeof(*s_in_open));
+        s_in_open = (uint8_t *)calloc(NAVIGATION_MAX_CELLS, sizeof(*s_in_open));
     }
     if (s_g == NULL || s_parent == NULL || s_closed == NULL ||
         vec_data(&s_open) == NULL || s_in_open == NULL) {
-        ros_mem_free(s_g);
-        ros_mem_free(s_parent);
-        ros_mem_free(s_closed);
+        free(s_g);
+        free(s_parent);
+        free(s_closed);
         vec_deinit(&s_open);
-        ros_mem_free(s_in_open);
+        free(s_in_open);
         s_g = NULL;
         s_parent = NULL;
         s_closed = NULL;

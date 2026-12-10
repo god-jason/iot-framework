@@ -7,6 +7,7 @@
  */
 
 #include "ros.h"
+#include "common.h"
 #include "app.h"
 #include "banner.h"
 #include "version.h"
@@ -22,7 +23,7 @@ __attribute__((weak)) void app_main(void *arg)
     version_print();
 
     for (;;) {
-        ros_printf("[app] app_main not linked, please link apps/<name>/app_main.c\n");
+        printf("[app] app_main not linked, please link apps/<name>/app_main.c\n");
         ros_sleep_ms(1000U);
     }
 }

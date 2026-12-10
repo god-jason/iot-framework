@@ -137,7 +137,7 @@ void ut_io(void)
     {
         char line[8];
 
-        TF_CHECK_INT(ros_gets(line, (uint32_t)sizeof(line)), 3);
+        TF_CHECK_INT(ros_gets(line), 3);
         TF_CHECK(memcmp(line, "abc", 4) == 0);
     }
 

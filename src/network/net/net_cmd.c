@@ -31,7 +31,7 @@ static void net_ping_reply(uint32_t seq, uint32_t rtt, bool ok, void *user)
               (ctx != NULL) ? ctx->addr : "?", (unsigned)seq,
               (unsigned)rtt);
     } else {
-        ros_printf("request timeout: seq=%u\n", (unsigned)seq);
+        printf("request timeout: seq=%u\n", (unsigned)seq);
     }
 }
 

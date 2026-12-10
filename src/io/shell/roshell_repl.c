@@ -6,6 +6,7 @@
  */
 
 #include "roshell_repl.h"
+#include "common.h"
 #include "roshell_io.h"
 #include "ros.h"
 
@@ -70,7 +71,7 @@ roshell_t *rs_shell_start(const char *version)
 
     rs = rs_create();
     if (rs == NULL) {
-        ros_printf("shell: out of memory\r\n");
+        printf("shell: out of memory\r\n");
         return NULL;
     }
     if (ringbuf_init(&rs->rx, rs->rx_mem, sizeof(rs->rx_mem)) != 0) {
@@ -90,7 +91,7 @@ roshell_t *rs_shell_start(const char *version)
 
         (void)memset(&info, 0, sizeof(info));
         (void)ros_mem_get_info(&info);
-        ros_printf("shell: task create failed (stack=%u, free=%u)\r\n",
+        printf("shell: task create failed (stack=%u, free=%u)\r\n",
                    (unsigned)RS_SHELL_STACK, (unsigned)info.free_bytes);
         rs_destroy(rs);
         return NULL;

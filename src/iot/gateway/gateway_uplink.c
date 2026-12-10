@@ -26,7 +26,7 @@ static void make_msg_id(char *buf, uint32_t cap)
 {
     static uint32_t seq;
 
-    (void)str_printf(buf, cap, "gw-%08x%04x", (unsigned)ros_tick_get(),
+    (void)snprintf(buf, cap, "gw-%08x%04x", (unsigned)ros_tick_get(),
                      (unsigned)(seq++ & 0xFFFFU));
 }
 
@@ -243,7 +243,7 @@ static int gateway_uplink_report_impl(bool force)
                 if (len <= 0) {
                     break;
                 }
-                (void)str_printf(topic, sizeof(topic),
+                (void)snprintf(topic, sizeof(topic),
                                  "$thing/%s/property/report", dev->base.id);
                 if (master_publish_topic(topic, payload, (uint32_t)len) != 0) {
                     return sent;
@@ -310,7 +310,7 @@ static void reply_status(const char *topic, const var_t *req)
                 if (val == NULL || val->qual != VALUE_Q_GOOD) {
                     continue;
                 }
-                (void)str_printf(key, sizeof(key), "%s.%s", d->base.id,
+                (void)snprintf(key, sizeof(key), "%s.%s", d->base.id,
                                  item.key);
                 (void)var_object_put_var(&data, key, &val->value);
             }

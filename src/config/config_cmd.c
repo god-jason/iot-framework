@@ -11,6 +11,7 @@
  */
 
 #include "config_cmd.h"
+#include "common.h"
 
 #include "config.h"
 #include "ros.h"
@@ -63,7 +64,7 @@ static int cfg_list(cmd_ctx_t *ctx)
         data = config_load(item->id);
         if (data != NULL) {
             state = "saved";
-            ros_mem_free(data);
+            free(data);
         }
         cmd_printf(ctx, "%-20s %-20s %5u  %s\n", item->name,
                    item->id, (unsigned)item->size, state);
@@ -75,18 +76,18 @@ static int cfg_list(cmd_ctx_t *ctx)
 static char *cfg_to_json(const config_item_t *item, const void *data)
 {
     uint32_t cap = (uint32_t)item->size * 4U + 64U;
-    char *buf = (char *)ros_mem_malloc(cap);
+    char *buf = (char *)malloc(cap);
     string_stream_t ss;
 
     if (buf == NULL) {
         return NULL;
     }
     if (string_stream_open_write(&ss, buf, cap) != 0) {
-        ros_mem_free(buf);
+        free(buf);
         return NULL;
     }
     if (item->to_json_stream(data, (stream_t *)&ss) != ST_OK) {
-        ros_mem_free(buf);
+        free(buf);
         return NULL;
     }
     return buf;
@@ -101,7 +102,7 @@ static int cfg_get(cmd_ctx_t *ctx, const config_item_t *item)
     if (data == NULL) {
         string_stream_t in;
 
-        data = ros_mem_malloc(item->size);
+        data = malloc(item->size);
         if (data == NULL) {
             cmd_printf(ctx, "cfg: no memory\n");
             return -1;
@@ -112,7 +113,7 @@ static int cfg_get(cmd_ctx_t *ctx, const config_item_t *item)
         }
     }
     json = cfg_to_json(item, data);
-    ros_mem_free(data);
+    free(data);
     if (json == NULL) {
         cmd_printf(ctx, "cfg: to json failed\n");
         return -1;
@@ -125,7 +126,7 @@ static int cfg_get(cmd_ctx_t *ctx, const config_item_t *item)
 /* JSON -> 结构体 -> KV；缺失字段用默认值 */
 static int cfg_set(cmd_ctx_t *ctx, const config_item_t *item, const char *text)
 {
-    void *data = ros_mem_malloc(item->size);
+    void *data = malloc(item->size);
     string_stream_t in;
     int rc;
     char *json;
@@ -139,17 +140,17 @@ static int cfg_set(cmd_ctx_t *ctx, const config_item_t *item, const char *text)
         string_stream_open_read(&in, text, (uint32_t)strlen(text)) != 0 ||
         !item->from_json_stream(data, (stream_t *)&in)) {
         cmd_printf(ctx, "cfg: %s: invalid json\n", item->name);
-        ros_mem_free(data);
+        free(data);
         return -1;
     }
     rc = config_save(item->id, data, item->size);
     if (rc != CONFIG_OK) {
         cmd_printf(ctx, "cfg: %s: save failed (%d)\n", item->name, rc);
-        ros_mem_free(data);
+        free(data);
         return -1;
     }
     json = cfg_to_json(item, data);
-    ros_mem_free(data);
+    free(data);
     if (json != NULL) {
         cmd_printf(ctx, "cfg: %s saved = %s\n", item->name, json);
         var_free_json(json);

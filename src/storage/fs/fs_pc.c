@@ -8,6 +8,7 @@
  */
 
 #include "fs_pc.h"
+#include "common.h"
 
 #if defined(ROS_PLATFORM_PC)
 
@@ -352,7 +353,7 @@ static int pc_op_stat(void *ctx, const char *path, fs_stat_t *out)
     memset(out, 0, sizeof(*out));
     out->type = ((st.st_mode & S_IFDIR) != 0) ? FS_TYPE_DIR : FS_TYPE_FILE;
     out->size = (uint32_t)st.st_size;
-    (void)str_printf(out->name, sizeof(out->name), "%s", path_base(phys));
+    (void)snprintf(out->name, sizeof(out->name), "%s", path_base(phys));
     return FS_OK;
 }
 
@@ -495,7 +496,7 @@ static int pc_op_opendir(void *ctx, const char *path, void **dp)
 /*
  * pc_op_readdir - readdir 回调：读取下一个目录项
  * 返回: 0 有效条目；1 遍历结束；FS_ERR_INVAL 参数非法。
- * 注意: 跳过 "." 与 ".."；对每个条目 stat 以获得类型和大小；str_printf 越界时
+ * 注意: 跳过 "." 与 ".."；对每个条目 stat 以获得类型和大小；snprintf 越界时
  *       保守保留 FS_TYPE_FILE 且 size=0。
  */
 static int pc_op_readdir(void *ctx, void *dp, fs_dirent_t *entry)
@@ -520,7 +521,7 @@ static int pc_op_readdir(void *ctx, void *dp, fs_dirent_t *entry)
         }
         memset(entry, 0, sizeof(*entry));
         entry->type = FS_TYPE_FILE;
-        if (str_printf(full, sizeof(full), "%s/%s", d->path, e->d_name) <
+        if (snprintf(full, sizeof(full), "%s/%s", d->path, e->d_name) <
             (int)sizeof(full)) {
             if (stat(full, &st) == 0) {
                 entry->type = ((st.st_mode & S_IFDIR) != 0) ? FS_TYPE_DIR
@@ -528,7 +529,7 @@ static int pc_op_readdir(void *ctx, void *dp, fs_dirent_t *entry)
                 entry->size = (uint32_t)st.st_size;
             }
         }
-        (void)str_printf(entry->name, sizeof(entry->name), "%s", e->d_name);
+        (void)snprintf(entry->name, sizeof(entry->name), "%s", e->d_name);
         return 0;
     }
 }
@@ -617,10 +618,10 @@ int fs_pc_init(const fs_pc_cfg_t *cfg)
     }
 
     if (fs_mount(s_pc.mount, &s_pc_ops, &s_pc) != FS_OK) {
-        ros_printf("fs: mount '%s' -> '%s' failed\n", s_pc.mount, s_pc.root);
+        printf("fs: mount '%s' -> '%s' failed\n", s_pc.mount, s_pc.root);
         return -1;
     }
-    ros_printf("fs: %s -> %s mounted (host dir)\n", s_pc.mount, s_pc.root);
+    printf("fs: %s -> %s mounted (host dir)\n", s_pc.mount, s_pc.root);
     s_pc.mounted = 1U;
     return 0;
 }

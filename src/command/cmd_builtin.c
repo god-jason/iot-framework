@@ -665,7 +665,7 @@ static bool builtin_gpio_parse_pin(const char *s, uint16_t *pin)
 /* 格式化为 PA5 形式，便于打印 */
 static void builtin_gpio_format_pin(uint16_t pin, char *buf, size_t cap)
 {
-    (void)str_printf(buf, (uint32_t)cap, "P%c%u",
+    (void)snprintf(buf, (uint32_t)cap, "P%c%u",
                      (char)('A' + (char)HAL_PIN_GET_PORT(pin)),
                      (unsigned)HAL_PIN_GET_INDEX(pin));
 }

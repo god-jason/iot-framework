@@ -67,9 +67,9 @@ void ut_stream(void)
     TF_CHECK_INT(stream_read(io, buf, 2U, 0U), 2);
     TF_CHECK(buf[0] == 'a' && buf[1] == 'b');
     TF_CHECK_INT(stream_getchar(io), '1');
-    TF_CHECK_INT(stream_gets(io, line, sizeof(line)), 4);   /* "2-cd\n" -> "2-cd" */
+    TF_CHECK_INT(stream_gets(io, line), 4);   /* "2-cd\n" -> "2-cd" */
     TF_CHECK_STR(line, "2-cd");
-    TF_CHECK_INT(stream_gets(io, line, sizeof(line)), -1);  /* 已到 EOF */
+    TF_CHECK_INT(stream_gets(io, line), -1);  /* 已到 EOF */
 
     /* ---------- scanf ---------- */
     TF_CHECK_INT(string_stream_open_write(&ss, buf, sizeof(buf)), 0);

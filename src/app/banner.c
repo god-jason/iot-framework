@@ -5,6 +5,7 @@
  */
 
 #include "banner.h"
+#include "common.h"
 
 #include "ros.h"
 
@@ -28,6 +29,6 @@ void banner_print(void)
     uint32_t i;
 
     for (i = 0U; k_banner[i] != NULL; i++) {
-        ros_printf("%s\n", k_banner[i]);
+        printf("%s\n", k_banner[i]);
     }
 }

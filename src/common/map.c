@@ -3,6 +3,7 @@
  */
 
 #include "map.h"
+#include "common.h"
 #include "ros.h"
 #include "strings.h"
 
@@ -39,8 +40,8 @@ static uint8_t map_random_level(map_t *m)
 static void map_free_node(map_node_t *node)
 {
     if (node != NULL) {
-        ros_mem_free((void *)node->item.key);
-        ros_mem_free(node);
+        free((void *)node->item.key);
+        free(node);
     }
 }
 
@@ -76,7 +77,7 @@ int map_init(map_t *m)
         return -1;
     }
     memset(m, 0, sizeof(*m));
-    head = (map_node_t *)ros_mem_calloc(
+    head = (map_node_t *)calloc(
         1U, sizeof(*head) + (size_t)MAP_MAX_LEVEL * sizeof(map_node_t *));
     if (head == NULL) {
         return -1;
@@ -112,7 +113,7 @@ void map_deinit(map_t *m)
         return;
     }
     map_clear(m);
-    ros_mem_free(m->head);
+    free(m->head);
     m->head = NULL;
     m->count = 0U;
 }
@@ -167,14 +168,14 @@ bool map_put(map_t *m, const char *key, void *value)
     }
 
     level = map_random_level(m);
-    key_copy = str_dup(key);
+    key_copy = strdup(key);
     if (key_copy == NULL) {
         return false;
     }
-    node = (map_node_t *)ros_mem_calloc(
+    node = (map_node_t *)calloc(
         1U, sizeof(*node) + (size_t)level * sizeof(map_node_t *));
     if (node == NULL) {
-        ros_mem_free(key_copy);
+        free(key_copy);
         return false;
     }
     node->item.key = key_copy;

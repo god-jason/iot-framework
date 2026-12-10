@@ -368,13 +368,13 @@ static uint32_t u64_text(uint64_t v, char *buf)
     int n;
 
     if (v < 1000000000ULL) {
-        n = str_printf(buf, 21U, "%lu", (unsigned long)v);
+        n = snprintf(buf, 21U, "%lu", (unsigned long)v);
     } else if (v < 1000000000000000000ULL) {
-        n = str_printf(buf, 21U, "%lu%09lu",
+        n = snprintf(buf, 21U, "%lu%09lu",
                        (unsigned long)(v / 1000000000ULL),
                        (unsigned long)(v % 1000000000ULL));
     } else {
-        n = str_printf(buf, 21U, "%lu%09lu%09lu",
+        n = snprintf(buf, 21U, "%lu%09lu%09lu",
                        (unsigned long)(v / 1000000000000000000ULL),
                        (unsigned long)((v / 1000000000ULL) % 1000000000ULL),
                        (unsigned long)(v % 1000000000ULL));

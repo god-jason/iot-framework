@@ -11,6 +11,7 @@
  */
 
 #include "var.h"
+#include "common.h"
 
 #include "ros_mem.h"
 #include "strconv.h"
@@ -524,10 +525,10 @@ static void var_free_depth(var_t *v, uint32_t depth)
          */
         if (v->type == VAR_ARRAY && v->value.arr != NULL) {
             vec_deinit(v->value.arr);
-            ros_mem_free(v->value.arr);
+            free(v->value.arr);
         } else if (v->type == VAR_OBJECT && v->value.obj != NULL) {
             map_deinit(v->value.obj);
-            ros_mem_free(v->value.obj);
+            free(v->value.obj);
         }
         var_init(v);
         return;
@@ -544,7 +545,7 @@ static void var_free_depth(var_t *v, uint32_t depth)
             }
         }
         vec_deinit(arr);
-        ros_mem_free(arr);
+        free(arr);
     } else if (v->type == VAR_OBJECT && v->value.obj != NULL) {
         map_t *obj = v->value.obj;
         map_iter_t it;
@@ -556,11 +557,11 @@ static void var_free_depth(var_t *v, uint32_t depth)
 
             if (elem != NULL) {
                 var_free_depth(elem, depth + 1U);
-                ros_mem_free(elem);
+                free(elem);
             }
         }
         map_deinit(obj);
-        ros_mem_free(obj);
+        free(obj);
     }
 
     var_init(v);
@@ -598,12 +599,12 @@ static bool var_clone_depth(const var_t *src, var_t *dst, uint32_t depth)
         if (arr == NULL) {
             return true;                /* NULL 容器等价于空值 */
         }
-        copy = (vec_t *)ros_mem_calloc(1U, sizeof(*copy));
+        copy = (vec_t *)calloc(1U, sizeof(*copy));
         if (copy == NULL) {
             return false;
         }
         if (vec_init(copy, (uint32_t)sizeof(var_t), arr->len) != 0) {
-            ros_mem_free(copy);
+            free(copy);
             return false;
         }
         var_set_array(dst, copy);
@@ -634,32 +635,32 @@ static bool var_clone_depth(const var_t *src, var_t *dst, uint32_t depth)
         if (obj == NULL) {
             return true;
         }
-        copy = (map_t *)ros_mem_calloc(1U, sizeof(*copy));
+        copy = (map_t *)calloc(1U, sizeof(*copy));
         if (copy == NULL) {
             return false;
         }
         if (map_init(copy) != 0) {
-            ros_mem_free(copy);
+            free(copy);
             return false;
         }
         var_set_object(dst, copy);
 
         map_iter_begin(obj, &it);
         while (map_iter_next(&it, &item)) {
-            var_t *val = (var_t *)ros_mem_calloc(1U, sizeof(*val));
+            var_t *val = (var_t *)calloc(1U, sizeof(*val));
 
             if (val == NULL ||
                 !var_clone_depth((const var_t *)item.value, val,
                                  depth + 1U)) {
                 if (val != NULL) {
-                    ros_mem_free(val);
+                    free(val);
                 }
                 var_free(dst);
                 return false;
             }
             if (!map_put(copy, item.key, val)) {
                 var_free(val);
-                ros_mem_free(val);
+                free(val);
                 var_free(dst);
                 return false;
             }
@@ -718,12 +719,12 @@ static bool var_clone_text_depth(const var_t *src, var_t *dst, char *strbuf,
         if (arr == NULL) {
             return true;
         }
-        copy = (vec_t *)ros_mem_calloc(1U, sizeof(*copy));
+        copy = (vec_t *)calloc(1U, sizeof(*copy));
         if (copy == NULL) {
             return false;
         }
         if (vec_init(copy, (uint32_t)sizeof(var_t), arr->len) != 0) {
-            ros_mem_free(copy);
+            free(copy);
             return false;
         }
         var_set_array(dst, copy);
@@ -753,31 +754,31 @@ static bool var_clone_text_depth(const var_t *src, var_t *dst, char *strbuf,
         if (obj == NULL) {
             return true;
         }
-        copy = (map_t *)ros_mem_calloc(1U, sizeof(*copy));
+        copy = (map_t *)calloc(1U, sizeof(*copy));
         if (copy == NULL) {
             return false;
         }
         if (map_init(copy) != 0) {
-            ros_mem_free(copy);
+            free(copy);
             return false;
         }
         var_set_object(dst, copy);
         map_iter_begin(obj, &it);
         while (map_iter_next(&it, &item)) {
-            var_t *val = (var_t *)ros_mem_calloc(1U, sizeof(*val));
+            var_t *val = (var_t *)calloc(1U, sizeof(*val));
 
             if (val == NULL ||
                 !var_clone_text_depth((const var_t *)item.value, val, strbuf,
                                       strcap, used, depth + 1U)) {
                 if (val != NULL) {
-                    ros_mem_free(val);
+                    free(val);
                 }
                 var_free(dst);
                 return false;
             }
             if (!map_put(copy, item.key, val)) {
                 var_free(val);
-                ros_mem_free(val);
+                free(val);
                 var_free(dst);
                 return false;
             }
@@ -807,7 +808,7 @@ bool var_clone_text(const var_t *src, var_t *dst, char *strbuf,
 
 static var_t *var_node_new(void)
 {
-    return (var_t *)ros_mem_calloc(1U, sizeof(var_t));
+    return (var_t *)calloc(1U, sizeof(var_t));
 }
 
 static map_t *var_object_map(const var_t *v)
@@ -840,21 +841,21 @@ static bool var_object_put_node(var_t *v, const char *key, var_t *elem)
 
     if (m == NULL || key == NULL || elem == NULL) {
         var_free(elem);
-        ros_mem_free(elem);
+        free(elem);
         return false;
     }
 
     (void)map_get(m, key, &old_p);
     if (!map_put(m, key, elem)) {
         var_free(elem);
-        ros_mem_free(elem);
+        free(elem);
         return false;
     }
     if (old_p != NULL) {
         var_t *old = (var_t *)old_p;
 
         var_free(old);
-        ros_mem_free(old);
+        free(old);
     }
     return true;
 }
@@ -879,12 +880,12 @@ map_t *var_object_new(var_t *v)
         return NULL;
     }
     var_init(v);
-    m = (map_t *)ros_mem_calloc(1U, sizeof(*m));
+    m = (map_t *)calloc(1U, sizeof(*m));
     if (m == NULL) {
         return NULL;
     }
     if (map_init(m) != 0) {
-        ros_mem_free(m);
+        free(m);
         return NULL;
     }
     var_set_object(v, m);
@@ -1031,7 +1032,7 @@ bool var_object_put_var(var_t *v, const char *key, const var_t *value)
         return false;
     }
     if (!var_clone(value, elem)) {
-        ros_mem_free(elem);
+        free(elem);
         return false;
     }
     return var_object_put_node(v, key, elem);
@@ -1057,14 +1058,14 @@ bool var_object_take(var_t *v, const char *key, var_t *value)
     *node = *value;
     (void)map_get(m, key, &old_p);
     if (!map_put(m, key, node)) {
-        ros_mem_free(node);
+        free(node);
         return false;                   /* 失败：value 仍归调用方 */
     }
     if (old_p != NULL) {
         var_t *old = (var_t *)old_p;
 
         var_free(old);
-        ros_mem_free(old);
+        free(old);
     }
     var_init(value);                    /* 所有权已转移 */
     return true;
@@ -1134,7 +1135,7 @@ bool var_object_remove(var_t *v, const char *key)
         var_t *old = (var_t *)old_p;
 
         var_free(old);
-        ros_mem_free(old);
+        free(old);
     }
     return true;
 }
@@ -1154,7 +1155,7 @@ void var_object_clear(var_t *v)
 
         if (elem != NULL) {
             var_free(elem);
-            ros_mem_free(elem);
+            free(elem);
         }
     }
     map_clear(m);
@@ -1172,12 +1173,12 @@ vec_t *var_array_new(var_t *v)
         return NULL;
     }
     var_init(v);
-    arr = (vec_t *)ros_mem_calloc(1U, sizeof(*arr));
+    arr = (vec_t *)calloc(1U, sizeof(*arr));
     if (arr == NULL) {
         return NULL;
     }
     if (vec_init(arr, (uint32_t)sizeof(var_t), 0U) != 0) {
-        ros_mem_free(arr);
+        free(arr);
         return NULL;
     }
     var_set_array(v, arr);

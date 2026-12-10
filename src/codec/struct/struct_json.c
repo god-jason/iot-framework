@@ -7,6 +7,7 @@
  */
 
 #include "struct_internal.h"
+#include "common.h"
 #include "json_in.h"
 #include "json_out.h"
 
@@ -471,13 +472,13 @@ char *struct_json_to_text(const st_desc_t *desc, const void *obj)
     if (need == UINT32_MAX) {
         return NULL;                    /* need + 1 会回绕 */
     }
-    text = (char *)ros_mem_malloc(need + 1U);
+    text = (char *)malloc(need + 1U);
     if (text == NULL) {
         return NULL;
     }
     if (string_stream_open_write(&ss, text, need + 1U) != 0 ||
         struct_json_to_stream(desc, obj, (stream_t *)&ss) != ST_OK) {
-        ros_mem_free(text);
+        free(text);
         return NULL;
     }
     return text;

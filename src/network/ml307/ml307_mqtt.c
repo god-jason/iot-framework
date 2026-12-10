@@ -254,7 +254,7 @@ int mqtt_connect(mqtt_client_t *c, const char *host, uint16_t port,
     /* 同一 connect_id 重复连接会返回错误：先断开旧连接 */
     (void)at_exec("AT+MQTTDISC=0", 2000U);
 
-    if (str_printf(s_cmd, sizeof(s_cmd),
+    if (snprintf(s_cmd, sizeof(s_cmd),
                    "AT+MQTTCONN=%u,\"%s\",%u,\"%s\",\"%s\",\"%s\"",
                    (unsigned)ML307_MQTT_CONN_ID, host, (unsigned)port,
                    opt->client_id, user, pass) <= 0) {
@@ -314,7 +314,7 @@ int mqtt_publish(mqtt_client_t *c, const char *topic, const void *payload,
     if (len <= ML307_MQTT_INLINE_MAX &&
         ml307_mqtt_inline_ok((const char *)((payload != NULL) ? payload : ""),
                              len)) {
-        int n = str_printf(s_cmd, sizeof(s_cmd),
+        int n = snprintf(s_cmd, sizeof(s_cmd),
                            "AT+MQTTPUB=%u,\"%s\",%u,%u,0,%u,\"%.*s\"",
                            (unsigned)ML307_MQTT_CONN_ID, topic,
                            (unsigned)qos, retain ? 1U : 0U,
@@ -328,7 +328,7 @@ int mqtt_publish(mqtt_client_t *c, const char *topic, const void *payload,
         /* 内联命令超长：回退到数据模式 */
     }
 
-    if (str_printf(s_cmd, sizeof(s_cmd),
+    if (snprintf(s_cmd, sizeof(s_cmd),
                    "AT+MQTTPUB=%u,\"%s\",%u,%u,0,%u",
                    (unsigned)ML307_MQTT_CONN_ID, topic,
                    (unsigned)qos, retain ? 1U : 0U, (unsigned)len) <= 0) {
@@ -359,7 +359,7 @@ int mqtt_subscribe(mqtt_client_t *c, const char *topic, uint8_t qos)
         !ml307_mqtt_text_ok(topic, (uint32_t)strlen(topic))) {
         return NET_ERR_PARAM;
     }
-    if (str_printf(s_cmd, sizeof(s_cmd), "AT+MQTTSUB=%u,\"%s\",%u",
+    if (snprintf(s_cmd, sizeof(s_cmd), "AT+MQTTSUB=%u,\"%s\",%u",
                    (unsigned)ML307_MQTT_CONN_ID, topic,
                    (unsigned)qos) <= 0) {
         return NET_ERR_PARAM;
@@ -399,7 +399,7 @@ int mqtt_ping(mqtt_client_t *c)
         return NET_ERR_PARAM;
     }
     /* ML307R 无 MQTTPING 命令，用状态查询确认链路仍可用 */
-    if (str_printf(s_cmd, sizeof(s_cmd), "AT+MQTTSTATE=%u",
+    if (snprintf(s_cmd, sizeof(s_cmd), "AT+MQTTSTATE=%u",
                    (unsigned)ML307_MQTT_CONN_ID) <= 0) {
         return NET_ERR_PARAM;
     }

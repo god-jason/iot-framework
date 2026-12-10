@@ -3,6 +3,7 @@
  */
 
 #include "vec.h"
+#include "common.h"
 #include "ros.h"
 
 #include <string.h>
@@ -59,7 +60,7 @@ int vec_reserve(vec_t *v, uint32_t cap)
         return -1;
     }
 
-    data = (uint8_t *)ros_mem_realloc(v->data,
+    data = (uint8_t *)realloc(v->data,
                                       (size_t)newcap * v->elem_size);
     if (data == NULL) {
         return -1;
@@ -96,7 +97,7 @@ void vec_deinit(vec_t *v)
     if (v == NULL) {
         return;
     }
-    ros_mem_free(v->data);
+    free(v->data);
     v->data = NULL;
     v->len = 0U;
     v->cap = 0U;

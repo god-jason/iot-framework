@@ -10,6 +10,7 @@
  */
 
 #include "test.h"
+#include "common.h"
 #include "terminal.h"
 #include "command.h"
 #include "string_stream.h"
@@ -113,7 +114,7 @@ static int ask_start(cmd_ctx_t *ctx, const char *args)
     int v = 0;
 
     (void)args;
-    if (ros_scanf("%d", &v) != 1) return -1;
+    if (scanf("%d", &v) != 1) return -1;
     cmd_printf(ctx, "got=%d\n", v);
     return 0;
 }

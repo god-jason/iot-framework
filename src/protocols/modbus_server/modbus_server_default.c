@@ -7,6 +7,7 @@
  */
 
 #include "modbus_server_default.h"
+#include "common.h"
 
 #include "config.h"
 #include "hal_uart.h"
@@ -45,7 +46,7 @@ static int default_load_config(void)
     }
     s_default.cfg = *cc;
     if (cc != &local) {
-        ros_mem_free(cc);
+        free(cc);
     }
 
     if (s_default.cfg.baudrate == 0U) {
