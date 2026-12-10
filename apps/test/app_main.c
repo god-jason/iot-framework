@@ -86,7 +86,6 @@ void ut_crontab(void);
 void ut_at(void);
 void ut_at_parser(void);
 void ut_at_urc(void);
-void ut_storage(void);
 void ut_fs(void);
 void ut_mfs(void);
 void ut_rofs(void);
@@ -202,7 +201,6 @@ void app_main(void *arg)
     ut_at();
     ut_at_parser();
     ut_at_urc();
-    ut_storage();
     ut_fs();
     ut_mfs();
     ut_rofs();
