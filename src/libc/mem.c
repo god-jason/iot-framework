@@ -2,7 +2,7 @@
  * mem.c - 内核统一内存接口 + TLSF 风格堆分配器
  *
  * 堆实现与内核记账已整合在本文件：
- *   - 应用启动时调用 ros_mem_init() 绑定外部内存池，未初始化前分配返回 NULL；
+ *   - 应用启动时调用 libc_mem_init() 绑定外部内存池，未初始化前分配返回 NULL；
  *   - 堆采用首次适配 + 两级位图索引（FL/SL），分配/释放接近 O(1)；
  *   - 块头记录物理前块指针，释放时与前后空闲块合并，减少碎片；
  *   - 每个已分配块可挂一个辅助指针，用于记录所属任务。
@@ -27,7 +27,7 @@ static uint32_t s_used_total;
 static uint32_t s_peak_total;
 
 /* 记账：task 为 NULL 记入未归属，否则直接记到任务控制块 */
-static void ros_mem_account_add(ros_task_t *task, uint32_t size)
+static void libc_account_add(ros_task_t *task, uint32_t size)
 {
     if (size == 0U) {
         return;
@@ -48,7 +48,7 @@ static void ros_mem_account_add(ros_task_t *task, uint32_t size)
     ros_port_critical_exit();
 }
 
-static void ros_mem_account_sub(ros_task_t *task, uint32_t size)
+static void libc_account_sub(ros_task_t *task, uint32_t size)
 {
     if (size == 0U) {
         return;
@@ -65,7 +65,7 @@ static void ros_mem_account_sub(ros_task_t *task, uint32_t size)
 }
 
 /* size_t -> uint32_t（用于统计字段；超范围截断） */
-static uint32_t ros_mem_size32(size_t size)
+static uint32_t libc_size32(size_t size)
 {
 #if SIZE_MAX > UINT32_MAX
     if (size > (size_t)UINT32_MAX) {
@@ -648,7 +648,7 @@ static int mem_get_info(mem_info_t *out)
 
 /* ============================== 对外接口 ============================== */
 
-int ros_mem_init(void *pool, size_t size)
+int libc_mem_init(void *pool, size_t size)
 {
     int rc = mem_init(pool, size);
 
@@ -662,7 +662,7 @@ int ros_mem_init(void *pool, size_t size)
     return 0;
 }
 
-void *ros_mem_malloc(size_t size)
+void *libc_malloc(size_t size)
 {
     void *ptr = mem_alloc(size);
 
@@ -670,11 +670,11 @@ void *ros_mem_malloc(size_t size)
         return NULL;
     }
     (void)mem_set_data(ptr, ros_current_task);
-    ros_mem_account_add(ros_current_task, ros_mem_size32(mem_size(ptr)));
+    libc_account_add(ros_current_task, libc_size32(mem_size(ptr)));
     return ptr;
 }
 
-void *ros_mem_calloc(size_t count, size_t size)
+void *libc_calloc(size_t count, size_t size)
 {
     void *ptr;
     size_t total;
@@ -683,28 +683,28 @@ void *ros_mem_calloc(size_t count, size_t size)
         return NULL;
     }
     total = count * size;
-    ptr = ros_mem_malloc(total);
+    ptr = libc_malloc(total);
     if (ptr != NULL) {
         memset(ptr, 0, total);
     }
     return ptr;
 }
 
-void *ros_mem_realloc(void *ptr, size_t size)
+void *libc_realloc(void *ptr, size_t size)
 {
     void *out;
 
     if (ptr == NULL) {
-        return ros_mem_malloc(size);
+        return libc_malloc(size);
     }
     if (size == 0U) {
-        ros_mem_free(ptr);
+        libc_free(ptr);
         return NULL;
     }
 
     {
         ros_task_t *task = (ros_task_t *)mem_get_data(ptr);
-        uint32_t old_size = ros_mem_size32(mem_size(ptr));
+        uint32_t old_size = libc_size32(mem_size(ptr));
         uint32_t new_size;
 
         out = mem_realloc(ptr, size);
@@ -712,31 +712,31 @@ void *ros_mem_realloc(void *ptr, size_t size)
             return NULL;
         }
         (void)mem_set_data(out, task);
-        new_size = ros_mem_size32(mem_size(out));
+        new_size = libc_size32(mem_size(out));
         if (new_size > old_size) {
-            ros_mem_account_add(task, new_size - old_size);
+            libc_account_add(task, new_size - old_size);
         } else if (new_size < old_size) {
-            ros_mem_account_sub(task, old_size - new_size);
+            libc_account_sub(task, old_size - new_size);
         }
     }
     return out;
 }
 
-void ros_mem_free(void *ptr)
+void libc_free(void *ptr)
 {
     if (ptr == NULL) {
         return;
     }
     {
         ros_task_t *task = (ros_task_t *)mem_get_data(ptr);
-        uint32_t size = ros_mem_size32(mem_size(ptr));
+        uint32_t size = libc_size32(mem_size(ptr));
 
-        ros_mem_account_sub(task, size);
+        libc_account_sub(task, size);
     }
     mem_free(ptr);
 }
 
-int ros_mem_get_info(ros_mem_info_t *out)
+int libc_mem_get_info(libc_mem_info_t *out)
 {
     mem_info_t info;
 
@@ -745,9 +745,9 @@ int ros_mem_get_info(ros_mem_info_t *out)
     }
     memset(out, 0, sizeof(*out));
     if (mem_get_info(&info) == 0) {
-        out->total_bytes = ros_mem_size32(info.total_bytes);
-        out->free_bytes = ros_mem_size32(info.free_bytes);
-        out->max_free_bytes = ros_mem_size32(info.max_free_bytes);
+        out->total_bytes = libc_size32(info.total_bytes);
+        out->free_bytes = libc_size32(info.free_bytes);
+        out->max_free_bytes = libc_size32(info.max_free_bytes);
     }
     out->used_bytes = s_used_total;
     out->peak_bytes = s_peak_total;

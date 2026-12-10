@@ -12,7 +12,7 @@
 
 #include "hal_rtc.h"
 #include "datetime.h"
-#include "ros_rtc.h"
+#include "ros.h"
 
 #include <stddef.h>
 

@@ -96,7 +96,7 @@ static void ros_timer_task_entry(void *arg)
             ros_port_critical_exit();
 
             if (free_after) {
-                ros_mem_free(timer);
+                free(timer);
             }
         }
     }
@@ -314,18 +314,18 @@ void ros_timer_tick(uint32_t now)
 #endif
 }
 
-/* 动态创建定时器：对象由 ros_mem_calloc 分配，参数非法或失败返回 NULL。 */
+/* 动态创建定时器：对象由 calloc 分配，参数非法或失败返回 NULL。 */
 ros_timer_t *ros_timer_create(const char *name, ros_timer_cb_t cb, void *arg,
                               uint32_t period_ms, bool periodic)
 {
-    ros_timer_t *timer = (ros_timer_t *)ros_mem_calloc(1U, sizeof(*timer));
+    ros_timer_t *timer = (ros_timer_t *)calloc(1U, sizeof(*timer));
 
     if (timer == NULL) {
         LOG_ERROR(ROS_TAG, "timer_create: no memory");
         return NULL;
     }
     if (ros_timer_init(timer, name, cb, arg, period_ms, periodic) != ROS_OK) {
-        ros_mem_free(timer);
+        free(timer);
         return NULL;
     }
     return timer;
@@ -355,6 +355,6 @@ int ros_timer_destroy(ros_timer_t *timer)
 #else
     timer->initialized = false;
 #endif
-    ros_mem_free(timer);
+    free(timer);
     return ROS_OK;
 }

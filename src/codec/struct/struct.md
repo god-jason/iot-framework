@@ -81,7 +81,7 @@ void demo(void)
     STRUCT_DEFAULTS(dev_t, &d);                 /* 按默认值初始化 */
     d.id = 7;
 
-    json = STRUCT_TO_JSON(dev_t, &d);           /* ros_mem 分配，需释放 */
+    json = STRUCT_TO_JSON(dev_t, &d);           /* libc 分配，需释放 */
     if (json != NULL) {
         STRUCT_FROM_JSON(dev_t, &d, json, NULL, 0U);
         var_free_json(json);
@@ -97,7 +97,7 @@ void demo(void)
 - `dev_t_from_var(const var_t *, dev_t *)`：从 `VAR_OBJECT` 读取，缺失字段回默认值
 - `dev_t_desc(void)`：返回直连描述表
 - `dev_t_free(dev_t *)`：释放 `vec` 等动态字段（递归处理嵌套/数组）
-- `dev_t_to_json(const void *)`：序列化为 `ros_mem` 分配的字符串
+- `dev_t_to_json(const void *)`：序列化为 `libc` 分配的字符串
 - `dev_t_from_json(void *, const char *, char *, uint32_t)`：先填默认值再解析
   （`buf/cap` 仅为兼容旧接口保留，不使用）
 
@@ -169,7 +169,7 @@ int struct_json_from_text_ex(const st_desc_t *desc, void *obj,
 int struct_json_to_buf(const st_desc_t *desc, const void *obj,
                        char *buf, uint32_t cap);
 
-/* 结构体 -> JSON（ros_mem 分配，失败返回 NULL，用 var_free_json 释放） */
+/* 结构体 -> JSON（libc 分配，失败返回 NULL，用 var_free_json 释放） */
 char *struct_json_to_text(const st_desc_t *desc, const void *obj);
 
 /* 结构体 -> JSON（直接写 stream） */
@@ -302,7 +302,7 @@ STRUCT_DEFINE(robot_cfg_t, ROBOT_CFG)
 - `vec` / `vec_obj`：空表（`vec_init`，不分配存储）；
 - `obj` / `arr_obj`：递归调用子类型的默认值表。
 
-变长数组 `vec` / `vec_obj` 的元素在解析 JSON 时按需扩容（`ros_mem`），
+变长数组 `vec` / `vec_obj` 的元素在解析 JSON 时按需扩容（`libc`），
 因此含这些字段的结构体使用完后必须调用 `STRUCT_FREE` 释放：
 
 ```c
@@ -320,7 +320,7 @@ STRUCT_FREE(robot_cfg_t, &cfg);    /* 释放 vec 存储；vec_obj 递归释放�
 | `STRUCT_DEFAULTS(name, s)` | 按默认值填结构体 |
 | `STRUCT_TO_VAR(name, s, v)` | 结构体 → `var_t`（对象） |
 | `STRUCT_FROM_VAR(name, s, v)` | `var_t` → 结构体（缺失字段回默认值） |
-| `STRUCT_TO_JSON(name, s)` | 结构体 → `ros_mem` 分配的 JSON 字符串 |
+| `STRUCT_TO_JSON(name, s)` | 结构体 → `libc` 分配的 JSON 字符串 |
 | `STRUCT_FROM_JSON(name, s, text, buf, cap)` | JSON → 结构体（先回默认值再解析；`buf/cap` 已不使用） |
 | `STRUCT_FREE(name, s)` | 释放 `vec` 等动态字段（可重复调用） |
 
@@ -384,10 +384,10 @@ STRUCT_FREE(robot_cfg_t, &cfg);    /* 释放 vec 存储；vec_obj 递归释放�
 ## 五、内存管理
 
 - **普通字段解析不分配堆内存**，只写调用方提供的结构体；
-- **`vec` / `vec_obj` 变长数组**元素由 `ros_mem` 分配（解析时按需扩容），使用完调用
+- **`vec` / `vec_obj` 变长数组**元素由 `libc` 分配（解析时按需扩容），使用完调用
   `STRUCT_FREE(name, s)` 释放；`STRUCT_FROM_VAR` 也会重建这些字段；
-- `struct_json_to_text()` / `STRUCT_TO_JSON()` 返回 `ros_mem_malloc` 分配的字符串，
-  使用完调用 `var_free_json()`（等价于 `ros_mem_free`）释放；
+- `struct_json_to_text()` / `STRUCT_TO_JSON()` 返回 `malloc` 分配的字符串，
+  使用完调用 `var_free_json()`（等价于 `free`）释放；
 - `STRUCT_TO_VAR()` 生成的对象由 `var` 持有，用 `var_free()` 释放；
 - 描述表与字段表应为 `static const`，生命周期贯穿程序运行期。
 

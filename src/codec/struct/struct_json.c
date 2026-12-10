@@ -14,7 +14,6 @@
 
 #include "libc/mem.h"
 #include "string_stream.h"
-#include "libc/libc.h"
 
 #include <float.h>
 #include <string.h>
@@ -438,7 +437,7 @@ int struct_json_to_buf(const st_desc_t *desc, const void *obj,
 }
 
 /*
- * 结构体 -> 新分配的 NUL 结尾 JSON 文本，所有权转交调用方（ros_mem_free 释放）。
+ * 结构体 -> 新分配的 NUL 结尾 JSON 文本，所有权转交调用方（free 释放）。
  *
  * 采用两遍法：第一遍用计数流得到精确字节数，第二遍按 need+1 写入，
  * 避免反复扩容。need == UINT32_MAX 时拒绝（need+1 会回绕）。

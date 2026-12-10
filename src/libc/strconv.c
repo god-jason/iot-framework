@@ -189,7 +189,7 @@ static bool parse_u64_prefix(const char *s, const char **end, uint32_t base,
 static const char *match_ci(const char *s, const char *lit)
 {
     while (*lit != '\0') {
-        if (libc_lower_char(*s) != *lit) {
+        if (str_lower_char(*s) != *lit) {
             return NULL;
         }
         s++;

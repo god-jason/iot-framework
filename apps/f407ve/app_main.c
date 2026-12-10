@@ -132,7 +132,7 @@ void app_main(void *arg)
 {
     (void)arg;
 
-    (void)ros_mem_init(s_mem_pool, sizeof(s_mem_pool));
+    (void)libc_mem_init(s_mem_pool, sizeof(s_mem_pool));
 
     banner_print();
     version_print();

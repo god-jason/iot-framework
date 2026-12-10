@@ -28,7 +28,6 @@
 #include "hal_def.h"
 #include "ros.h"
 #include "common.h"
-#include "libc/libc.h"
 
 #include <stdlib.h>
 #include <string.h>

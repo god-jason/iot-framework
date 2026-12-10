@@ -16,7 +16,7 @@
 #include "master.h"
 
 #include "ros.h"
-#include "libc/libc.h"
+#include "common.h"
 #include "var.h"
 #include "uart_stream.h"
 #include "hal_uart.h"
@@ -54,7 +54,7 @@ static uint8_t       s_uart_n;
  * 惰性初始化运行期索引 s_masters / s_devices。
  * 幂等：重复调用安全；map_init 失败不重试，但 s_maps_ready 仍置位，
  * 后续查询按空表处理（返回 0/NULL），不会崩溃。
- * 内存：map 节点由 ros_mem 分配，随 map_clear / 进程退出回收。
+ * 内存：map 节点由 libc 分配，随 map_clear / 进程退出回收。
  * 并发：调用方需持有 gateway_lock（init/load 路径已持锁）。
  */
 static void maps_ensure(void)

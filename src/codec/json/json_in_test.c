@@ -8,7 +8,7 @@
 #include "test.h"
 #include "json_in.h"
 #include "json_num.h"
-#include "libc/libc.h"
+#include "common.h"
 
 #include <string.h>
 
@@ -117,7 +117,7 @@ static bool on_string(void *ctx, const char *str)
     in_ctx_t *c = (in_ctx_t *)ctx;
 
     log_add(c, 's');
-    libc_copy(c->last_str, sizeof(c->last_str), str);
+    strlcpy(c->last_str, str, sizeof(c->last_str));
     return true;
 }
 
@@ -126,7 +126,7 @@ static bool on_number(void *ctx, const char *raw, double value)
     in_ctx_t *c = (in_ctx_t *)ctx;
 
     log_add(c, 'n');
-    libc_copy(c->last_raw, sizeof(c->last_raw), raw);
+    strlcpy(c->last_raw, raw, sizeof(c->last_raw));
     c->last_num = value;
     return true;
 }

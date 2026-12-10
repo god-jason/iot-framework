@@ -216,7 +216,7 @@ int ros_msgq_reset(ros_msgq_t *mq)
     return ROS_OK;
 }
 
-/* 动态创建变长消息队列：对象与 size 字节缓冲区均由 ros_mem_* 分配。 */
+/* 动态创建变长消息队列：对象与 size 字节缓冲区均由 libc_* 分配。 */
 ros_msgq_t *ros_msgq_create(uint32_t size)
 {
     ros_msgq_t *mq;
@@ -225,21 +225,21 @@ ros_msgq_t *ros_msgq_create(uint32_t size)
         return NULL;
     }
 
-    mq = (ros_msgq_t *)ros_mem_calloc(1U, sizeof(*mq));
+    mq = (ros_msgq_t *)calloc(1U, sizeof(*mq));
     if (mq == NULL) {
         LOG_ERROR(ROS_TAG, "msgq_create: no memory for object");
         return NULL;
     }
-    mq->buffer = (uint8_t *)ros_mem_malloc(size);
+    mq->buffer = (uint8_t *)malloc(size);
     if (mq->buffer == NULL) {
         LOG_ERROR(ROS_TAG, "msgq_create: no memory for buffer");
-        ros_mem_free(mq);
+        free(mq);
         return NULL;
     }
 
     if (ros_msgq_init(mq, mq->buffer, size) != ROS_OK) {
-        ros_mem_free(mq->buffer);
-        ros_mem_free(mq);
+        free(mq->buffer);
+        free(mq);
         return NULL;
     }
     mq->buffer_owned = true;
@@ -270,9 +270,9 @@ int ros_msgq_destroy(ros_msgq_t *mq)
     }
 
     if (mq->buffer_owned) {
-        ros_mem_free(mq->buffer);
+        free(mq->buffer);
     }
-    ros_mem_free(mq);
+    free(mq);
     return ROS_OK;
 }
 

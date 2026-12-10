@@ -14,7 +14,6 @@
 
 #include "fs.h"
 #include "ros.h"
-#include "libc/libc.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -353,7 +352,7 @@ static int pc_op_stat(void *ctx, const char *path, fs_stat_t *out)
     memset(out, 0, sizeof(*out));
     out->type = ((st.st_mode & S_IFDIR) != 0) ? FS_TYPE_DIR : FS_TYPE_FILE;
     out->size = (uint32_t)st.st_size;
-    (void)snprintf(out->name, sizeof(out->name), "%s", path_base(phys));
+    (void)strlcpy(out->name, path_base(phys), sizeof(out->name));
     return FS_OK;
 }
 
@@ -529,7 +528,7 @@ static int pc_op_readdir(void *ctx, void *dp, fs_dirent_t *entry)
                 entry->size = (uint32_t)st.st_size;
             }
         }
-        (void)snprintf(entry->name, sizeof(entry->name), "%s", e->d_name);
+        (void)strlcpy(entry->name, e->d_name, sizeof(entry->name));
         return 0;
     }
 }

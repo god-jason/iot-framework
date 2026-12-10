@@ -104,7 +104,7 @@ struct ros_task {
     uint32_t switches;              /* 被调度上 CPU 的次数 */
 #endif
 
-    uint32_t mem_used;              /* 当前持有的堆字节数（ros_mem_* 记账） */
+    uint32_t mem_used;              /* 当前持有的堆字节数（libc_* 记账） */
     uint32_t mem_peak;              /* 持有量峰值 */
 
 #if ROS_USE_NOTIFY
@@ -149,7 +149,7 @@ int ros_task_create(ros_task_t *task, const char *name,
                     void *stack_mem, uint32_t stack_size);
 
 /*
- * 动态创建任务：TCB 与任务栈均由 ros_mem_* 分配。
+ * 动态创建任务：TCB 与任务栈均由 libc_* 分配。
  * 返回任务句柄；参数非法或内存不足返回 NULL。
  * 说明：创建后任务处于就绪态；销毁必须调用 ros_task_destroy()，
  *       且不能在任务自己的上下文里销毁自己（应先 ros_task_exit()）。

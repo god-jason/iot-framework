@@ -302,29 +302,29 @@ static ros_task_t *ros_task_create_dynamic_impl(const char *name,
     /* 先回收僵尸任务，避免“退出后立即重建”时堆被旧栈暂时占满 */
     ros_task_reap();
 
-    task = (ros_task_t *)ros_mem_calloc(1U, sizeof(*task));
+    task = (ros_task_t *)calloc(1U, sizeof(*task));
     if (task == NULL) {
         LOG_ERROR(ROS_TAG, "task_create_dynamic: no memory for tcb");
         return NULL;
     }
-    stack = ros_mem_malloc(stack_size);
+    stack = malloc(stack_size);
     if (stack == NULL) {
         LOG_ERROR(ROS_TAG, "task_create_dynamic: no memory for stack");
-        ros_mem_free(task);
+        free(task);
         return NULL;
     }
 
     if (ros_task_create_impl(task, name, priority, entry, arg,
                              stack, stack_size, true, stdio) != ROS_OK) {
-        ros_mem_free(stack);
-        ros_mem_free(task);
+        free(stack);
+        free(task);
         return NULL;
     }
 
     return task;
 }
 
-/* 动态创建任务：TCB 与任务栈均由 ros_mem_* 分配，失败返回 NULL。 */
+/* 动态创建任务：TCB 与任务栈均由 libc_* 分配，失败返回 NULL。 */
 ros_task_t *ros_task_create_dynamic(const char *name, uint8_t priority,
                                     ros_entry_t entry, void *arg,
                                     uint32_t stack_size)
@@ -411,8 +411,8 @@ int ros_task_destroy(ros_task_t *task)
     ROS_TRACE(ROS_EVT_TASK_DESTROY, (uint32_t)(uintptr_t)task, 0U);
 
     ros_port_stack_deinit(task);
-    ros_mem_free(task->stack_mem);
-    ros_mem_free(task);
+    free(task->stack_mem);
+    free(task);
     return ROS_OK;
 }
 
@@ -438,8 +438,8 @@ void ros_task_reap(void)
             break;
         }
         ros_port_stack_deinit(task);
-        ros_mem_free(task->stack_mem);
-        ros_mem_free(task);
+        free(task->stack_mem);
+        free(task);
     }
 }
 

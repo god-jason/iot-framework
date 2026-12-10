@@ -8,11 +8,6 @@
 #include "gateway.h"
 
 #include "ros.h"
-#include "ros_task.h"
-#include "ros_sched.h"
-#include "ros_mutex.h"
-#include "ros_port.h"
-#include "ros_wait.h"
 #include "modbus_decode.h"
 #include "log.h"
 

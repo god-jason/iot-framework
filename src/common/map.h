@@ -6,7 +6,7 @@
  *
  * 设计：
  *   - 底层为跳表（skip list），查找/插入/删除平均 O(log n)；
- *   - 节点与键副本通过 ros_mem 分配，使用 map_deinit() 统一释放；
+ *   - 节点与键副本通过 libc 分配，使用 map_deinit() 统一释放；
  *   - key 会复制一份，调用者无需保证其生命周期；
  *   - value 为 void*，由调用者管理；
  *   - 层数随机生成，最大 MAP_MAX_LEVEL 层。

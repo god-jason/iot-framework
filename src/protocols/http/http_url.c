@@ -1,11 +1,10 @@
-﻿/*
+/*
  * http_url.c - HTTP URL 解析（通用，所有后端共用）
  */
 
 #include "http.h"
 #include "ros.h"
 #include "common.h"
-#include "libc/libc.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,10 +32,10 @@ int http_url_parse(const char *url, http_url_t *out)
     memset(out, 0, sizeof(*out));
     out->port = 80U;
 
-    if (libc_nicmp(url, "https://", 8U)) {
+    if ((strncasecmp(url, "https://", 8U) == 0)) {
         p = url + 8;
         out->https = true;
-    } else if (libc_nicmp(url, "http://", 7U)) {
+    } else if ((strncasecmp(url, "http://", 7U) == 0)) {
         p = url + 7;
     } else {
         return NET_ERR_PARAM;

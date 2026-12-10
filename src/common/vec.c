@@ -1,5 +1,5 @@
 /*
- * vec.c - 变长数组实现（ros_mem 动态扩容）
+ * vec.c - 变长数组实现（libc 动态扩容）
  */
 
 #include "vec.h"
@@ -33,7 +33,7 @@ static bool vec_valid(const vec_t *v)
  * 有溢出保护：newcap*2 与 newcap*elem_size 都检查 32 位溢出。
  * 返回 0 成功（cap 已足够时直接返回 0）；参数非法、溢出或 realloc 失败返回 -1，
  * 失败时保持原 data/cap 不变，原内容不丢失。
- * 内存由 ros_mem_realloc 管理，所有权归 vec。
+ * 内存由 realloc 管理，所有权归 vec。
  */
 int vec_reserve(vec_t *v, uint32_t cap)
 {

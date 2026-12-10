@@ -119,7 +119,7 @@ void app_main(void *arg)
 {
     (void)arg;
 
-    (void)ros_mem_init(s_mem_pool, sizeof(s_mem_pool));
+    (void)libc_mem_init(s_mem_pool, sizeof(s_mem_pool));
 
     app_uart_init();                    /* UART1 9600 / UART2 115200 */
     app_device_buzzer_init();           /* PB12 蜂鸣器 */

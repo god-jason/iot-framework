@@ -6,7 +6,7 @@
  */
 
 #include "json_out.h"
-#include "libc/libc.h"
+#include "common.h"
 
 #include <math.h>
 #include <string.h>

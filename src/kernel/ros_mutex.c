@@ -289,31 +289,31 @@ int ros_mutex_unlock(ros_mutex_t *mutex)
 #if ROS_USE_RECURSIVE_MUTEX
 ros_mutex_t *ros_mutex_create_recursive(void)
 {
-    ros_mutex_t *mutex = (ros_mutex_t *)ros_mem_calloc(1U, sizeof(*mutex));
+    ros_mutex_t *mutex = (ros_mutex_t *)calloc(1U, sizeof(*mutex));
 
     if (mutex == NULL) {
         LOG_ERROR(ROS_TAG, "mutex_create_recursive: no memory");
         return NULL;
     }
     if (ros_mutex_init_recursive(mutex) != ROS_OK) {
-        ros_mem_free(mutex);
+        free(mutex);
         return NULL;
     }
     return mutex;
 }
 #endif
 
-/* 动态创建互斥量：对象由 ros_mem_calloc 分配，失败返回 NULL。 */
+/* 动态创建互斥量：对象由 calloc 分配，失败返回 NULL。 */
 ros_mutex_t *ros_mutex_create(void)
 {
-    ros_mutex_t *mutex = (ros_mutex_t *)ros_mem_calloc(1U, sizeof(*mutex));
+    ros_mutex_t *mutex = (ros_mutex_t *)calloc(1U, sizeof(*mutex));
 
     if (mutex == NULL) {
         LOG_ERROR(ROS_TAG, "mutex_create: no memory");
         return NULL;
     }
     if (ros_mutex_init(mutex) != ROS_OK) {
-        ros_mem_free(mutex);
+        free(mutex);
         return NULL;
     }
     return mutex;
@@ -339,6 +339,6 @@ int ros_mutex_destroy(ros_mutex_t *mutex)
     mutex->initialized = false;
     ros_port_critical_exit();
 
-    ros_mem_free(mutex);
+    free(mutex);
     return ROS_OK;
 }

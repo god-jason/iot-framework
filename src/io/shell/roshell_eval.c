@@ -1,4 +1,4 @@
-﻿/*
+/*
  * roshell_eval.c - roshell 表达式求值器（规格 §5）
  *
  * 变量表管理、值格式化与临时字符串槽、递归下降表达式解析求值
@@ -88,7 +88,7 @@ rs_var_t *rs_var_find(rs_unit_t *ctx, const char *name, uint16_t len)
  * 返回：已有或新建的 rs_var_t*；名字非法、表满、建表或内存失败返回 NULL
  * 边界：名字长度须 < RS_VAR_NAME_MAX；表大小上限 RS_VAR_MAX（满则拒绝，
  *   防止脚本无限膨胀内存）；已存在时直接返回旧对象、不清零其值。
- * 内存：新建对象用 ros_mem_calloc 清零，插入跳表失败时释放避免泄漏。 */
+ * 内存：新建对象用 calloc 清零，插入跳表失败时释放避免泄漏。 */
 rs_var_t *rs_var_alloc(rs_unit_t *ctx, const char *name, uint16_t len)
 {
     char key[RS_VAR_NAME_MAX];

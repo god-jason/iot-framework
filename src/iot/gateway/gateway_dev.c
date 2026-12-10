@@ -14,7 +14,7 @@
 
 /*
  * value_t 的释放回调（供 map/vec 使用）：先释放 var_t 内部资源，再释放结构体。
- * 注意：value_t 由 ros_mem_calloc 分配，必须与 ros_mem_free 配对，
+ * 注意：value_t 由 calloc 分配，必须与 free 配对，
  *       释放顺序不能颠倒（先 var_free 再 free 结构体）。
  */
 static void value_free(void *p)

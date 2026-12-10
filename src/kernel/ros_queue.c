@@ -248,7 +248,7 @@ int ros_queue_recv(ros_queue_t *queue, void *item, uint32_t timeout)
 
 /*
  * 动态创建消息队列：队列结构与 item_size * depth 的消息缓冲
- * 均由 ros_mem_* 分配，失败返回 NULL。
+ * 均由 libc_* 分配，失败返回 NULL。
  */
 ros_queue_t *ros_queue_create(uint32_t item_size, uint32_t depth)
 {
@@ -261,21 +261,21 @@ ros_queue_t *ros_queue_create(uint32_t item_size, uint32_t depth)
     }
     total = item_size * depth;
 
-    queue = (ros_queue_t *)ros_mem_calloc(1U, sizeof(*queue));
+    queue = (ros_queue_t *)calloc(1U, sizeof(*queue));
     if (queue == NULL) {
         LOG_ERROR(ROS_TAG, "queue_create: no memory for queue");
         return NULL;
     }
-    queue->buffer = (uint8_t *)ros_mem_malloc(total);
+    queue->buffer = (uint8_t *)malloc(total);
     if (queue->buffer == NULL) {
         LOG_ERROR(ROS_TAG, "queue_create: no memory for buffer");
-        ros_mem_free(queue);
+        free(queue);
         return NULL;
     }
 
     if (ros_queue_init(queue, queue->buffer, item_size, depth) != ROS_OK) {
-        ros_mem_free(queue->buffer);
-        ros_mem_free(queue);
+        free(queue->buffer);
+        free(queue);
         return NULL;
     }
     queue->buffer_owned = true;
@@ -305,8 +305,8 @@ int ros_queue_destroy(ros_queue_t *queue)
     ros_port_critical_exit();
 
     if (queue->buffer_owned) {
-        ros_mem_free(queue->buffer);
+        free(queue->buffer);
     }
-    ros_mem_free(queue);
+    free(queue);
     return ROS_OK;
 }

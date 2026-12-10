@@ -7,7 +7,6 @@
 
 #include "map.h"
 #include "ros.h"
-#include "libc/libc.h"
 #include "struct_flatten.h"
 #ifdef FS_ENABLE
 #include "file_stream.h"
@@ -103,7 +102,7 @@ int thing_model_from_json_text(thing_model_t *model, const char *id,
         memset(model, 0, sizeof(*model));
         return -1;
     }
-    libc_copy(model->id, sizeof(model->id), id);
+    strlcpy(model->id, id, sizeof(model->id));
     return 0;
 }
 
@@ -135,7 +134,7 @@ int thing_model_from_json_file(thing_model_t *model, const char *id,
         memset(model, 0, sizeof(*model));
         return -1;
     }
-    libc_copy(model->id, sizeof(model->id), id);
+    strlcpy(model->id, id, sizeof(model->id));
     return 0;
 #else
     (void)model;
@@ -169,7 +168,7 @@ int thing_model_from_bytes(thing_model_t *model, const char *id,
         memset(model, 0, sizeof(*model));
         return -1;
     }
-    libc_copy(model->id, sizeof(model->id), id);
+    strlcpy(model->id, id, sizeof(model->id));
     return 0;
 }
 
@@ -248,8 +247,8 @@ void thing_model_reset(void)
 
 /*
  * 释放注册表中的所有模型：先 STRUCT_FREE 释放模型内部的 vec/字符串，
- * 再 ros_mem_free 释放模型本身，最后清空表。
- * 仅适用于模型由 ros_mem 分配的场景（如 gateway 的模型池）；
+ * 再 free 释放模型本身，最后清空表。
+ * 仅适用于模型由 libc 分配的场景（如 gateway 的模型池）；
  * 对静态/栈上模型调用会导致非法释放。
  */
 void thing_model_free_all(void)

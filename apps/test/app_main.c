@@ -13,7 +13,7 @@
 #include "version.h"
 #include "libc/mem.h"
 
-/* 单元测试内存池：所有 ros_mem_* 分配都来自这里 */
+/* 单元测试内存池：所有 libc_* 分配都来自这里 */
 #define APP_MEM_POOL_SIZE   (16U * 1024U * 1024U)
 static uint64_t s_mem_pool[(APP_MEM_POOL_SIZE + 7U) / 8U];
 
@@ -150,7 +150,7 @@ void app_main(void *arg)
 {
     (void)arg;
 
-    (void)ros_mem_init(s_mem_pool, sizeof(s_mem_pool));
+    (void)libc_mem_init(s_mem_pool, sizeof(s_mem_pool));
 
     setvbuf(stdout, NULL, _IONBF, 0);
     banner_print();

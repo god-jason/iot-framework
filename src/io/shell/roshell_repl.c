@@ -87,10 +87,10 @@ roshell_t *rs_shell_start(const char *version)
                                        rs_shell_task_entry, rs,
                                        RS_SHELL_STACK);
     if (rs->task == NULL) {
-        ros_mem_info_t info;
+        libc_mem_info_t info;
 
         (void)memset(&info, 0, sizeof(info));
-        (void)ros_mem_get_info(&info);
+        (void)libc_mem_get_info(&info);
         printf("shell: task create failed (stack=%u, free=%u)\r\n",
                    (unsigned)RS_SHELL_STACK, (unsigned)info.free_bytes);
         rs_destroy(rs);

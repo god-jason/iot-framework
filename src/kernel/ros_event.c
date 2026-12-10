@@ -159,17 +159,17 @@ int ros_event_wait(ros_event_t *event, uint32_t bits, uint8_t options,
     }
 }
 
-/* 动态创建事件组：对象由 ros_mem_calloc 分配，失败返回 NULL。 */
+/* 动态创建事件组：对象由 calloc 分配，失败返回 NULL。 */
 ros_event_t *ros_event_create(void)
 {
-    ros_event_t *event = (ros_event_t *)ros_mem_calloc(1U, sizeof(*event));
+    ros_event_t *event = (ros_event_t *)calloc(1U, sizeof(*event));
 
     if (event == NULL) {
         LOG_ERROR(ROS_TAG, "event_create: no memory");
         return NULL;
     }
     if (ros_event_init(event) != ROS_OK) {
-        ros_mem_free(event);
+        free(event);
         return NULL;
     }
     return event;
@@ -190,7 +190,7 @@ int ros_event_destroy(ros_event_t *event)
         return ROS_BUSY;
     }
 
-    ros_mem_free(event);
+    free(event);
     return ROS_OK;
 }
 

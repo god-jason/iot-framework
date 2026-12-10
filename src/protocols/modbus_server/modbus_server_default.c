@@ -1,4 +1,4 @@
-﻿/*
+/*
  * modbus_server_default.c - 从站默认单例（配置 + UART + 单步 tick）
  *
  * init：读配置 -> 打开 UART 流 -> 创建实例（创建即进入运行态）；
@@ -30,7 +30,7 @@ typedef struct {
 static modbus_server_default_t s_default;
 
 /* 读取配置并做取值钳制；无记录时使用字段表默认值
- * config_load 返回的配置块由 ros_mem 分配（或为 NULL），拷贝后必须释放；
+ * config_load 返回的配置块由 libc 分配（或为 NULL），拷贝后必须释放；
  * 这里用 cc != &local 区分“来自堆”与“本地默认值”，避免误释放栈地址。
  * 钳制目的：配置文件可能来自旧版本或手工编辑，非法值回落默认以保证串口可用。 */
 static int default_load_config(void)

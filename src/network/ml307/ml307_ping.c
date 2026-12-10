@@ -109,7 +109,7 @@ static void ml307_ping_on_urc(const char *line, uint32_t len, void *user)
     uint32_t seq;
 
     (void)user;
-    if (line == NULL || len < 8U || !libc_starts_with(line, ML307_PING_URC)) {
+    if (line == NULL || len < 8U || !str_starts_with(line, ML307_PING_URC)) {
         return;
     }
     p = ml307_ping_skip(line + 7, end);

@@ -5,7 +5,6 @@
 #include "map.h"
 #include "common.h"
 #include "ros.h"
-#include "libc/libc.h"
 
 #define MAP_SEED_INIT 0x9E3779B9U
 

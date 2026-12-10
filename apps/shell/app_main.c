@@ -148,8 +148,8 @@ void app_main(void *arg)
 {
     (void)arg;
 
-    /* 先绑定内核内存池，之后所有 ros_mem_* 分配都来自这里 */
-    (void)ros_mem_init(s_mem_pool, sizeof(s_mem_pool));
+    /* 先绑定内核内存池，之后所有 libc_* 分配都来自这里 */
+    (void)libc_mem_init(s_mem_pool, sizeof(s_mem_pool));
 
     /* 交互演示：模拟时间跟随墙钟（1 tick ≈ 1ms），
      * 否则 PC 空闲会把 tick 瞬间推进，采集周期会失真 */

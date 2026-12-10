@@ -16,7 +16,7 @@
  */
 
 #include "roshell.h"
-#include "ros_io.h"
+#include "ros.h"
 
 #ifdef __cplusplus
 extern "C" {

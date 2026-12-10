@@ -20,7 +20,7 @@
 #include "log.h"
 #include "mfs.h"
 #include "ros.h"
-#include "libc/libc.h"
+#include "common.h"
 #include "w25qxx/w25qxx.h"
 
 #include "stm32_cube.h"
@@ -243,7 +243,7 @@ static int mfs_op_stat(void *ctx, const char *path, fs_stat_t *stat)
     }
     stat->type = st.type;
     stat->size = st.size;
-    (void)snprintf(stat->name, sizeof(stat->name), "%s", st.name);
+    (void)strlcpy(stat->name, st.name, sizeof(stat->name));
     return FS_OK;
 }
 
@@ -338,7 +338,7 @@ static int mfs_op_readdir(void *ctx, void *dp, fs_dirent_t *entry)
     }
     entry->type = ent.type;
     entry->size = ent.size;
-    (void)snprintf(entry->name, sizeof(entry->name), "%s", ent.name);
+    (void)strlcpy(entry->name, ent.name, sizeof(entry->name));
     return 0;
 }
 

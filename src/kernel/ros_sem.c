@@ -139,17 +139,17 @@ int ros_sem_give(ros_sem_t *sem)
     return ROS_OK;
 }
 
-/* 动态创建信号量：对象由 ros_mem_calloc 分配，失败返回 NULL。 */
+/* 动态创建信号量：对象由 calloc 分配，失败返回 NULL。 */
 ros_sem_t *ros_sem_create(uint32_t initial_count)
 {
-    ros_sem_t *sem = (ros_sem_t *)ros_mem_calloc(1U, sizeof(*sem));
+    ros_sem_t *sem = (ros_sem_t *)calloc(1U, sizeof(*sem));
 
     if (sem == NULL) {
         LOG_ERROR(ROS_TAG, "sem_create: no memory");
         return NULL;
     }
     if (ros_sem_init(sem, initial_count) != ROS_OK) {
-        ros_mem_free(sem);
+        free(sem);
         return NULL;
     }
     return sem;
@@ -170,6 +170,6 @@ int ros_sem_destroy(ros_sem_t *sem)
         return ROS_BUSY;
     }
 
-    ros_mem_free(sem);
+    free(sem);
     return ROS_OK;
 }

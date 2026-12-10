@@ -2,7 +2,7 @@
  * config_fkv.c - src/config 的 fkv 存储后端
  *
  * set：flatten 结构体后写入 fkv；get：读取原始字节并 unflatten 到
- * ros_mem 结构体；exists/delete 直接映射到 fkv。
+ * libc 结构体；exists/delete 直接映射到 fkv。
  */
 
 #include "config_fkv.h"
@@ -37,7 +37,7 @@ static int fkv_store_set(const config_item_t *item, const void *data)
     return (rc == FKV_ERR_INVAL) ? CONFIG_ERR_SIZE : CONFIG_ERR_IO;
 }
 
-/* 类型化读取：fkv 取原始字节后 unflatten，返回 ros_mem 结构体 */
+/* 类型化读取：fkv 取原始字节后 unflatten，返回 libc 结构体 */
 static void *fkv_store_get(const config_item_t *item)
 {
     uint8_t buf[CONFIG_FKV_MAX_VALUE];

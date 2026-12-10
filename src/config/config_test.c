@@ -104,7 +104,7 @@ static int t_set(const config_item_t *item, const void *data)
     return CONFIG_OK;
 }
 
-/* 类型化读取：unflatten 还原到 ros_mem 结构体 */
+/* 类型化读取：unflatten 还原到 libc 结构体 */
 static void *t_get(const config_item_t *item)
 {
     t_slot_t *slot;
@@ -194,7 +194,7 @@ static int save_value(uint32_t value)
  * 读取并解码 sample_t，取出 value 字段。
  * 参数：value 输出缓冲。
  * 返回：CONFIG_OK；无数据返回 CONFIG_NONE。
- * 说明：config_load 返回 ros_mem 分配的内存，读后必须释放。
+ * 说明：config_load 返回 libc 分配的内存，读后必须释放。
  */
 static int load_value(uint32_t *value)
 {

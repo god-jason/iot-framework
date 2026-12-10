@@ -18,7 +18,6 @@
 #include "libc/mem.h"
 #include "command.h"
 #include "string_stream.h"
-#include "libc/libc.h"
 #include "var_json.h"
 
 #include <string.h>
@@ -72,7 +71,7 @@ static int cfg_list(cmd_ctx_t *ctx)
     return 0;
 }
 
-/* 结构体 -> JSON 文本（ros_mem 分配，调用方 var_free_json 释放） */
+/* 结构体 -> JSON 文本（libc 分配，调用方 var_free_json 释放） */
 static char *cfg_to_json(const config_item_t *item, const void *data)
 {
     uint32_t cap = (uint32_t)item->size * 4U + 64U;
@@ -184,7 +183,7 @@ static int cmd_cfg(cmd_ctx_t *ctx, const char *args)
     char jbuf[CFG_CMD_TEXTMAX];
 
     action = (argc >= 1) ? argv[0] : NULL;
-    if (action == NULL || action[0] == '\0' || libc_icmp(action, "list")) {
+    if (action == NULL || action[0] == '\0' || (strcasecmp(action, "list") == 0)) {
         return cfg_list(ctx);
     }
 
@@ -199,13 +198,13 @@ static int cmd_cfg(cmd_ctx_t *ctx, const char *args)
         return -1;
     }
 
-    if (libc_icmp(action, "get")) {
+    if ((strcasecmp(action, "get") == 0)) {
         return cfg_get(ctx, item);
     }
-    if (libc_icmp(action, "del")) {
+    if ((strcasecmp(action, "del") == 0)) {
         return cfg_del(ctx, item);
     }
-    if (libc_icmp(action, "set")) {
+    if ((strcasecmp(action, "set") == 0)) {
         text = (argc >= 3) ? argv[2] : NULL;
         if (text == NULL || text[0] == '\0') {
             cmd_printf(ctx, "cfg: missing json text\n");

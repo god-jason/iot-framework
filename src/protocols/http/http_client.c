@@ -13,7 +13,6 @@
 #include "ros.h"
 #include "common.h"
 #include "net_stream.h"
-#include "libc/libc.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -67,7 +66,7 @@ static void http_parse_headers(const char *hdr, http_response_t *rsp)
     if (rsp == NULL) {
         return;
     }
-    if (libc_starts_with(p, "HTTP/")) {
+    if (str_starts_with(p, "HTTP/")) {
         const char *sp = strchr(p, ' ');
 
         if (sp != NULL) {
@@ -76,10 +75,10 @@ static void http_parse_headers(const char *hdr, http_response_t *rsp)
     }
     while ((p = strstr(p, "\r\n")) != NULL) {
         p += 2;
-        if (libc_nicmp(p, "Content-Length:", 15U)) {
+        if ((strncasecmp(p, "Content-Length:", 15U) == 0)) {
             rsp->content_length = (uint32_t)strtoul(p + 15, NULL, 10);
-        } else if (libc_nicmp(p, "Content-Type:", 13U)) {
-            const char *v = libc_skip_ws(p + 13);
+        } else if ((strncasecmp(p, "Content-Type:", 13U) == 0)) {
+            const char *v = str_skip_ws(p + 13);
             const char *eol;
             size_t n;
 

@@ -49,7 +49,7 @@
  *   cfg_t c;
  *   STRUCT_DEFAULTS(cfg_t, &c);
  *
- *   char *json = STRUCT_TO_JSON(cfg_t, &c);       // ros_mem 分配
+ *   char *json = STRUCT_TO_JSON(cfg_t, &c);       // libc 分配
  *   STRUCT_FROM_JSON(cfg_t, &c, json, NULL, 0U);  // buf/cap 已不使用
  *   var_free_json(json);
  *
@@ -88,7 +88,7 @@
 #include "string_stream.h"
 #include "var.h"
 #include "var_json.h"
-#include "libc/libc.h"
+#include "common.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -207,7 +207,7 @@ int struct_json_from_text_ex(const st_desc_t *desc, void *obj,
 int struct_json_to_buf(const st_desc_t *desc, const void *obj,
                        char *buf, uint32_t cap);
 
-/* 结构体 -> JSON（ros_mem 分配的 '\0' 结尾字符串；失败返回 NULL） */
+/* 结构体 -> JSON（libc 分配的 '\0' 结尾字符串；失败返回 NULL） */
 char *struct_json_to_text(const st_desc_t *desc, const void *obj);
 
 /* 结构体 -> JSON（直接写 stream）。返回 ST_OK 或 ST_ERR_IO。 */
@@ -701,8 +701,8 @@ int struct_json_from_stream(const st_desc_t *desc, void *obj, stream_t *in,
     const var_t *_c = var_object_get((v), #m); \
     const char *_st_s = (_c != NULL && _c->type == VAR_STRING) \
                         ? _c->value.s : NULL; \
-    (void)libc_copy((s)->m, (uint32_t)sizeof((s)->m), \
-                   (_st_s != NULL) ? _st_s : (d)); \
+    (void)strlcpy((s)->m, \
+                   (_st_s != NULL) ? _st_s : (d), (uint32_t)sizeof((s)->m)); \
 } while (0)
 
 /* 枚举字段从 var 读取底层整数（缺失/越界时置 0，不做静默截断） */
@@ -770,8 +770,8 @@ int struct_json_from_stream(const st_desc_t *desc, void *obj, stream_t *in,
     uint32_t _i; \
     for (_i = 0U; _i < (uint32_t)(n); _i++) { \
         const char *_e = var_array_get_str(_a, _i); \
-        (void)libc_copy((s)->m[_i], (uint32_t)sizeof((s)->m[_i]), \
-                       (_e != NULL) ? _e : ""); \
+        (void)strlcpy((s)->m[_i], \
+                       (_e != NULL) ? _e : "", (uint32_t)sizeof((s)->m[_i])); \
     } \
 } while (0)
 
@@ -846,7 +846,7 @@ int struct_json_from_stream(const st_desc_t *desc, void *obj, stream_t *in,
 #define ST_DEFAULT_float32(s, m, d) (s)->m = (d);
 #define ST_DEFAULT_float64(s, m, d) (s)->m = (d);
 #define ST_DEFAULT_string(s, m, d, ...) \
-    (void)libc_copy((s)->m, (uint32_t)sizeof((s)->m), (d));
+    (void)strlcpy((s)->m, (d), (uint32_t)sizeof((s)->m));
 
 /* 枚举默认值 */
 #define ST_DEFAULT_enum(s, m, et)       (s)->m = 0;

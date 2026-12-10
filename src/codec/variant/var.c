@@ -15,7 +15,6 @@
 #include "json_num.h"
 
 #include "libc/mem.h"
-#include "libc/libc.h"
 
 #include <errno.h>
 #include <float.h>
@@ -313,11 +312,11 @@ bool var_to_bool(const var_t *v, bool *out)
     case VAR_STRING: {
         const char *s = v->value.s;
 
-        if (libc_icmp(s, "1") || libc_icmp(s, "on") ||
-            libc_icmp(s, "true") || libc_icmp(s, "yes")) {
+        if ((strcasecmp(s, "1") == 0) || (strcasecmp(s, "on") == 0) ||
+            (strcasecmp(s, "true") == 0) || (strcasecmp(s, "yes") == 0)) {
             *out = true;
-        } else if (libc_icmp(s, "0") || libc_icmp(s, "off") ||
-                   libc_icmp(s, "false") || libc_icmp(s, "no")) {
+        } else if ((strcasecmp(s, "0") == 0) || (strcasecmp(s, "off") == 0) ||
+                   (strcasecmp(s, "false") == 0) || (strcasecmp(s, "no") == 0)) {
             *out = false;
         } else {
             /* 非布尔字面量：非空串视为 true */

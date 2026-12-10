@@ -8,49 +8,51 @@
 
 #include <stdint.h>
 
-/* ---------------- 比较 / 判断 ---------------- */
+/* ---------------- 判断 / 拷贝 / 编辑 ---------------- */
 
 /*
- * 大小写不敏感比较两个 NUL 结尾字符串（仅折叠 ASCII A-Z）。
- * NULL 安全：两者都为 NULL 返回 true，仅一个为 NULL 返回 false。
- * 逐字符折叠大小写后比较，长度也必须相同才返回 true。
+ * 大小写不敏感比较（仅折叠 ASCII A-Z）。
+ * NULL 安全：两者都为 NULL 返回 0，仅一个为 NULL 返回非 0。
+ * 返回 0 表示相等；非 0 表示不等（不保证三向字典序差值）。
  */
-bool libc_icmp(const char *a, const char *b)
+int libc_strcasecmp(const char *a, const char *b)
 {
     if (a == NULL || b == NULL) {
-        return a == b;
+        return (a == b) ? 0 : 1;
     }
     while (*a != '\0' && *b != '\0') {
-        if (libc_lower_char(*a) != libc_lower_char(*b)) {
-            return false;
+        char ca = str_lower_char(*a);
+        char cb = str_lower_char(*b);
+
+        if (ca != cb) {
+            return (int)ca - (int)cb;
         }
         a++;
         b++;
     }
-    return *a == '\0' && *b == '\0';
+    return (int)str_lower_char(*a) - (int)str_lower_char(*b);
 }
 
-/*
- * 大小写不敏感比较前 n 个字符。
- * 遇到任一字符串的 '\0' 即提前返回 true（视为前缀相等），可安全用于
- * 不保证长度的缓冲；NULL 处理同 libc_icmp。
- */
-bool libc_nicmp(const char *a, const char *b, uint32_t n)
+/* 大小写不敏感比较前 n 个字符；遇到任一字符串的 '\0' 即停止。 */
+int libc_strncasecmp(const char *a, const char *b, uint32_t n)
 {
     uint32_t i;
 
     if (a == NULL || b == NULL) {
-        return a == b;
+        return (a == b) ? 0 : 1;
     }
     for (i = 0U; i < n; i++) {
-        if (libc_lower_char(a[i]) != libc_lower_char(b[i])) {
-            return false;
+        char ca = str_lower_char(a[i]);
+        char cb = str_lower_char(b[i]);
+
+        if (ca != cb) {
+            return (int)ca - (int)cb;
         }
         if (a[i] == '\0') {
-            return true;
+            return 0;
         }
     }
-    return true;
+    return 0;
 }
 
 /*
@@ -58,7 +60,7 @@ bool libc_nicmp(const char *a, const char *b, uint32_t n)
  * 任一参数为 NULL 返回 false；先取 prefix 长度再 strncmp，s 较短时由
  * strncmp 在 '\0' 处停止，不会越界读取。
  */
-bool libc_starts_with(const char *s, const char *prefix)
+bool str_starts_with(const char *s, const char *prefix)
 {
     size_t n;
 
@@ -69,75 +71,37 @@ bool libc_starts_with(const char *s, const char *prefix)
     return strncmp(s, prefix, n) == 0;
 }
 
-/*
- * 判断 s 是否以 suffix 结尾（大小写敏感）。
- * 任一参数为 NULL 或 suffix 比 s 长返回 false；直接定位到尾部切片比较，
- * 不做拷贝。
- */
-bool libc_ends_with(const char *s, const char *suffix)
-{
-    size_t slen;
-    size_t n;
-
-    if (s == NULL || suffix == NULL) {
-        return false;
-    }
-    slen = strlen(s);
-    n = strlen(suffix);
-    if (n > slen) {
-        return false;
-    }
-    return strcmp(&s[slen - n], suffix) == 0;
-}
-
-/* 判断 s 非空且全部为十进制数字；NULL 或空串返回 false（空串不算数字）。 */
-bool libc_is_digits(const char *s)
-{
-    if (s == NULL || s[0] == '\0') {
-        return false;
-    }
-    while (*s != '\0') {
-        if (*s < '0' || *s > '9') {
-            return false;
-        }
-        s++;
-    }
-    return true;
-}
-
 /* ---------------- 拷贝 / 编辑 ---------------- */
 
 /*
- * 安全拷贝：最多写 size-1 字节并补 '\0'，返回实际写入长度（不含 '\0'）。
- * src 为 NULL 时写空串并返回 0；dst 为 NULL 或 size 为 0 时不写任何字节，
- * 返回 0（调用方需保证 dst 可写）。
- * 截断不报错；需要判断是否截断时用返回值与 strlen(src) 比较。
+ * 安全拷贝字符串（等价 BSD strlcpy）：最多写 size-1 字节并补 '\0'。
+ * 返回 strlen(src)（可能大于 size-1，用于判断截断）；src 为 NULL 按空串处理。
  */
-uint32_t libc_copy(char *dst, uint32_t size, const char *src)
+size_t libc_strlcpy(char *dst, const char *src, size_t size)
 {
-    uint32_t n = 0U;
+    size_t n = 0U;
 
-    if (dst == NULL || size == 0U) {
-        return 0U;
-    }
     if (src == NULL) {
-        dst[0] = '\0';
-        return 0U;
+        src = "";
     }
-    while (src[n] != '\0' && n + 1U < size) {
-        dst[n] = src[n];
+    while (src[n] != '\0') {
         n++;
     }
-    dst[n] = '\0';
+    if (dst != NULL && size > 0U) {
+        size_t c = (n < size) ? n : (size - 1U);
+
+        memcpy(dst, src, c);
+        dst[c] = '\0';
+    }
     return n;
 }
 
 /*
- * 复制 NUL 结尾字符串到堆（ros_mem_malloc）。
- * 返回新副本，调用方必须用 ros_mem_free 释放；s 为 NULL 或内存不足返回 NULL。
+ * 复制 NUL 结尾字符串到堆（malloc）。
+ * 返回新副本，调用方必须用 free 释放；s 为 NULL 或内存不足返回 NULL。
  * 分配失败不会留下中间内存。
  */
-char *libc_dup(const char *s)
+char *libc_strdup(const char *s)
 {
     size_t len;
     char *p;
@@ -159,7 +123,7 @@ char *libc_dup(const char *s)
  * 只有存在前导空白时才用 memmove 左移剩余内容，避免无谓搬移；
  * 不分配内存，s 为 NULL 时返回 0。
  */
-uint32_t libc_trim(char *s)
+uint32_t str_trim(char *s)
 {
     uint32_t len;
     uint32_t begin = 0U;
@@ -183,83 +147,6 @@ uint32_t libc_trim(char *s)
     }
     s[len - begin] = '\0';
     return len - begin;
-}
-
-/* 原地删除行尾连续的 \r/\n 并补 '\0'，返回处理后长度；s 为 NULL 返回 0。 */
-uint32_t libc_strip_eol(char *s)
-{
-    uint32_t len;
-
-    if (s == NULL) {
-        return 0U;
-    }
-    len = (uint32_t)strlen(s);
-    while (len > 0U && (s[len - 1U] == '\r' || s[len - 1U] == '\n')) {
-        s[--len] = '\0';
-    }
-    return len;
-}
-
-/* 原地把 ASCII 小写转大写（非字母不变），返回字符串长度；s 为 NULL 返回 0。 */
-uint32_t libc_to_upper(char *s)
-{
-    uint32_t n = 0U;
-
-    if (s == NULL) {
-        return 0U;
-    }
-    while (s[n] != '\0') {
-        s[n] = libc_upper_char(s[n]);
-        n++;
-    }
-    return n;
-}
-
-/* 原地把 ASCII 大写转小写（非字母不变），返回字符串长度；s 为 NULL 返回 0。 */
-uint32_t libc_to_lower(char *s)
-{
-    uint32_t n = 0U;
-
-    if (s == NULL) {
-        return 0U;
-    }
-    while (s[n] != '\0') {
-        s[n] = libc_lower_char(s[n]);
-        n++;
-    }
-    return n;
-}
-
-/*
- * 原地切分：把分隔符改写为 '\0'，items 保存各段起始指针。
- * 连续分隔符产生的空段（含末尾空段）会被跳过；最多返回 max_items 段。
- * 返回实际段数；s/items 为 NULL 或 max_items 为 0 时返回 0。
- * 不分配内存：items 指向 s 内部，s 必须保持可写且生命周期覆盖 items。
- */
-/* ---------------- 切分 ---------------- */
-uint32_t libc_split(char *s, char delim, char **items, uint32_t max_items)
-{
-    uint32_t count = 0U;
-    char *p;
-
-    if (s == NULL || items == NULL || max_items == 0U) {
-        return 0U;
-    }
-    p = s;
-    while (*p != '\0' && count < max_items) {
-        char *start = p;
-
-        while (*p != '\0' && *p != delim) {
-            p++;
-        }
-        if (*p == delim) {
-            *p++ = '\0';
-        }
-        if (*start != '\0') {
-            items[count++] = start;
-        }
-    }
-    return count;
 }
 
 /* ---------------- 格式化输出 ---------------- */
@@ -585,6 +472,18 @@ int libc_snprintf(char *buf, uint32_t cap, const char *fmt, ...)
 
     va_start(ap, fmt);
     n = libc_vsnprintf(buf, cap, fmt, ap);
+    va_end(ap);
+    return n;
+}
+
+/* sprintf 的无界版本：cap 取最大值，调用方必须保证 buf 足够大。 */
+int libc_sprintf(char *buf, const char *fmt, ...)
+{
+    va_list ap;
+    int n;
+
+    va_start(ap, fmt);
+    n = libc_vsnprintf(buf, UINT32_MAX, fmt, ap);
     va_end(ap);
     return n;
 }

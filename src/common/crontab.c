@@ -272,7 +272,7 @@ static int parse_crontab(const char *expression, crontab_entry_t *entry)
         return -1;
     }
 
-    src = libc_skip_ws(src);
+    src = str_skip_ws(src);
     len = strlen(src);
     while (len > 0U && (src[len - 1U] == ' ' || src[len - 1U] == '\t')) {
         len--;
@@ -285,17 +285,17 @@ static int parse_crontab(const char *expression, crontab_entry_t *entry)
 
     /* @ 开头为宏；@reboot 直接标记，其余展开为等价 5 字段表达式 */
     if (buf[0] == '@') {
-        if (libc_icmp(buf, "@yearly") || libc_icmp(buf, "@annually")) {
+        if ((strcasecmp(buf, "@yearly") == 0) || (strcasecmp(buf, "@annually") == 0)) {
             expanded = "0 0 1 1 *";
-        } else if (libc_icmp(buf, "@monthly")) {
+        } else if ((strcasecmp(buf, "@monthly") == 0)) {
             expanded = "0 0 1 * *";
-        } else if (libc_icmp(buf, "@weekly")) {
+        } else if ((strcasecmp(buf, "@weekly") == 0)) {
             expanded = "0 0 * * 0";
-        } else if (libc_icmp(buf, "@daily") || libc_icmp(buf, "@midnight")) {
+        } else if ((strcasecmp(buf, "@daily") == 0) || (strcasecmp(buf, "@midnight") == 0)) {
             expanded = "0 0 * * *";
-        } else if (libc_icmp(buf, "@hourly")) {
+        } else if ((strcasecmp(buf, "@hourly") == 0)) {
             expanded = "0 * * * *";
-        } else if (libc_icmp(buf, "@reboot")) {
+        } else if ((strcasecmp(buf, "@reboot") == 0)) {
             entry->reboot = true;
             return 0;
         } else {

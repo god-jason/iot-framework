@@ -12,7 +12,7 @@
  */
 
 #include "board.h"
-#include "ros_port.h"
+#include "ros.h"
 
 #include "stm32f10x.h"
 

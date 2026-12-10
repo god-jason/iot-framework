@@ -588,7 +588,7 @@ int net_dns_resolve(const char *host, char *ip, uint32_t size)
         const char *text = inet_ntoa(sin->sin_addr);
 
         if (text != NULL) {
-            (void)snprintf(ip, size, "%s", text);
+            (void)strlcpy(ip, text, size);
             rc = NET_OK;
             break;
         }

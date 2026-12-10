@@ -10,7 +10,6 @@
 
 #include "ros.h"
 #include "common.h"
-#include "libc/libc.h"
 #include "command.h"
 
 #define ENCODER_CMD_MAX 8U
@@ -68,7 +67,7 @@ static int encoder_cmd_handler(cmd_ctx_t *ctx, const char *args)
     action = argv[1];
     value = (argc >= 3) ? argv[2] : NULL;
 
-    if (libc_icmp(action, "read")) {
+    if ((strcasecmp(action, "read") == 0)) {
         int32_t count = 0;
 
         if (encoder_read(enc, &count) != 0) {
@@ -78,14 +77,14 @@ static int encoder_cmd_handler(cmd_ctx_t *ctx, const char *args)
         LOG_INFO("encoder", "encoder[%u] count=%ld", (unsigned)id, (long)count);
         return 0;
     }
-    if (libc_icmp(action, "reset")) {
+    if ((strcasecmp(action, "reset") == 0)) {
         if (encoder_reset(enc) != 0) {
             cmd_printf(ctx, "encoder[%u] reset failed\n", (unsigned)id);
             return -1;
         }
         return 0;
     }
-    if (libc_icmp(action, "speed")) {
+    if ((strcasecmp(action, "speed") == 0)) {
         uint32_t dt_ms = 0U;
         float speed = 0.0f;
 
@@ -101,7 +100,7 @@ static int encoder_cmd_handler(cmd_ctx_t *ctx, const char *args)
               (long)speed);
         return 0;
     }
-    if (libc_icmp(action, "info")) {
+    if ((strcasecmp(action, "info") == 0)) {
         LOG_INFO("encoder", "encoder[%u] count=%ld speed=%ld pulse/s", (unsigned)id,
               (long)enc->count, (long)enc->speed);
         return 0;

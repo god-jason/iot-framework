@@ -12,7 +12,7 @@
  * 引用与所有权：
  *   - STRING 为借用的 NUL 结尾字符串，var 不负责释放；
  *   - ARRAY（vec_t*）与 OBJECT（map_t*）可通过 var_array_new/var_object_new
- *     或 var_from_json_ex 创建，此时容器与元素由 ros_mem 分配，归 var 所有，
+ *     或 var_from_json_ex 创建，此时容器与元素由 libc 分配，归 var 所有，
  *     使用结束后调用 var_free() 释放；
  *   - 也可以 set_array/set_object 借用外部容器，此时不要对 var 调用 var_free。
  *
@@ -262,7 +262,7 @@ void var_reset(var_t *v);
  *   - ARRAY：逐元素 var_free，再 vec_deinit + 释放 vec_t 本身；
  *   - OBJECT：逐 value（var_t*）var_free 并释放，再 map_deinit + 释放 map_t；
  *   - 标量与字符串不释放（字符串是借用引用）。
- * 约定：容器与元素均由 ros_mem 分配、归该 var 所有；只是借用的容器
+ * 约定：容器与元素均由 libc 分配、归该 var 所有；只是借用的容器
  * 不要调用 var_free。嵌套超过 8 层时不再深入（防止循环引用）。
  * 调用后 v 置为 VAR_NONE。v 可为 NULL。
  */
@@ -289,7 +289,7 @@ bool var_clone_text(const var_t *src, var_t *dst, char *strbuf,
 /* ============================================================================
  * 对象（VAR_OBJECT）
  *
- * 容器与元素由 ros_mem 分配，所有权归 var，可直接 var_free 释放。
+ * 容器与元素由 libc 分配，所有权归 var，可直接 var_free 释放。
  * ==========================================================================*/
 
 /*
@@ -434,7 +434,7 @@ void var_object_clear(var_t *v);
 /* ============================================================================
  * 数组（VAR_ARRAY）
  *
- * vec 元素固定为 var_t，容器与元素由 ros_mem 分配，所有权归 var。
+ * vec 元素固定为 var_t，容器与元素由 libc 分配，所有权归 var。
  * ==========================================================================*/
 
 /*

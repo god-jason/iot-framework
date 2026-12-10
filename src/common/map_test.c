@@ -1,4 +1,4 @@
-﻿/*
+/*
  * map_test.c - 跳表键值映射回归测试
  */
 
@@ -39,8 +39,7 @@ static bool map_collect_cb(const map_item_t *item, void *ctx)
     map_walk_t *walk = (map_walk_t *)ctx;
 
     if (walk->count < 4) {
-        (void)snprintf(walk->keys[walk->count], sizeof(walk->keys[0]),
-                       "%s", item->key);
+        (void)strlcpy(walk->keys[walk->count], item->key, sizeof(walk->keys[0]));
     }
     walk->count++;
     return true;

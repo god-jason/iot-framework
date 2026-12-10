@@ -21,13 +21,7 @@
 #include "mqtt.h"
 #include "ros.h"
 #include "libc/mem.h"
-#include "ros_task.h"
-#include "ros_sched.h"
-#include "ros_mutex.h"
-#include "ros_port.h"
-#include "ros_wait.h"
 #include "common.h"
-#include "libc/libc.h"
 
 #include <string.h>
 

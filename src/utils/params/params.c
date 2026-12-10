@@ -1,4 +1,4 @@
-﻿/*
+/*
  * params.c - 参数表实现
  *
  * 名称采用固定长度拷贝，超长直接拒绝，避免截断后重名。
@@ -7,8 +7,7 @@
  */
 
 #include "params.h"
-#include "libc/libc.h"
-#include "libc/libc.h"
+#include "common.h"
 
 #include <stddef.h>
 

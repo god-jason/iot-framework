@@ -81,7 +81,7 @@ uint32_t ros_msgq_bytes(const ros_msgq_t *mq);
 /* 清空队列（丢弃全部消息），并唤醒等待空间的发送者 */
 int ros_msgq_reset(ros_msgq_t *mq);
 
-/* 动态创建/销毁：结构与缓冲区均由 ros_mem_* 分配 */
+/* 动态创建/销毁：结构与缓冲区均由 libc_* 分配 */
 ros_msgq_t *ros_msgq_create(uint32_t size);
 
 /* 销毁动态队列；仍有等待者时返回 ROS_BUSY */

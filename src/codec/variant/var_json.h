@@ -2,7 +2,7 @@
  * var_json.h - var_t 与 JSON 文本/流互转（基于 src/codec/json 的 json_in/json_out）
  *
  * 本模块提供：
- *   - var_to_json()：按 JSON 语法输出紧凑文本（ros_mem 分配）；
+ *   - var_to_json()：按 JSON 语法输出紧凑文本（libc 分配）；
  *   - var_from_json()：解析标量 JSON，字符串复制到调用方缓冲；
  *   - var_from_json_ex()：完整解析（对象/数组）；
  *   - var_to_json_stream() / var_from_json_stream()：直接面向 stream_t。
@@ -19,7 +19,7 @@
  *   解析后要求整个输入只包含一个 JSON 值（可带首尾空白）。
  *
  * 内存约定：
- *   - var_to_json() 返回的文本由 ros_mem 分配，必须用 var_free_json()
+ *   - var_to_json() 返回的文本由 libc 分配，必须用 var_free_json()
  *     释放；
  *   - var_from_json() 解析出的字符串落在调用方 strbuf，返回后无需
  *     依赖任何中间状态，可安全长期使用。
@@ -59,7 +59,7 @@ bool var_from_json(const char *text, var_t *out, char *strbuf, uint32_t strcap);
 /*
  * 完整 JSON 解析：支持对象与数组。
  *   - 整数按 int32 -> int64 -> uint64 -> float32 依次降级；
- *   - 对象/数组通过 ros_mem 分配，所有权归 *out，使用后调用 var_free()；
+ *   - 对象/数组通过 libc 分配，所有权归 *out，使用后调用 var_free()；
  *   - 所有字符串（含对象键）顺序写入 strbuf，解析结果中的 VAR_STRING
  *     指向该区域，因此 strbuf 的生命周期必须覆盖 var 的使用；
  *     空间不足时解析失败（不静默截断）。

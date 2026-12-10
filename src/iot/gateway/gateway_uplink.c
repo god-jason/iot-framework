@@ -7,7 +7,7 @@
 #include "gateway.h"
 
 #include "ros.h"
-#include "libc/libc.h"
+#include "common.h"
 #include "master.h"
 #include "var.h"
 #include "var_json.h"
@@ -334,14 +334,14 @@ static void on_service(const char *topic, const var_t *req)
     if (svc == NULL) {
         svc = "";
     }
-    if (libc_icmp(svc, "poll") || libc_icmp(svc, "gw.poll")) {
+    if ((strcasecmp(svc, "poll") == 0) || (strcasecmp(svc, "gw.poll") == 0)) {
         int n = gateway_poll_once(NULL);
 
         (void)master_reply(topic, req, (n >= 0) ? 1 : 0,
                            (n >= 0) ? "success" : "poll failed", NULL);
         return;
     }
-    if (libc_icmp(svc, "report") || libc_icmp(svc, "gw.report")) {
+    if ((strcasecmp(svc, "report") == 0) || (strcasecmp(svc, "gw.report") == 0)) {
         (void)gateway_uplink_report(true);
         (void)master_reply(topic, req, 1, "success", NULL);
         return;

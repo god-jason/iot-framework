@@ -1,4 +1,4 @@
-﻿#ifndef MODBUS_SERVER_H
+#ifndef MODBUS_SERVER_H
 #define MODBUS_SERVER_H
 
 /*
@@ -92,7 +92,7 @@ void modbus_server_deinit(modbus_server_t *srv);
 
 /*
  * 创建绑定到指定字节流的实例（地址默认 1），内部自带收发缓冲，
- * 可用 modbus_server_tick() 驱动。实例由 ros_mem 分配。
+ * 可用 modbus_server_tick() 驱动。实例由 libc 分配。
  * 返回实例指针；io 为空或内存不足返回 NULL。
  */
 modbus_server_t *modbus_server_create(stream_t *io);

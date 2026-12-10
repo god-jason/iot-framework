@@ -186,7 +186,7 @@ int ros_sbuf_reset(ros_sbuf_t *sb)
     return ROS_OK;
 }
 
-/* 动态创建流式缓冲：对象与 size 字节缓冲区均由 ros_mem_* 分配。 */
+/* 动态创建流式缓冲：对象与 size 字节缓冲区均由 libc_* 分配。 */
 ros_sbuf_t *ros_sbuf_create(uint32_t size)
 {
     ros_sbuf_t *sb;
@@ -195,21 +195,21 @@ ros_sbuf_t *ros_sbuf_create(uint32_t size)
         return NULL;
     }
 
-    sb = (ros_sbuf_t *)ros_mem_calloc(1U, sizeof(*sb));
+    sb = (ros_sbuf_t *)calloc(1U, sizeof(*sb));
     if (sb == NULL) {
         LOG_ERROR(ROS_TAG, "sbuf_create: no memory for object");
         return NULL;
     }
-    sb->buffer = (uint8_t *)ros_mem_malloc(size);
+    sb->buffer = (uint8_t *)malloc(size);
     if (sb->buffer == NULL) {
         LOG_ERROR(ROS_TAG, "sbuf_create: no memory for buffer");
-        ros_mem_free(sb);
+        free(sb);
         return NULL;
     }
 
     if (ros_sbuf_init(sb, sb->buffer, size) != ROS_OK) {
-        ros_mem_free(sb->buffer);
-        ros_mem_free(sb);
+        free(sb->buffer);
+        free(sb);
         return NULL;
     }
     sb->buffer_owned = true;
@@ -233,9 +233,9 @@ int ros_sbuf_destroy(ros_sbuf_t *sb)
     }
 
     if (sb->buffer_owned) {
-        ros_mem_free(sb->buffer);
+        free(sb->buffer);
     }
-    ros_mem_free(sb);
+    free(sb);
     return ROS_OK;
 }
 

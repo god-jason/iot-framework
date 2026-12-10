@@ -15,7 +15,7 @@
  * 用法：
  *   static const config_ops_t s_ops = { ... };
  *   config_init(&s_ops);
- *   my_cfg_t *cfg = config_load(KEY);      // ros_mem 分配
+ *   my_cfg_t *cfg = config_load(KEY);      // libc 分配
  *   ...
  *   free(cfg);
  *   config_save(KEY, &my_cfg, sizeof(my_cfg));
@@ -65,7 +65,7 @@ typedef struct {
  *
  * 类型化读写（set/get）：config 层传入已注册的 item，由应用自行序列化：
  *   set   ：从 data 写入；成功返回 CONFIG_OK；超长/空间不足返回 CONFIG_ERR_SIZE；
- *   get   ：返回 ros_mem_malloc 分配的 item->size 字节结构体（已填充），
+ *   get   ：返回 malloc 分配的 item->size 字节结构体（已填充），
  *           无记录或失败返回 NULL；config 层拷贝到调用方缓冲后负责释放。
  *
  * exists：1=存在，0=不存在，负值=错误；参数为已注册的 item。
@@ -123,8 +123,8 @@ const config_item_t *config_item_at(uint32_t index);
 
 /*
  * 按 KV 键读写已注册配置项（必须先用 CFG_REGISTER 注册）：
- *   load：返回 ros_mem_malloc 的 item->size 字节结构体，无记录/失败
- *         返回 NULL；调用方用 ros_mem_free 释放；
+ *   load：返回 malloc 的 item->size 字节结构体，无记录/失败
+ *         返回 NULL；调用方用 free 释放；
  *   save：交给后端 set 写入（fkv 用 flatten，文件用 JSON 流）。
  */
 void *config_load(const char *key);

@@ -7,9 +7,8 @@
  */
 
 #include "stream.h"
-#include "libc/libc.h"
-#include "ros_task.h"   /* ros_sleep_ms */
-#include "ros_sched.h"  /* ros_current_task */
+#include "common.h"
+#include "ros.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -158,7 +157,7 @@ int stream_vscanf(stream_t *s, const char *fmt, va_list ap)
     p = line;
     while (*f != '\0') {
         if (*f == ' ' || *f == '\t') {
-            p = libc_skip_ws(p);
+            p = str_skip_ws(p);
             f++;
             continue;
         }
@@ -191,7 +190,7 @@ int stream_vscanf(stream_t *s, const char *fmt, va_list ap)
                 break;              /* 不支持的类型：停止解析 */
             }
             if (!is_c) {
-                p = libc_skip_ws(p);
+                p = str_skip_ws(p);
             }
             if (is_c) {
                 if (*p == '\0') {

@@ -185,7 +185,7 @@ void ut_var(void)
     var_free(&v);                               /* 字符串借用，不释放 */
     TF_CHECK(var_is_none(&v));
 
-    /* ARRAY：容器与元素由 ros_mem 分配 */
+    /* ARRAY：容器与元素由 libc 分配 */
     {
         vec_t *heap_arr = (vec_t *)malloc(sizeof(vec_t));
         var_t *items = (var_t *)malloc(sizeof(var_t) * 2U);
@@ -206,7 +206,7 @@ void ut_var(void)
         }
     }
 
-    /* OBJECT：容器由 ros_mem 分配 */
+    /* OBJECT：容器由 libc 分配 */
     {
         map_t *heap_obj = (map_t *)malloc(sizeof(map_t));
 

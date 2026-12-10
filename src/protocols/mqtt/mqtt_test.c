@@ -1,4 +1,4 @@
-﻿/*
+/*
  * mqtt_test.c - mqtt 组件回归测试（本地最小 MQTT 服务端）
  */
 
@@ -34,7 +34,7 @@ static void msg_cb(const char *topic, const uint8_t *payload, uint32_t len,
     uint32_t n = len;
 
     (void)user;
-    (void)snprintf(s_topic, sizeof(s_topic), "%s", topic);
+    (void)strlcpy(s_topic, topic, sizeof(s_topic));
     if (n >= sizeof(s_payload)) {
         n = (uint32_t)sizeof(s_payload) - 1U;
     }

@@ -1,4 +1,4 @@
-﻿/*
+/*
  * modbus_server.c - Modbus 服务端（从站）单实例实现
  *
  * 三部分：
@@ -86,7 +86,7 @@ modbus_server_t *modbus_server_create(stream_t *io)
 
 /*
  * 销毁 create() 创建的实例：先释放映射表，再释放整块内存。
- * 因为整个分配块以 srv 为首地址，可直接传给 ros_mem_free；
+ * 因为整个分配块以 srv 为首地址，可直接传给 free；
  * 不关闭 io（流的所有权在调用方）。传 NULL 为空操作。
  */
 void modbus_server_destroy(modbus_server_t *srv)

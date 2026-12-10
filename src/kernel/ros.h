@@ -15,8 +15,9 @@
  * （`src/` 下所有文件名统一带 `ros_` 前缀；每个内核对象的结构体
  *   定义在自身头文件中，公共状态码见 ros_err.h，裁剪开关与常量见 ros_config.h）。
  * `src/` 之外的代码（components / modules / drivers / platforms 等）
- * 包含本文件即可获得内核声明；标准库与基础组件由
- * src/common/common.h 提供，使用到的地方需自行包含。
+ * 包含本文件即可获得全部内核声明，**禁止直接包含 `ros_*.h`**；
+ * 仅 `src/kernel/` 内部实现文件可按需包含具体头文件。
+ * 标准库与基础组件由 src/common/common.h 提供，使用到的地方需自行包含。
  *   ros_task.h    任务/TCB      ros_sem.h     信号量     ros_mutex.h   互斥量
  *   ros_io.h      标准输入输出  ros_queue.h   消息队列   ros_event.h   事件组
  *   ros_sbuf.h    流式缓冲      ros_msgq.h    变长消息队列

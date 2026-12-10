@@ -48,7 +48,7 @@ int ros_timer_init(ros_timer_t *timer, const char *name,
 int ros_timer_start(ros_timer_t *timer, uint32_t period_ms);
 int ros_timer_stop(ros_timer_t *timer);
 
-/* 动态创建/销毁：对象由 ros_mem_* 分配，失败返回 NULL */
+/* 动态创建/销毁：对象由 libc_* 分配，失败返回 NULL */
 ros_timer_t *ros_timer_create(const char *name, ros_timer_cb_t cb, void *arg,
                               uint32_t period_ms, bool periodic);
 

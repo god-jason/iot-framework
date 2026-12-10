@@ -35,7 +35,7 @@ typedef struct ros_event {
 /* 初始化事件组，标志位清零 */
 int ros_event_init(ros_event_t *event);
 
-/* 动态创建/销毁：对象由 ros_mem_* 分配，失败返回 NULL */
+/* 动态创建/销毁：对象由 libc_* 分配，失败返回 NULL */
 ros_event_t *ros_event_create(void);
 
 /* 销毁动态事件组；仍有任务等待时返回 ROS_BUSY */

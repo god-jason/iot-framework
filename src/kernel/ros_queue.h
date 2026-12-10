@@ -43,7 +43,7 @@ int ros_queue_init(ros_queue_t *queue, void *buffer,
                    uint32_t item_size, uint32_t depth);
 
 /*
- * 动态创建/销毁：队列结构与消息缓冲区均由 ros_mem_* 分配。
+ * 动态创建/销毁：队列结构与消息缓冲区均由 libc_* 分配。
  * 内存需求 = sizeof(ros_queue_t) + item_size * depth，失败返回 NULL。
  */
 ros_queue_t *ros_queue_create(uint32_t item_size, uint32_t depth);

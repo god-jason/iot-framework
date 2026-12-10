@@ -6,7 +6,7 @@
  */
 
 #include "json_in.h"
-#include "libc/libc.h"
+#include "common.h"
 
 #include <errno.h>
 #include <string.h>

@@ -6,7 +6,7 @@
  *
  * 设计：
  *   - 底层为连续内存，按 elem_size 拷贝元素；
- *   - 内存通过 ros_mem_realloc/free 管理，使用完必须 vec_deinit()；
+ *   - 内存通过 realloc/free 管理，使用完必须 vec_deinit()；
  *   - 容量不足时按 2 倍增长（首次默认 4），均摊 O(1) 追加；
  *   - 元素下标越界/参数非法时返回 -1 或 NULL。
  */
@@ -20,7 +20,7 @@ extern "C" {
 #endif
 
 typedef struct {
-    uint8_t *data;      /* 元素存储区（ros_mem 分配） */
+    uint8_t *data;      /* 元素存储区（libc 分配） */
     uint32_t elem_size; /* 单元素字节数 */
     uint32_t len;       /* 当前元素个数 */
     uint32_t cap;       /* 当前容量（元素个数） */

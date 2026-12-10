@@ -41,7 +41,7 @@ int ros_mutex_init_recursive(ros_mutex_t *mutex);
 int ros_mutex_lock(ros_mutex_t *mutex, uint32_t timeout);
 int ros_mutex_unlock(ros_mutex_t *mutex);
 
-/* 动态创建/销毁：对象由 ros_mem_* 分配，失败返回 NULL */
+/* 动态创建/销毁：对象由 libc_* 分配，失败返回 NULL */
 ros_mutex_t *ros_mutex_create(void);
 #if ROS_USE_RECURSIVE_MUTEX
 ros_mutex_t *ros_mutex_create_recursive(void);

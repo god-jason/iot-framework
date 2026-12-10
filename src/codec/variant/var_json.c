@@ -5,8 +5,8 @@
  * 反序列化：json_in 回调构建 var_t，字符串写入调用方缓冲。
  *
  * 内存：
- *   - var_to_json 返回 ros_mem 分配文本，需 var_free_json 释放；
- *   - var_from_json_ex 的容器由 ros_mem 分配，归属 *out，用 var_free 释放；
+ *   - var_to_json 返回 libc 分配文本，需 var_free_json 释放；
+ *   - var_from_json_ex 的容器由 libc 分配，归属 *out，用 var_free 释放；
  *     字符串顺序写入 strbuf（scalar 模式写到起始位置并截断）。
  */
 
@@ -18,8 +18,6 @@
 
 #include "libc/mem.h"
 #include "string_stream.h"
-#include "libc/libc.h"
-#include "libc/libc.h"
 
 #include <float.h>
 #include <string.h>
@@ -150,7 +148,7 @@ static bool var_json_write(const var_t *v, json_out_t *o, uint32_t depth)
 }
 
 /*
- * 把 var 树序列化为紧凑 JSON 文本（ros_mem 分配，调用方用 var_free_json 释放）。
+ * 把 var 树序列化为紧凑 JSON 文本（libc 分配，调用方用 var_free_json 释放）。
  * 采用两遍写出：第一遍用 json_count_write 计数得到精确字节数，第二遍按
  * need+1 分配后真正写入，避免边写边扩容。
  * 返回文本指针；v 为 NULL、深度超限、内存不足、need+1 会回绕或任一遍写失败
@@ -201,7 +199,7 @@ char *var_to_json(const var_t *v)
 
 /*
  * 释放 var_to_json 返回的文本。
- * NULL 安全；只接受本模块用 ros_mem 分配的指针，重复释放或传入栈/常量
+ * NULL 安全；只接受本模块用 libc 分配的指针，重复释放或传入栈/常量
  * 指针属于未定义行为（本函数不做记录）。
  */
 void var_free_json(char *text)
@@ -222,7 +220,7 @@ void var_free_json(char *text)
 
 /*
  * 反序列化上下文：用固定深度的栈式结构构建 var 树。
- *   - stack[depth] 保存已创建但尚未挂到父容器上的容器（ros_mem 分配）；
+ *   - stack[depth] 保存已创建但尚未挂到父容器上的容器（libc 分配）；
  *   - keys/has_key 为每个对象层记录“刚解析的键”，值回调到达时配对；
  *   - strbuf/strcap/used：ex 模式顺序追加字符串；scalar 模式复用起始位置；
  *   - ex/containers：区分 var_from_json（仅标量）与 var_from_json_ex（完整）；
@@ -288,7 +286,7 @@ static bool vj_attach(vj_ctx_t *c, var_t *val)
  * json_in 回调：遇到 '{'。
  * 标量模式（containers=false）下容器一律报错；depth 达到上限同样失败，
  * 与写出侧保持同一深度约定。
- * 新对象由 ros_mem 分配并压栈，所有权暂归上下文，最终由 vj_close 转移。
+ * 新对象由 libc 分配并压栈，所有权暂归上下文，最终由 vj_close 转移。
  * has_key 清零，避免上一层残留的键被误用。
  */
 static bool vj_on_object(void *p)
@@ -357,7 +355,7 @@ static bool vj_on_member(void *p, const char *key)
         c->err = true;
         return false;
     }
-    libc_copy(c->keys[c->depth - 1U], VJ_KEY_MAX, key);
+    strlcpy(c->keys[c->depth - 1U], key, VJ_KEY_MAX);
     c->has_key[c->depth - 1U] = true;
     return true;
 }
@@ -442,7 +440,7 @@ static bool vj_on_string(void *p, const char *str)
             c->err = true;
             return false;
         }
-        libc_copy(c->strbuf, c->strcap, str);   /* 截断 */
+        strlcpy(c->strbuf, str, c->strcap);   /* 截断 */
         ptr = c->strbuf;
     }
     var_set_string(&v, ptr);
@@ -674,7 +672,7 @@ bool var_from_json(const char *text, var_t *out, char *strbuf, uint32_t strcap)
 
 /*
  * 完整入口：在标量解析基础上支持对象/数组与更宽的整数降级。
- * 容器由 ros_mem 分配，成功时所有权归 *out，调用方用 var_free 释放；
+ * 容器由 libc 分配，成功时所有权归 *out，调用方用 var_free 释放；
  * 字符串（含对象键）顺序写入 strbuf，空间不足即失败，不做静默截断，
  * 因此 strbuf 必须足够大且生命周期覆盖 var。
  * 同样要求整个输入只有一个 JSON 值（尾部只允许空白）。

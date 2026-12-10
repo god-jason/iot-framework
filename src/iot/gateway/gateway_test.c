@@ -13,7 +13,7 @@
 #include "thing.h"
 
 #include "ros.h"
-#include "libc/libc.h"
+#include "common.h"
 #include "var.h"
 
 #include <string.h>
@@ -204,15 +204,15 @@ static void load_all(void)
     TF_CHECK_INT(vec_init(&devices, (uint32_t)sizeof(device_t), 2U), 0);
 
     memset(&d, 0, sizeof(d));
-    libc_copy(d.id, sizeof(d.id), "dev-1");
-    libc_copy(d.product_id, sizeof(d.product_id), "1");
+    strlcpy(d.id, "dev-1", sizeof(d.id));
+    strlcpy(d.product_id, "1", sizeof(d.product_id));
     d.address = 1U;
     d.interval = 1000U;
     TF_CHECK_INT(vec_push(&devices, &d), 0);
 
     memset(&d, 0, sizeof(d));
-    libc_copy(d.id, sizeof(d.id), "dev-2");
-    libc_copy(d.product_id, sizeof(d.product_id), "2");
+    strlcpy(d.id, "dev-2", sizeof(d.id));
+    strlcpy(d.product_id, "2", sizeof(d.product_id));
     d.address = 2U;
     d.interval = 2000U;
     TF_CHECK_INT(vec_push(&devices, &d), 0);

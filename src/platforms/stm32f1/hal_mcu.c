@@ -5,7 +5,7 @@
 #if defined(ROS_STM32_F1)
 
 #include "hal.h"
-#include "ros_port.h"
+#include "ros.h"
 #include "stm32f10x.h"
 
 #include <string.h>

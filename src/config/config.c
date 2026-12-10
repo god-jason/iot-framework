@@ -190,7 +190,7 @@ static const config_item_t *config_item_by_id(const char *key)
     return NULL;
 }
 
-/* 已注册项：交给后端编码后读取，返回 ros_mem 结构体 */
+/* 已注册项：交给后端编码后读取，返回 libc 结构体 */
 void *config_load(const char *key)
 {
     const config_item_t *item;

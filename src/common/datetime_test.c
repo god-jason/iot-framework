@@ -8,7 +8,7 @@
 #include "test.h"
 #include "datetime.h"
 #include "roshell.h"
-#include "ros_rtc.h"
+#include "ros.h"
 
 /* date 命令测试用 RTC 后端 */
 static uint32_t s_dt_rtc_unix;

@@ -2,7 +2,7 @@
  * config_fs.c - src/config 的文件系统 JSON 存储后端
  *
  * set：结构体经 to_json_stream 写成 "<dir>/<key>.json"；
- * get：读取 JSON 文件并通过 from_json_stream 还原为 ros_mem 结构体；
+ * get：读取 JSON 文件并通过 from_json_stream 还原为 libc 结构体；
  * exists/delete 直接使用 fs_exists / fs_unlink。
  */
 
@@ -14,7 +14,6 @@
 #include "config.h"
 #include "file_stream.h"
 #include "libc/mem.h"
-#include "libc/libc.h"
 #include "fs.h"
 
 #include <stdbool.h>
@@ -68,7 +67,7 @@ static int fs_store_set(const config_item_t *item, const void *data)
     return (rc == ST_OK) ? CONFIG_OK : CONFIG_ERR_IO;
 }
 
-/* 类型化读取：JSON 文件流 -> ros_mem 结构体 */
+/* 类型化读取：JSON 文件流 -> libc 结构体 */
 static void *fs_store_get(const config_item_t *item)
 {
     char path[CONFIG_VFS_PATH_MAX];
@@ -139,7 +138,7 @@ int config_fs_init(const char *dir)
     if (dir == NULL || dir[0] == '\0') {
         dir = "/cfg";
     }
-    if ((uint32_t)snprintf(s_dir, sizeof(s_dir), "%s", dir) >=
+    if ((uint32_t)strlcpy(s_dir, dir, sizeof(s_dir)) >=
         (uint32_t)sizeof(s_dir)) {
         return -1;
     }

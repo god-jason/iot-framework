@@ -74,7 +74,7 @@ uint32_t ros_sbuf_space(const ros_sbuf_t *sb);
 /* 清空缓冲（丢弃数据），并唤醒等待空间的写者 */
 int ros_sbuf_reset(ros_sbuf_t *sb);
 
-/* 动态创建/销毁：结构与缓冲区均由 ros_mem_* 分配 */
+/* 动态创建/销毁：结构与缓冲区均由 libc_* 分配 */
 ros_sbuf_t *ros_sbuf_create(uint32_t size);
 
 /* 销毁动态缓冲；仍有等待者时返回 ROS_BUSY */
