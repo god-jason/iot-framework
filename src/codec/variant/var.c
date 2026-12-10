@@ -12,11 +12,12 @@
 
 #include "var.h"
 #include "common.h"
+#include "json_num.h"
 
 #include "libc/mem.h"
 #include "libc/libc.h"
-#include "libc/libc.h"
 
+#include <errno.h>
 #include <float.h>
 #include <math.h>
 #include <stddef.h>
@@ -114,22 +115,21 @@ static bool var_read_i64(const var_t *v, int64_t *out)
         bool neg;
         uint64_t mag;
 
-        if (!libc_parse_int64(v->value.s, &neg, &mag)) {
+        if (!json_parse_int64(v->value.s, &neg, &mag)) {
             return false;
         }
         if (neg) {
             if (mag > (uint64_t)INT64_MAX + 1U) {
                 return false;
             }
-            *out = (mag == (uint64_t)INT64_MAX + 1U)
-                       ? INT64_MIN
-                       : -(int64_t)mag;
-        } else {
-            if (mag > (uint64_t)INT64_MAX) {
-                return false;
-            }
-            *out = (int64_t)mag;
+            *out = (mag == (uint64_t)INT64_MAX + 1U) ? INT64_MIN
+                                                    : -(int64_t)mag;
+            return true;
         }
+        if (mag > (uint64_t)INT64_MAX) {
+            return false;
+        }
+        *out = (int64_t)mag;
         return true;
     }
     default:
@@ -191,8 +191,10 @@ static bool var_read_u64(const var_t *v, uint64_t *out)
         bool neg;
         uint64_t mag;
 
-        if (!libc_parse_int64(v->value.s, &neg, &mag) ||
-            (neg && mag != 0U)) {
+        if (!json_parse_int64(v->value.s, &neg, &mag)) {
+            return false;
+        }
+        if (neg && mag != 0U) {
             return false;
         }
         *out = mag;
@@ -245,11 +247,20 @@ static bool var_read_f64(const var_t *v, double *out)
     case VAR_FLOAT64:
         d = v->value.f64;
         break;
-    case VAR_STRING:
-        if (!libc_to_double(v->value.s, &d)) {
+    case VAR_STRING: {
+        const char *s = v->value.s;
+        char *end = NULL;
+
+        if (s == NULL) {
+            return false;
+        }
+        errno = 0;
+        d = strtod(s, &end);
+        if (end == s || *end != '\0' || errno == ERANGE) {
             return false;
         }
         break;
+    }
     default:
         return false;
     }
@@ -299,12 +310,21 @@ bool var_to_bool(const var_t *v, bool *out)
     case VAR_FLOAT64:
         *out = (v->value.f64 != 0.0);
         return true;
-    case VAR_STRING:
-        if (libc_to_bool(v->value.s, out)) {
-            return true;
+    case VAR_STRING: {
+        const char *s = v->value.s;
+
+        if (libc_icmp(s, "1") || libc_icmp(s, "on") ||
+            libc_icmp(s, "true") || libc_icmp(s, "yes")) {
+            *out = true;
+        } else if (libc_icmp(s, "0") || libc_icmp(s, "off") ||
+                   libc_icmp(s, "false") || libc_icmp(s, "no")) {
+            *out = false;
+        } else {
+            /* 非布尔字面量：非空串视为 true */
+            *out = (s != NULL && s[0] != '\0');
         }
-        *out = (v->value.s != NULL && v->value.s[0] != '\0');
         return true;
+    }
     default:
         return false;
     }
@@ -468,6 +488,62 @@ static bool put_text(char *buf, uint32_t size, const char *s)
     return true;
 }
 
+/* 定点输出：最多 6 位小数并去掉末尾 0；非有限/|v| >= 1e19 返回 false */
+static bool put_f64_text(char *buf, uint32_t size, double v)
+{
+    char tmp[40];
+    char frac[6];
+    char digs[20];
+    uint32_t p = 0U;
+    uint32_t n = 0U;
+    uint64_t ip;
+    uint32_t fp;
+    bool neg;
+    double a;
+    int i;
+    int last = 5;
+
+    if (buf == NULL || size == 0U) {
+        return false;
+    }
+    if (!isfinite(v) || v >= 1.0e19 || v <= -1.0e19) {
+        return false;
+    }
+    neg = (v < 0.0);
+    a = neg ? -v : v;
+    ip = (uint64_t)a;
+    fp = (uint32_t)((a - (double)ip) * 1000000.0 + 0.5);
+    if (fp >= 1000000U) {
+        fp -= 1000000U;
+        ip += 1U;
+    }
+    for (i = 5; i >= 0; i--) {
+        frac[i] = (char)('0' + (fp % 10U));
+        fp /= 10U;
+    }
+    while (last >= 0 && frac[last] == '0') {
+        last--;
+    }
+    if (neg) {
+        tmp[p++] = '-';
+    }
+    do {
+        digs[n++] = (char)('0' + (uint32_t)(ip % 10U));
+        ip /= 10U;
+    } while (ip != 0U);
+    while (n > 0U) {
+        tmp[p++] = digs[--n];
+    }
+    if (last >= 0) {
+        tmp[p++] = '.';
+        for (i = 0; i <= last; i++) {
+            tmp[p++] = frac[i];
+        }
+    }
+    tmp[p] = '\0';
+    return put_text(buf, size, tmp);
+}
+
 bool var_to_string(const var_t *v, char *buf, uint32_t size)
 {
     if (v == NULL || buf == NULL || size == 0U) {
@@ -500,7 +576,7 @@ bool var_to_string(const var_t *v, char *buf, uint32_t size)
         if (!isfinite(d)) {
             return false;
         }
-        return libc_from_double(buf, size, d) >= 0;
+        return put_f64_text(buf, size, d);
     }
     case VAR_STRING:
         return put_text(buf, size, v->value.s);

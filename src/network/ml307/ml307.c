@@ -737,7 +737,8 @@ static int parse_wifi_line(const char *line, ml307_wifi_ap_t *ap)
 {
     const char *p;
     char num[8];
-    int32_t value;
+    char *end = NULL;
+    long value;
 
     p = strstr(line, "+WIFISCAN:");
     if (p == NULL) {
@@ -762,14 +763,16 @@ static int parse_wifi_line(const char *line, ml307_wifi_ap_t *ap)
     }
     p = wifi_next_field(p, num, sizeof(num));
     (void)libc_trim(num);
-    if (!libc_to_int(num, &value) || value < -120 || value > 0) {
+    value = strtol(num, &end, 10);
+    if (end == num || *end != '\0' || value < -120 || value > 0) {
         return -1;
     }
     ap->rssi = (int16_t)value;
 
     p = wifi_next_field(p, num, sizeof(num));
     (void)libc_trim(num);
-    if (!libc_to_int(num, &value) || value < 0 || value > 255) {
+    value = strtol(num, &end, 10);
+    if (end == num || *end != '\0' || value < 0 || value > 255) {
         return -1;
     }
     ap->channel = (uint8_t)value;

@@ -8,6 +8,7 @@
 #include "json_out.h"
 #include "libc/libc.h"
 
+#include <math.h>
 #include <string.h>
 
 /* 共享的转义核心保持单份代码，避免被内联到两个调用点 */
@@ -67,34 +68,92 @@ int json_out_putc(json_out_t *s, char c)
     return out_putc(s, c) ? JSON_OUT_OK : JSON_OUT_ERR_IO;
 }
 
+/* 逆序数字串翻转后一次写出，返回 out_raw 结果。 */
+static bool out_digits(json_out_t *s, char *tmp, uint32_t n)
+{
+    uint32_t i;
+
+    for (i = 0U; i < n / 2U; i++) {
+        char c = tmp[i];
+
+        tmp[i] = tmp[n - 1U - i];
+        tmp[n - 1U - i] = c;
+    }
+    return out_raw(s, tmp, n);
+}
+
 /* 无符号整数输出：21 字节足以容纳 uint64 十进制最长形式。 */
 static inline bool out_u64(json_out_t *s, uint64_t v)
 {
     char tmp[21];
-    int n = libc_from_uint64(tmp, sizeof(tmp), v);
+    uint32_t n = 0U;
 
-    return (n > 0) ? out_raw(s, tmp, (uint32_t)n) : false;
+    do {
+        tmp[n++] = (char)('0' + (uint32_t)(v % 10U));
+        v /= 10U;
+    } while (v != 0U);
+    return out_digits(s, tmp, n);
 }
 
 /* 有符号整数输出：22 字节容纳符号位 + 最长 20 位数字。 */
 static inline bool out_i64(json_out_t *s, int64_t v)
 {
     char tmp[22];
-    int n = libc_from_int64(tmp, sizeof(tmp), v);
+    uint32_t n = 0U;
+    uint64_t mag = (v < 0) ? ((uint64_t)(-(v + 1)) + 1U) : (uint64_t)v;
 
-    return (n > 0) ? out_raw(s, tmp, (uint32_t)n) : false;
+    do {
+        tmp[n++] = (char)('0' + (uint32_t)(mag % 10U));
+        mag /= 10U;
+    } while (mag != 0U);
+    if (v < 0) {
+        tmp[n++] = '-';
+    }
+    return out_digits(s, tmp, n);
 }
 
-/* 定点输出；非有限/超大值（strconv 返回 -1）输出 null */
+/* 定点输出（最多 6 位小数，去掉末尾 0）；非有限/超大值输出 null */
 static inline bool out_double(json_out_t *s, double v)
 {
-    char tmp[40];
-    int n = libc_from_double(tmp, sizeof(tmp), v);
+    double a;
+    uint64_t ip;
+    uint32_t fp;
+    char frac[7];
+    int last = 5;
+    int i;
 
-    if (n < 0) {
+    if (!isfinite(v) || v >= 1.0e19 || v <= -1.0e19) {
         return out_raw(s, "null", 4U);
     }
-    return out_raw(s, tmp, (uint32_t)n);
+    if (v < 0.0) {
+        if (!out_putc(s, '-')) {
+            return false;
+        }
+        a = -v;
+    } else {
+        a = v;
+    }
+    ip = (uint64_t)a;
+    fp = (uint32_t)((a - (double)ip) * 1000000.0 + 0.5);
+    if (fp >= 1000000U) {
+        fp -= 1000000U;
+        ip += 1U;
+    }
+    for (i = 5; i >= 0; i--) {
+        frac[1 + i] = (char)('0' + (fp % 10U));
+        fp /= 10U;
+    }
+    while (last >= 0 && frac[1 + last] == '0') {
+        last--;
+    }
+    if (!out_u64(s, ip)) {
+        return false;
+    }
+    if (last >= 0) {
+        frac[0] = '.';
+        return out_raw(s, frac, (uint32_t)last + 2U);
+    }
+    return true;
 }
 
 /*

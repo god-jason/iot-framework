@@ -7,6 +7,7 @@
 
 #include "test.h"
 #include "json_in.h"
+#include "json_num.h"
 #include "libc/libc.h"
 
 #include <string.h>
@@ -565,6 +566,28 @@ static void test_in_abort(void)
     tf_end();
 }
 
+/* 物模型整数文本：允许空白、H/I/C/D 前缀和 0x 十六进制。 */
+static void test_parse_int64(void)
+{
+    bool neg = false;
+    uint64_t mag = 0U;
+
+    tf_begin("json/parse_int64");
+    TF_CHECK(json_parse_int64("123", &neg, &mag) && !neg && mag == 123U);
+    TF_CHECK(json_parse_int64(" -12 ", &neg, &mag) && neg && mag == 12U);
+    TF_CHECK(json_parse_int64("0x7B", &neg, &mag) && !neg && mag == 123U);
+    TF_CHECK(json_parse_int64("H0012", &neg, &mag) && !neg && mag == 12U);
+    TF_CHECK(json_parse_int64("I3", &neg, &mag) && !neg && mag == 3U);
+    TF_CHECK(json_parse_int64("+7", &neg, &mag) && !neg && mag == 7U);
+    TF_CHECK(!json_parse_int64("-0x10", &neg, &mag));
+    TF_CHECK(!json_parse_int64("0x", &neg, &mag));
+    TF_CHECK(!json_parse_int64("12abc", &neg, &mag));
+    TF_CHECK(!json_parse_int64("H", &neg, &mag));
+    TF_CHECK(!json_parse_int64("", &neg, &mag));
+    TF_CHECK(!json_parse_int64(NULL, &neg, &mag));
+    tf_end();
+}
+
 /* json_in 测试入口：按顺序运行各用例。 */
 void ut_json_in(void)
 {
@@ -579,4 +602,5 @@ void ut_json_in(void)
     test_in_truncate();
     test_in_feed();
     test_in_abort();
+    test_parse_int64();
 }

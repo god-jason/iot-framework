@@ -89,7 +89,7 @@ static int encoder_cmd_handler(cmd_ctx_t *ctx, const char *args)
         uint32_t dt_ms = 0U;
         float speed = 0.0f;
 
-        if (value == NULL || !libc_to_uint(value, &dt_ms) || dt_ms == 0U) {
+        if (value == NULL || !cmd_arg_uint(value, &dt_ms) || dt_ms == 0U) {
             cmd_printf(ctx, "usage: encoder <id> speed <dt_ms>\n");
             return -1;
         }

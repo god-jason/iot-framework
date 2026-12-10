@@ -8,7 +8,6 @@
 
 #include "stream.h"
 #include "libc/libc.h"
-#include "libc/libc.h"
 #include "ros_task.h"   /* ros_sleep_ms */
 #include "ros_sched.h"  /* ros_current_task */
 
@@ -212,28 +211,23 @@ int stream_vscanf(stream_t *s, const char *fmt, va_list ap)
                     break;
                 }
             } else {
-                const char *end = NULL;
-                int32_t iv = 0;
-                uint32_t uv = 0;
-                bool ok;
+                char *end = NULL;
+                long v;
 
                 if (*p == '\0') {
                     break;
                 }
-                if (*f == 'd') {
-                    ok = libc_scan_int(p, &end, 10U, &iv);
-                } else {
-                    ok = libc_scan_uint(p, &end,
-                                           (*f == 'x' || *f == 'X') ? 16U : 10U,
-                                           &uv);
-                }
-                if (!ok || end == p) {
+                v = (*f == 'd') ? strtol(p, &end, 10)
+                                : (long)strtoul(p, &end,
+                                                (*f == 'x' || *f == 'X') ? 16
+                                                                         : 10);
+                if (end == p) {
                     break;
                 }
                 if (*f == 'd') {
-                    *(va_arg(ap, int *)) = (int)iv;
+                    *(va_arg(ap, int *)) = (int)v;
                 } else {
-                    *(va_arg(ap, unsigned int *)) = (unsigned int)uv;
+                    *(va_arg(ap, unsigned int *)) = (unsigned int)v;
                 }
                 p = end;
             }

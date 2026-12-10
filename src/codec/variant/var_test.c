@@ -147,7 +147,7 @@ void ut_var(void)
     var_set_string(&v, "123");
     TF_CHECK(var_to_int32(&v, &i32) && i32 == 123);
     var_set_string(&v, "0x7B");
-    TF_CHECK(var_to_int32(&v, &i32) && i32 == 123);
+    TF_CHECK(var_to_int32(&v, &i32) && i32 == 123);   /* 十六进制/寄存器前缀按物模型规则 */
     var_set_string(&v, "H0012");
     TF_CHECK(var_to_int32(&v, &i32) && i32 == 12);
     var_set_string(&v, " -12 ");

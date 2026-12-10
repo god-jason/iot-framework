@@ -52,7 +52,7 @@ static ros_task_t *find_task(const char *arg)
 
     /* "#tid" 形式：数字必须合法 */
     if (arg[0] == '#') {
-        if (!libc_to_uint(arg + 1, &v)) return NULL;
+        if (!cmd_arg_uint(arg + 1, &v)) return NULL;
         return ros_task_get((uint16_t)v);
     }
 
@@ -222,7 +222,7 @@ static int builtin_kill_start(cmd_ctx_t *ctx, const char *args)
         return -1;
     }
     /* 纯数字 → 终端异步任务 */
-    if (term != NULL && libc_to_uint(args, &id)) {
+    if (term != NULL && cmd_arg_uint(args, &id)) {
         if (terminal_job_stop(term, (int)id) != 0) {
             cmd_printf(ctx, "no such job: %u\n", (unsigned)id);
             return -1;
@@ -266,7 +266,7 @@ static int builtin_pause_start(cmd_ctx_t *ctx, const char *args)
         cmd_printf(ctx, "usage: pause <job-id|name|#tid>\n");
         return -1;
     }
-    if (term != NULL && libc_to_uint(args, &id)) {
+    if (term != NULL && cmd_arg_uint(args, &id)) {
         if (terminal_job_pause(term, (int)id) != 0) {
             cmd_printf(ctx, "no such job: %u (or not pausable)\n", (unsigned)id);
             return -1;
@@ -301,7 +301,7 @@ static int builtin_resume_start(cmd_ctx_t *ctx, const char *args)
         cmd_printf(ctx, "usage: resume <job-id|name|#tid>\n");
         return -1;
     }
-    if (term != NULL && libc_to_uint(args, &id)) {
+    if (term != NULL && cmd_arg_uint(args, &id)) {
         if (terminal_job_resume(term, (int)id) != 0) {
             cmd_printf(ctx, "no such job: %u (or not paused)\n", (unsigned)id);
             return -1;
@@ -429,7 +429,7 @@ static int builtin_sleep_start(cmd_ctx_t *ctx, const char *args)
 {
     uint32_t ms = 0U;
 
-    if (args == NULL || args[0] == '\0' || !libc_to_uint(args, &ms)) {
+    if (args == NULL || args[0] == '\0' || !cmd_arg_uint(args, &ms)) {
         cmd_printf(ctx, "usage: sleep <ms>\n");
         return -1;
     }
@@ -536,7 +536,7 @@ static int builtin_log_start(cmd_ctx_t *ctx, const char *args)
     } else {
         uint32_t v;
 
-        if (libc_to_uint(args, &v) && v <= (uint32_t)LOG_LEVEL_NONE) {
+        if (cmd_arg_uint(args, &v) && v <= (uint32_t)LOG_LEVEL_NONE) {
             level = (int)v;
         }
     }
@@ -607,7 +607,7 @@ static int builtin_date_start(cmd_ctx_t *ctx, const char *args)
         return -1;
     }
 
-    if (!libc_to_uint(v1, &ts)) {
+    if (!cmd_arg_uint(v1, &ts)) {
         cmd_printf(ctx, "ERR: invalid unix time '%s'\n", v1);
         return -1;
     }
@@ -643,10 +643,10 @@ static bool builtin_gpio_parse_pin(const char *s, uint16_t *pin)
         port = (uint32_t)(c - 'A');
         p += 2;
     } else if (p[0] >= '0' && p[0] <= '9') {
-        const char *end = NULL;
-        uint32_t v;
+        char *end = NULL;
+        unsigned long v = strtoul(p, &end, 0);
 
-        if (!libc_scan_uint(p, &end, 0U, &v) || *end != '\0') {
+        if (end == p || *end != '\0') {
             return false;
         }
         *pin = (uint16_t)v;
@@ -655,7 +655,7 @@ static bool builtin_gpio_parse_pin(const char *s, uint16_t *pin)
         return false;
     }
 
-    if (p[0] < '0' || p[0] > '9' || !libc_to_uint(p, &index)) {
+    if (p[0] < '0' || p[0] > '9' || !cmd_arg_uint(p, &index)) {
         return false;
     }
     *pin = HAL_PIN(port, index);

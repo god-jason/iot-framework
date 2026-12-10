@@ -40,7 +40,7 @@ static int stepper_cmd_handler(cmd_ctx_t *ctx, const char *args)
     const char *action;
     const char *value;
     stepper_t *st;
-    int32_t v = 0;
+    int v = 0;
     int rc;
 
     if (argc < 2 || !cmd_arg_uint(argv[0], &id)) {
@@ -67,16 +67,16 @@ static int stepper_cmd_handler(cmd_ctx_t *ctx, const char *args)
                    (long)st->position, (unsigned)st->direction);
         return 0;
     }
-    if (value == NULL || !libc_to_int(value, &v)) {
+    if (value == NULL || !cmd_arg_int(value, &v)) {
         cmd_printf(ctx, "usage: stepper <id> dir|move|moveto <value>\n");
         return -1;
     }
     if (libc_icmp(action, "dir")) {
         rc = stepper_set_direction(st, (uint8_t)v);
     } else if (libc_icmp(action, "move")) {
-        rc = stepper_move(st, v);
+        rc = stepper_move(st, (int32_t)v);
     } else if (libc_icmp(action, "moveto")) {
-        rc = stepper_move_to(st, v);
+        rc = stepper_move_to(st, (int32_t)v);
     } else {
         cmd_printf(ctx, "stepper: unknown action '%s'\n", action);
         return -1;

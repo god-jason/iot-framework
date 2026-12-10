@@ -55,12 +55,12 @@ int http_url_parse(const char *url, http_url_t *out)
     out->host[host_len] = '\0';
 
     if (*p == ':') {
-        const char *end = NULL;
-        uint32_t port;
+        char *end = NULL;
+        unsigned long port;
 
         p++;
-        if (!libc_scan_uint(p, &end, 10U, &port) ||
-            end == p || port == 0U || port > 65535U) {
+        port = strtoul(p, &end, 10);
+        if (end == p || port == 0U || port > 65535U) {
             return NET_ERR_PARAM;
         }
         out->port = (uint16_t)port;

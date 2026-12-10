@@ -179,14 +179,7 @@ static int ml307_http_create(const http_url_t *u)
         return NET_ERR_IO;
     }
     p += 13;
-    {
-        int32_t v;
-
-        if (!libc_scan_int(p, NULL, 10U, &v)) {
-            return NET_ERR_IO;
-        }
-        id = (int)v;
-    }
+    id = (int)strtol(p, NULL, 10);
     if (id < 0 || id > 3) {
         return NET_ERR_IO;
     }

@@ -8,6 +8,7 @@
 #include "json_in.h"
 #include "libc/libc.h"
 
+#include <errno.h>
 #include <string.h>
 /* ============================== 输入 ============================== */
 
@@ -235,10 +236,15 @@ static bool in_num_valid(const char *p, uint32_t n)
 static bool in_num_finish(json_in_t *s)
 {
     double v;
+    char *end = NULL;
 
     s->num[s->numlen] = '\0';
-    if (!in_num_valid(s->num, s->numlen) ||
-        !libc_to_double(s->num, &v)) {
+    if (!in_num_valid(s->num, s->numlen)) {
+        return false;
+    }
+    errno = 0;
+    v = strtod(s->num, &end);
+    if (end == s->num || *end != '\0' || errno == ERANGE) {
         return false;
     }
     if (s->cb != NULL && s->cb->on_number != NULL &&

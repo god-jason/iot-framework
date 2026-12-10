@@ -9,13 +9,14 @@
 #include "struct_internal.h"
 #include "common.h"
 #include "json_in.h"
+#include "json_num.h"
 #include "json_out.h"
 
 #include "libc/mem.h"
 #include "string_stream.h"
 #include "libc/libc.h"
-#include "libc/libc.h"
 
+#include <float.h>
 #include <string.h>
 
 /* json_in 字符串/键解码缓冲 */
@@ -900,7 +901,7 @@ static int st_store_text_int(var_e type, char *dst, const char *str)
     bool neg;
     uint64_t mag;
 
-    if (!libc_parse_int64(str, &neg, &mag)) {
+    if (!json_parse_int64(str, &neg, &mag)) {
         return ST_ERR_TYPE;
     }
     return st_store_int(type, dst, neg, mag);
@@ -969,16 +970,20 @@ static bool sp_on_string(void *p, const char *str)
             return false;
         }
         if (t.type == VAR_FLOAT32) {
-            float f;
+            char *end = NULL;
+            float f = strtof(str, &end);
 
-            if (libc_to_float(str, &f)) {
+            if (end != str && *end == '\0' &&
+                f >= -FLT_MAX && f <= FLT_MAX) {
                 *(float *)t.ptr = f;
                 return true;
             }
         } else if (t.type == VAR_FLOAT64) {
-            double d;
+            char *end = NULL;
+            double d = strtod(str, &end);
 
-            if (libc_to_double(str, &d)) {
+            if (end != str && *end == '\0' &&
+                d >= -DBL_MAX && d <= DBL_MAX) {
                 *(double *)t.ptr = d;
                 return true;
             }
@@ -1036,23 +1041,29 @@ static bool sp_on_null(void *p)
 }
 
 /*
- * 按目标类型把数字文本写入字段：浮点走 libc_to_float/double，
- * 其它整数类型经 libc_parse_int64 得到 (neg, mag) 后统一做宽度/符号检查。
+ * 按目标类型把数字文本写入字段：浮点走 strtof/strtod，
+ * 其它整数类型经 json_parse_int64 得到 (neg, mag) 后统一做宽度/符号检查。
  * 文本无法解析返回 ST_ERR_TYPE，越界返回 ST_ERR_RANGE。
  */
 static int sp_store_number(var_e type, char *dst, const char *raw)
 {
     if (type == VAR_FLOAT32) {
-        float v;
+        char *end = NULL;
+        float v = strtof(raw, &end);
 
-        if (!libc_to_float(raw, &v)) return ST_ERR_TYPE;
+        if (end == raw || *end != '\0' || !(v >= -FLT_MAX && v <= FLT_MAX)) {
+            return ST_ERR_TYPE;
+        }
         *(float *)dst = v;
         return ST_OK;
     }
     if (type == VAR_FLOAT64) {
-        double v;
+        char *end = NULL;
+        double v = strtod(raw, &end);
 
-        if (!libc_to_double(raw, &v)) return ST_ERR_TYPE;
+        if (end == raw || *end != '\0' || !(v >= -DBL_MAX && v <= DBL_MAX)) {
+            return ST_ERR_TYPE;
+        }
         *(double *)dst = v;
         return ST_OK;
     }
@@ -1060,7 +1071,7 @@ static int sp_store_number(var_e type, char *dst, const char *raw)
         bool neg;
         uint64_t mag;
 
-        if (!libc_parse_int64(raw, &neg, &mag)) return ST_ERR_TYPE;
+        if (!json_parse_int64(raw, &neg, &mag)) return ST_ERR_TYPE;
         return st_store_int(type, dst, neg, mag);
     }
 }

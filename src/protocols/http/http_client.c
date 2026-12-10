@@ -71,21 +71,13 @@ static void http_parse_headers(const char *hdr, http_response_t *rsp)
         const char *sp = strchr(p, ' ');
 
         if (sp != NULL) {
-            int32_t v;
-
-            if (libc_scan_int(sp + 1, NULL, 10U, &v)) {
-                rsp->status = (int)v;
-            }
+            rsp->status = (int)strtol(sp + 1, NULL, 10);
         }
     }
     while ((p = strstr(p, "\r\n")) != NULL) {
         p += 2;
         if (libc_nicmp(p, "Content-Length:", 15U)) {
-            uint32_t n;
-
-            if (libc_scan_uint(p + 15, NULL, 10U, &n)) {
-                rsp->content_length = n;
-            }
+            rsp->content_length = (uint32_t)strtoul(p + 15, NULL, 10);
         } else if (libc_nicmp(p, "Content-Type:", 13U)) {
             const char *v = libc_skip_ws(p + 13);
             const char *eol;

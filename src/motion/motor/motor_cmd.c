@@ -54,7 +54,7 @@ static int motor_cmd_handler(cmd_ctx_t *ctx, const char *args)
     const char *action;
     const char *value;
     motor_t *motor;
-    int32_t v = 0;
+    int v = 0;
     int rc;
 
     if (argc < 2 || !cmd_arg_uint(argv[0], &id)) {
@@ -70,13 +70,13 @@ static int motor_cmd_handler(cmd_ctx_t *ctx, const char *args)
     value = (argc >= 3) ? argv[2] : NULL;
 
     if (libc_icmp(action, "speed")) {
-        if (value == NULL || !libc_to_int(value, &v)) {
+        if (value == NULL || !cmd_arg_int(value, &v)) {
             cmd_printf(ctx, "usage: motor <id> speed <n>\n");
             return -1;
         }
-        rc = motor_set_speed(motor, v);
+        rc = motor_set_speed(motor, (int32_t)v);
     } else if (libc_icmp(action, "dir")) {
-        if (value == NULL || !libc_to_int(value, &v) ||
+        if (value == NULL || !cmd_arg_int(value, &v) ||
             v < MOTOR_STOPPED || v > MOTOR_BRAKING) {
             cmd_printf(ctx, "usage: motor <id> dir <0-3>\n");
             return -1;

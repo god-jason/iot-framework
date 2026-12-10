@@ -13,6 +13,7 @@
 #include "var_json.h"
 #include "common.h"
 #include "json_in.h"
+#include "json_num.h"
 #include "json_out.h"
 
 #include "libc/mem.h"
@@ -20,6 +21,7 @@
 #include "libc/libc.h"
 #include "libc/libc.h"
 
+#include <float.h>
 #include <string.h>
 
 /*
@@ -453,33 +455,49 @@ static bool vj_on_string(void *p, const char *str)
 /* 数字文本 -> var：scalar 模式 int32 -> float32；ex 模式 int32 -> int64 -> uint64 -> float32 */
 /*
  * 数字原文到 var 的类型降级。
- * scalar 模式只尝试 int32，失败转 float32；ex 模式依次尝试
- * int32 -> int64 -> uint64 -> float32（uint64 覆盖 > INT64_MAX 的正整数）。
- * raw 必须是以 NUL 结尾的合法数字文本；转换全部失败返回 false 且不写 v。
+ * 整数部分统一由 json_parse_int64 解析（与 struct_json 的物模型数值规则一致：
+ * 允许首尾空白、H/I/C/D 前缀与 0x 十六进制），再按宽度选择 int32/int64/uint64；
+ * 整数无法表示时回落 strtof（小数/指数）。转换全部失败返回 false 且不写 v。
  */
 static bool vj_set_number(vj_ctx_t *c, const char *raw, var_t *v)
 {
-    int32_t i32;
+    bool neg;
+    uint64_t mag;
+    char *end = NULL;
     float f;
 
-    if (libc_to_int(raw, &i32)) {
-        var_set_int32(v, i32);
-        return true;
+    if (raw == NULL) {
+        return false;
     }
-    if (c->ex) {
-        int64_t i64;
-        uint64_t u64;
-
-        if (libc_to_int64(raw, &i64)) {
-            var_set_int64(v, i64);
-            return true;
-        }
-        if (libc_to_uint64(raw, &u64)) {
-            var_set_uint64(v, u64);
-            return true;
+    if (json_parse_int64(raw, &neg, &mag)) {
+        if (neg) {
+            if (mag <= (uint64_t)INT32_MAX + 1U) {
+                var_set_int32(v, (mag == (uint64_t)INT32_MAX + 1U)
+                                 ? INT32_MIN : -(int32_t)mag);
+                return true;
+            }
+            if (c->ex && mag <= (uint64_t)INT64_MAX + 1U) {
+                var_set_int64(v, (mag == (uint64_t)INT64_MAX + 1U)
+                                 ? INT64_MIN : -(int64_t)mag);
+                return true;
+            }
+        } else {
+            if (mag <= (uint64_t)INT32_MAX) {
+                var_set_int32(v, (int32_t)mag);
+                return true;
+            }
+            if (c->ex) {
+                if (mag <= (uint64_t)INT64_MAX) {
+                    var_set_int64(v, (int64_t)mag);
+                } else {
+                    var_set_uint64(v, mag);
+                }
+                return true;
+            }
         }
     }
-    if (!libc_to_float(raw, &f)) {
+    f = strtof(raw, &end);
+    if (end == raw || *end != '\0' || !(f >= -FLT_MAX && f <= FLT_MAX)) {
         return false;
     }
     var_set_float32(v, f);

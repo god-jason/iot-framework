@@ -12,6 +12,7 @@
 
 #include <stddef.h>
 
+#include <float.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -288,10 +289,13 @@ int params_deserialize(param_store_t *store, const char *text)
                 if (line[0] != '#') {
                     eq = strchr(line, '=');
                     if (eq != NULL) {
+                        char *end = NULL;
                         float v;
 
                         *eq = '\0';
-                        if (libc_to_float(eq + 1, &v) &&
+                        v = strtof(eq + 1, &end);
+                        if (end != eq + 1 && *end == '\0' &&
+                            v >= -FLT_MAX && v <= FLT_MAX &&
                             params_set(store, line, v) == 0) {
                             applied++;
                         }

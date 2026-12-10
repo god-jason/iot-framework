@@ -22,6 +22,7 @@
 #include "libc/libc.h"
 #include "libc/libc.h"
 
+#include <limits.h>
 #include <string.h>
 
 /* ============================== 全局命令表 ============================== */
@@ -458,9 +459,14 @@ int cmd_args_split(const char *args, char *buf, uint32_t cap,
 
 bool cmd_arg_int(const char *s, int *out)
 {
-    int32_t v;
+    char *end = NULL;
+    long v;
 
-    if (s == NULL || out == NULL || !libc_to_int(s, &v)) {
+    if (s == NULL || out == NULL) {
+        return false;
+    }
+    v = strtol(s, &end, 10);
+    if (end == s || *end != '\0' || v < INT_MIN || v > INT_MAX) {
         return false;
     }
     *out = (int)v;
@@ -469,10 +475,32 @@ bool cmd_arg_int(const char *s, int *out)
 
 bool cmd_arg_uint(const char *s, uint32_t *out)
 {
-    return (s != NULL && out != NULL && libc_to_uint(s, out));
+    char *end = NULL;
+    unsigned long v;
+
+    if (s == NULL || out == NULL) {
+        return false;
+    }
+    v = strtoul(s, &end, 10);
+    if (end == s || *end != '\0' || s[0] == '-' || v > UINT32_MAX) {
+        return false;
+    }
+    *out = (uint32_t)v;
+    return true;
 }
 
 bool cmd_arg_float(const char *s, float *out)
 {
-    return (s != NULL && out != NULL && libc_to_float(s, out));
+    char *end = NULL;
+    float v;
+
+    if (s == NULL || out == NULL) {
+        return false;
+    }
+    v = strtof(s, &end);
+    if (end == s || *end != '\0') {
+        return false;
+    }
+    *out = v;
+    return true;
 }
