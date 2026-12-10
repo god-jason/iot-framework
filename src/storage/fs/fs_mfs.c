@@ -20,11 +20,11 @@
 #include "log.h"
 #include "mfs.h"
 #include "ros.h"
+#include "strings.h"
 #include "w25qxx/w25qxx.h"
 
 #include "stm32_cube.h"
 
-#include <stdio.h>
 #include <string.h>
 
 static hal_spi_t       s_spi;
@@ -226,7 +226,7 @@ static uint32_t mfs_op_size(void *ctx, void *fp)
  *      @path: 后端相对路径
  *      @stat: 输出结构，不能为 NULL
  * 返回: FS_OK / FS_ERR_INVAL / MFS 错误码
- * 注意: 用 snprintf 拷贝 name，保证超长时截断并保留结尾 '\0'。
+ * 注意: 用 str_printf 拷贝 name，保证超长时截断并保留结尾 '\0'。
  */
 static int mfs_op_stat(void *ctx, const char *path, fs_stat_t *stat)
 {
@@ -243,7 +243,7 @@ static int mfs_op_stat(void *ctx, const char *path, fs_stat_t *stat)
     }
     stat->type = st.type;
     stat->size = st.size;
-    (void)snprintf(stat->name, sizeof(stat->name), "%s", st.name);
+    (void)str_printf(stat->name, sizeof(stat->name), "%s", st.name);
     return FS_OK;
 }
 
@@ -338,7 +338,7 @@ static int mfs_op_readdir(void *ctx, void *dp, fs_dirent_t *entry)
     }
     entry->type = ent.type;
     entry->size = ent.size;
-    (void)snprintf(entry->name, sizeof(entry->name), "%s", ent.name);
+    (void)str_printf(entry->name, sizeof(entry->name), "%s", ent.name);
     return 0;
 }
 

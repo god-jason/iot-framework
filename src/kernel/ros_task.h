@@ -104,10 +104,8 @@ struct ros_task {
     uint32_t switches;              /* 被调度上 CPU 的次数 */
 #endif
 
-#if ROS_USE_MEM_STATS
     uint32_t mem_used;              /* 当前持有的堆字节数（ros_mem_* 记账） */
     uint32_t mem_peak;              /* 持有量峰值 */
-#endif
 
 #if ROS_USE_NOTIFY
     uint32_t notify_value;          /* 任务通知携带的值 */

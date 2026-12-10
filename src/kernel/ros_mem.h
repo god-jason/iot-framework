@@ -10,7 +10,7 @@
  *   - 首次适配 + 位图索引，分配/释放接近 O(1)，释放时合并相邻空闲块；
  *   - 返回的指针按 2*sizeof(void*) 对齐；ros_mem_malloc(0) 返回最小块。
  *
- * 任务归属统计（ROS_USE_MEM_STATS，默认开）：
+ * 任务归属统计（始终开启）：
  *   分配的块记录当前任务指针（ros_current_task）；
  *   释放/realloc 时更新该任务的 mem_used / mem_peak，可被 ps / state 读取；
  *   非任务上下文（无当前任务）计入 untracked；

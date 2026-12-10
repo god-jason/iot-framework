@@ -143,7 +143,6 @@ static int builtin_echo_start(cmd_ctx_t *ctx, const char *args)
 
 /* ============================== ps ============================== */
 
-#if ROS_USE_MEM_STATS
 /* 堆统计单行输出：used/total (百分比), peak, free */
 static void print_heap_line(cmd_ctx_t *ctx)
 {
@@ -166,14 +165,13 @@ static void print_heap_line(cmd_ctx_t *ctx)
                    (unsigned)mem.used_bytes, (unsigned)mem.peak_bytes);
     }
 }
-#endif
 
 /*
  * ps - 列出所有任务（跳过 TERMINATED）
  *
  * 输出列：TID / NAME / PRIO / STATE / STACK / HEAP / CPU%
  *   STACK  任务栈字节数
- *   HEAP   当前持有堆字节数 / 峰值（ROS_USE_MEM_STATS 时）
+ *   HEAP   当前持有堆字节数 / 峰值（始终统计）
  *   CPU% 来自 ros_task_cpu_permille(task)，permille / 10.0 显示
  * 表格末尾输出单行堆统计：used/total (百分比), peak, free。
  */
@@ -182,18 +180,12 @@ static int builtin_ps_start(cmd_ctx_t *ctx, const char *args)
     ros_task_t *task;
 
     (void)args;
-#if ROS_USE_MEM_STATS
     cmd_printf(ctx, "TID  NAME          PRIO  STATE      STACK   HEAP           CPU%%\n");
     cmd_printf(ctx, "---  ------------  ----  ---------  ------  -------------  -----\n");
-#else
-    cmd_printf(ctx, "TID  NAME          PRIO  STATE      STACK   CPU%%\n");
-    cmd_printf(ctx, "---  ------------  ----  ---------  ------  -----\n");
-#endif
     for (task = ros_task_first(); task != NULL; task = ros_task_next(task)) {
         if (task->state == ROS_TASK_TERMINATED) continue;
         {
             uint32_t pm = ros_task_cpu_permille(task);
-#if ROS_USE_MEM_STATS
             cmd_printf(ctx, "%3u  %-13s %4u  %-10s %6u  %6u/%-6u  %u.%u\n",
                        (unsigned)task->tid,
                        task->name != NULL ? task->name : "?",
@@ -203,20 +195,9 @@ static int builtin_ps_start(cmd_ctx_t *ctx, const char *args)
                        (unsigned)task->mem_used,
                        (unsigned)task->mem_peak,
                        (unsigned)(pm / 10U), (unsigned)(pm % 10U));
-#else
-            cmd_printf(ctx, "%3u  %-13s %4u  %-10s %6u  %u.%u\n",
-                       (unsigned)task->tid,
-                       task->name != NULL ? task->name : "?",
-                       (unsigned)task->priority,
-                       task_state_name(task->state),
-                       (unsigned)task->stack_size,
-                       (unsigned)(pm / 10U), (unsigned)(pm % 10U));
-#endif
         }
     }
-#if ROS_USE_MEM_STATS
     print_heap_line(ctx);
-#endif
     return 0;
 }
 
@@ -414,9 +395,7 @@ static int builtin_mem_start(cmd_ctx_t *ctx, const char *args)
         return 0;
     }
     cmd_printf(ctx, "heap used : %u B\n", (unsigned)mem.used_bytes);
-#if ROS_USE_MEM_STATS
     cmd_printf(ctx, "heap peak : %u B\n", (unsigned)mem.peak_bytes);
-#endif
     cmd_printf(ctx, "heap total: %u B\n", (unsigned)mem.total_bytes);
     cmd_printf(ctx, "heap free : %u B\n", (unsigned)mem.free_bytes);
     cmd_printf(ctx, "heap max  : %u B\n", (unsigned)mem.max_free_bytes);

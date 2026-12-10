@@ -94,12 +94,9 @@
 #endif
 
 /*
- * 堆内存归属统计：按任务记账 ros_mem_* 的分配/释放（ps 的 MEM 列、state 汇总）。
- * 打开后每次分配多一个指针对齐的头部（ARM32 8 字节，x86-64 16 字节）。
+ * 堆内存归属统计：按任务记账 ros_mem_* 的分配/释放（ps 的 HEAP 列、state 汇总）。
+ * 始终开启；每次分配多一个指针对齐的头部（ARM32 8 字节，x86-64 16 字节）。
  */
-#ifndef ROS_USE_MEM_STATS
-#define ROS_USE_MEM_STATS 1
-#endif
 
 /* 事件组（多事件同步） */
 #ifndef ROS_USE_EVENT

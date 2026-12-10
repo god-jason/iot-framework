@@ -7,7 +7,7 @@
  *   - 块头记录物理前块指针，释放时与前后空闲块合并，减少碎片；
  *   - 每个已分配块可挂一个辅助指针，用于记录所属任务。
  *
- * 任务统计（ROS_USE_MEM_STATS）：
+ * 任务统计：
  *   - 分配时把当前任务指针（ros_current_task）写入块辅助字段；
  *   - 释放/realloc 时直接通过该指针更新任务 mem_used / mem_peak；
  *   - 非任务上下文（NULL）计入 untracked，不查任务注册表。
@@ -20,8 +20,6 @@
 #include <string.h>
 
 /* ============================== 任务统计 ============================== */
-
-#if ROS_USE_MEM_STATS
 
 /* “非任务上下文”分配量与全局已用/峰值 */
 static uint32_t s_used_untracked;
@@ -65,8 +63,6 @@ static void ros_mem_account_sub(ros_task_t *task, uint32_t size)
     }
     ros_port_critical_exit();
 }
-
-#endif /* ROS_USE_MEM_STATS */
 
 /* size_t -> uint32_t（用于统计字段；超范围截断） */
 static uint32_t ros_mem_size32(size_t size)
@@ -659,12 +655,10 @@ int ros_mem_init(void *pool, size_t size)
     if (rc != 0) {
         return rc;
     }
-#if ROS_USE_MEM_STATS
     /* 重新绑定时清零历史统计，避免旧堆数据污染新池 */
     s_used_untracked = 0U;
     s_used_total = 0U;
     s_peak_total = 0U;
-#endif
     return 0;
 }
 
@@ -675,10 +669,8 @@ void *ros_mem_malloc(size_t size)
     if (ptr == NULL) {
         return NULL;
     }
-#if ROS_USE_MEM_STATS
     (void)mem_set_data(ptr, ros_current_task);
     ros_mem_account_add(ros_current_task, ros_mem_size32(mem_size(ptr)));
-#endif
     return ptr;
 }
 
@@ -710,7 +702,6 @@ void *ros_mem_realloc(void *ptr, size_t size)
         return NULL;
     }
 
-#if ROS_USE_MEM_STATS
     {
         ros_task_t *task = (ros_task_t *)mem_get_data(ptr);
         uint32_t old_size = ros_mem_size32(mem_size(ptr));
@@ -728,9 +719,6 @@ void *ros_mem_realloc(void *ptr, size_t size)
             ros_mem_account_sub(task, old_size - new_size);
         }
     }
-#else
-    out = mem_realloc(ptr, size);
-#endif
     return out;
 }
 
@@ -739,14 +727,12 @@ void ros_mem_free(void *ptr)
     if (ptr == NULL) {
         return;
     }
-#if ROS_USE_MEM_STATS
     {
         ros_task_t *task = (ros_task_t *)mem_get_data(ptr);
         uint32_t size = ros_mem_size32(mem_size(ptr));
 
         ros_mem_account_sub(task, size);
     }
-#endif
     mem_free(ptr);
 }
 
@@ -763,12 +749,8 @@ int ros_mem_get_info(ros_mem_info_t *out)
         out->free_bytes = ros_mem_size32(info.free_bytes);
         out->max_free_bytes = ros_mem_size32(info.max_free_bytes);
     }
-#if ROS_USE_MEM_STATS
     out->used_bytes = s_used_total;
     out->peak_bytes = s_peak_total;
     out->untracked_bytes = s_used_untracked;
-#else
-    out->used_bytes = ros_mem_size32(info.used_bytes);
-#endif
     return 0;
 }
