@@ -22,7 +22,7 @@
 #include "at_urc.h"
 #include "hal_def.h"
 #include "ros.h"
-#include "ros_mem.h"
+#include "libc/mem.h"
 #include "common.h"
 
 #include <stdio.h>
@@ -83,7 +83,7 @@ static void ml307_net_open_urc(const char *line, uint32_t len, void *user)
     int result;
 
     (void)user;
-    if (len < 10U || !str_starts_with(line, "+MIPOPEN:")) {
+    if (len < 10U || !libc_starts_with(line, "+MIPOPEN:")) {
         return;
     }
     p = line + 9;
@@ -107,7 +107,7 @@ static void ml307_net_urc(const char *line, uint32_t len, void *user)
     int id;
 
     (void)user;
-    if (len < 9U || !str_starts_with(line, "+MIPURC:")) {
+    if (len < 9U || !libc_starts_with(line, "+MIPURC:")) {
         return;
     }
     p = line + 8;
@@ -268,7 +268,7 @@ static void ml307_net_dns_urc(const char *line, uint32_t len, void *user)
     const char *end = line + len;
 
     (void)user;
-    if (len < 9U || !str_starts_with(line, "+MDNSGIP:")) {
+    if (len < 9U || !libc_starts_with(line, "+MDNSGIP:")) {
         return;
     }
     p = line + 9;

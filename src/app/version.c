@@ -9,7 +9,7 @@
 #include "version.h"
 #include "common.h"
 #include "ros.h"
-#include "strings.h"
+#include "libc/libc.h"
 #include "vec.h"
 
 #include <stddef.h>

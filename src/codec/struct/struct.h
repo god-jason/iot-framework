@@ -88,7 +88,7 @@
 #include "string_stream.h"
 #include "var.h"
 #include "var_json.h"
-#include "strings.h"
+#include "libc/libc.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -701,7 +701,7 @@ int struct_json_from_stream(const st_desc_t *desc, void *obj, stream_t *in,
     const var_t *_c = var_object_get((v), #m); \
     const char *_st_s = (_c != NULL && _c->type == VAR_STRING) \
                         ? _c->value.s : NULL; \
-    (void)str_copy((s)->m, (uint32_t)sizeof((s)->m), \
+    (void)libc_copy((s)->m, (uint32_t)sizeof((s)->m), \
                    (_st_s != NULL) ? _st_s : (d)); \
 } while (0)
 
@@ -770,7 +770,7 @@ int struct_json_from_stream(const st_desc_t *desc, void *obj, stream_t *in,
     uint32_t _i; \
     for (_i = 0U; _i < (uint32_t)(n); _i++) { \
         const char *_e = var_array_get_str(_a, _i); \
-        (void)str_copy((s)->m[_i], (uint32_t)sizeof((s)->m[_i]), \
+        (void)libc_copy((s)->m[_i], (uint32_t)sizeof((s)->m[_i]), \
                        (_e != NULL) ? _e : ""); \
     } \
 } while (0)
@@ -846,7 +846,7 @@ int struct_json_from_stream(const st_desc_t *desc, void *obj, stream_t *in,
 #define ST_DEFAULT_float32(s, m, d) (s)->m = (d);
 #define ST_DEFAULT_float64(s, m, d) (s)->m = (d);
 #define ST_DEFAULT_string(s, m, d, ...) \
-    (void)str_copy((s)->m, (uint32_t)sizeof((s)->m), (d));
+    (void)libc_copy((s)->m, (uint32_t)sizeof((s)->m), (d));
 
 /* 枚举默认值 */
 #define ST_DEFAULT_enum(s, m, et)       (s)->m = 0;

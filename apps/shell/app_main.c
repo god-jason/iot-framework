@@ -57,7 +57,7 @@
 #include "banner.h"
 #include "version.h"
 #include "pc.h"
-#include "ros_mem.h"
+#include "libc/mem.h"
 
 /* 内核内存池：应用启动时交给 src/rtos/mem 管理 */
 #define APP_MEM_POOL_SIZE   (2U * 1024U * 1024U)

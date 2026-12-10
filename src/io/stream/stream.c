@@ -7,7 +7,8 @@
  */
 
 #include "stream.h"
-#include "strings.h"
+#include "libc/libc.h"
+#include "libc/libc.h"
 #include "ros_task.h"   /* ros_sleep_ms */
 #include "ros_sched.h"  /* ros_current_task */
 
@@ -158,7 +159,7 @@ int stream_vscanf(stream_t *s, const char *fmt, va_list ap)
     p = line;
     while (*f != '\0') {
         if (*f == ' ' || *f == '\t') {
-            p = str_skip_ws(p);
+            p = libc_skip_ws(p);
             f++;
             continue;
         }
@@ -191,7 +192,7 @@ int stream_vscanf(stream_t *s, const char *fmt, va_list ap)
                 break;              /* 不支持的类型：停止解析 */
             }
             if (!is_c) {
-                p = str_skip_ws(p);
+                p = libc_skip_ws(p);
             }
             if (is_c) {
                 if (*p == '\0') {
@@ -211,23 +212,28 @@ int stream_vscanf(stream_t *s, const char *fmt, va_list ap)
                     break;
                 }
             } else {
-                char *end = NULL;
-                long v;
+                const char *end = NULL;
+                int32_t iv = 0;
+                uint32_t uv = 0;
+                bool ok;
 
                 if (*p == '\0') {
                     break;
                 }
-                v = (*f == 'd') ? strtol(p, &end, 10)
-                                : (long)strtoul(p, &end,
-                                                (*f == 'x' || *f == 'X') ? 16
-                                                                         : 10);
-                if (end == p) {
+                if (*f == 'd') {
+                    ok = libc_scan_int(p, &end, 10U, &iv);
+                } else {
+                    ok = libc_scan_uint(p, &end,
+                                           (*f == 'x' || *f == 'X') ? 16U : 10U,
+                                           &uv);
+                }
+                if (!ok || end == p) {
                     break;
                 }
                 if (*f == 'd') {
-                    *(va_arg(ap, int *)) = (int)v;
+                    *(va_arg(ap, int *)) = (int)iv;
                 } else {
-                    *(va_arg(ap, unsigned int *)) = (unsigned int)v;
+                    *(va_arg(ap, unsigned int *)) = (unsigned int)uv;
                 }
                 p = end;
             }

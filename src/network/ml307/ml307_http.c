@@ -27,6 +27,7 @@
 #include "at_urc.h"
 #include "hal_def.h"
 #include "ros.h"
+#include "libc/libc.h"
 
 #ifdef FS_ENABLE
 #include "fs.h"
@@ -85,7 +86,7 @@ static void ml307_http_on_urc(const char *line, uint32_t len, void *user)
     const char *end = line + len;
 
     (void)user;
-    if (line == NULL || len < 11U || !str_starts_with(line, ML307_HTTP_URC)) {
+    if (line == NULL || len < 11U || !libc_starts_with(line, ML307_HTTP_URC)) {
         return;
     }
     p = line + 10;
@@ -178,7 +179,14 @@ static int ml307_http_create(const http_url_t *u)
         return NET_ERR_IO;
     }
     p += 13;
-    id = (int)strtol(p, NULL, 10);
+    {
+        int32_t v;
+
+        if (!libc_scan_int(p, NULL, 10U, &v)) {
+            return NET_ERR_IO;
+        }
+        id = (int)v;
+    }
     if (id < 0 || id > 3) {
         return NET_ERR_IO;
     }

@@ -112,22 +112,22 @@ void ut_io(void)
 
     /* stdio 风格输出：统一落到 ros_stdio()（此处为 s_fake） */
     s_out_len = 0U;
-    TF_CHECK_INT(ros_putchar('a'), 1);
-    TF_CHECK_INT(ros_puts("bc"), 3);                /* "bc\n" */
-    TF_CHECK_INT(ros_printf("%d:%s", 7, "z"), 3);
+    TF_CHECK_INT(libc_putchar('a'), 1);
+    TF_CHECK_INT(libc_puts("bc"), 3);                /* "bc\n" */
+    TF_CHECK_INT(libc_printf("%d:%s", 7, "z"), 3);
     TF_CHECK_INT((int)s_out_len, 7);
     TF_CHECK(s_out_len == 7U && memcmp(s_out, "abc\n7:z", 7) == 0);
 
     /* stdio 风格输入 */
     s_in = "42 hi\n";
     s_in_pos = 0U;
-    TF_CHECK_INT(ros_getchar(), '4');
+    TF_CHECK_INT(libc_getchar(), '4');
     s_in_pos = 0U;
     {
         int iv = 0;
         char word[8] = { 0 };
 
-        TF_CHECK_INT(ros_scanf("%d %s", &iv, word), 2);
+        TF_CHECK_INT(libc_scanf("%d %s", &iv, word), 2);
         TF_CHECK_INT(iv, 42);
         TF_CHECK(memcmp(word, "hi", 3) == 0);
     }
@@ -137,7 +137,7 @@ void ut_io(void)
     {
         char line[8];
 
-        TF_CHECK_INT(ros_gets(line), 3);
+        TF_CHECK_INT(libc_gets(line), 3);
         TF_CHECK(memcmp(line, "abc", 4) == 0);
     }
 

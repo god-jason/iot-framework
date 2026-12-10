@@ -8,7 +8,7 @@
 #include "test.h"
 #include "common.h"
 #include "var.h"
-#include "ros_mem.h"
+#include "libc/mem.h"
 
 /* 数组遍历：首个元素即停止 */
 /*

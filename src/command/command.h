@@ -81,7 +81,7 @@ typedef struct cmd {
 
     /*
      * on_start 必选。ctx 在前，args 是命令名之后的完整参数字符串，
-     * 命令自己解析（用 ros_scanf / str_split / 自解析）；
+     * 命令自己解析（用 ros_scanf / libc_split / 自解析）；
      * 输出一律写 ctx->out（不要直接 ros_printf，便于重定向到任意流）。
      * 返回 0 成功，非 0 失败（ctx 立即 FINISHED）。
      */

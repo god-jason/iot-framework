@@ -210,7 +210,7 @@ end
 -- 统一转成绝对路径：各子目录 xmake.lua 中的相对 include 会以该目录为基准解析
 do
     local function ap(p) return path.join(ROS_ROOT, p) end
-    local incs = { ap("src/common"), ap("src/app"), ap("src/command"), ap("src/config"),
+    local incs = { ap("src"), ap("src/common"), ap("src/app"), ap("src/command"), ap("src/config"),
                    ap("src/drivers"), ap("src/kernel"),
                    ap("src/platforms"), ap("src/platforms/pc"),
                    ap("src/platforms/stm32"),

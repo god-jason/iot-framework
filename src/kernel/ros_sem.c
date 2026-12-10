@@ -10,7 +10,7 @@
 #include "ros.h"
 #include "common.h"
 #include "ros_port.h"
-#include "ros_mem.h"
+#include "libc/mem.h"
 
 /* 初始化计数信号量：写入初始计数并初始化等待队列。 */
 int ros_sem_init(ros_sem_t *sem, uint32_t initial_count)

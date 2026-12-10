@@ -7,7 +7,7 @@
 
 #include "map.h"
 #include "ros.h"
-#include "strings.h"
+#include "libc/libc.h"
 #include "struct_flatten.h"
 #ifdef FS_ENABLE
 #include "file_stream.h"
@@ -103,7 +103,7 @@ int thing_model_from_json_text(thing_model_t *model, const char *id,
         memset(model, 0, sizeof(*model));
         return -1;
     }
-    str_copy(model->id, sizeof(model->id), id);
+    libc_copy(model->id, sizeof(model->id), id);
     return 0;
 }
 
@@ -135,7 +135,7 @@ int thing_model_from_json_file(thing_model_t *model, const char *id,
         memset(model, 0, sizeof(*model));
         return -1;
     }
-    str_copy(model->id, sizeof(model->id), id);
+    libc_copy(model->id, sizeof(model->id), id);
     return 0;
 #else
     (void)model;
@@ -169,7 +169,7 @@ int thing_model_from_bytes(thing_model_t *model, const char *id,
         memset(model, 0, sizeof(*model));
         return -1;
     }
-    str_copy(model->id, sizeof(model->id), id);
+    libc_copy(model->id, sizeof(model->id), id);
     return 0;
 }
 

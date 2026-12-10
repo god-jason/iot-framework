@@ -19,8 +19,8 @@
 #include "command.h"
 
 #include "ros.h"
-#include "strconv.h"
-#include "strings.h"
+#include "libc/libc.h"
+#include "libc/libc.h"
 
 #include <string.h>
 
@@ -180,9 +180,9 @@ int cmd_run_to(const cmd_t *cmd, const char *args, cmd_ctx_t *ctx,
     ctx->user = user;
 #ifdef FS_ENABLE
     if (cwd != NULL && cwd_cap > 0U && cwd[0] != '\0') {
-        (void)str_copy(ctx->cwd, sizeof(ctx->cwd), cwd);
+        (void)libc_copy(ctx->cwd, sizeof(ctx->cwd), cwd);
     } else {
-        (void)str_copy(ctx->cwd, sizeof(ctx->cwd), "/");
+        (void)libc_copy(ctx->cwd, sizeof(ctx->cwd), "/");
     }
 #else
     (void)cwd;
@@ -192,7 +192,7 @@ int cmd_run_to(const cmd_t *cmd, const char *args, cmd_ctx_t *ctx,
 #ifdef FS_ENABLE
     /* cd 等命令可能修改 ctx->cwd，回写到会话层的持久缓冲 */
     if (cwd != NULL && cwd_cap > 0U) {
-        (void)str_copy(cwd, cwd_cap, ctx->cwd);
+        (void)libc_copy(cwd, cwd_cap, ctx->cwd);
     }
 #endif
     if (rc == 0) {
@@ -372,7 +372,7 @@ void cmd_ctx_debug(const cmd_t *cmd, const cmd_ctx_t *ctx, char *buf, uint32_t c
 {
     if (buf == NULL || cap == 0U) return;
     if (ctx == NULL) {
-        (void)str_copy(buf, cap, "(null ctx)");
+        (void)libc_copy(buf, cap, "(null ctx)");
         return;
     }
     if (cmd == NULL) {
@@ -460,7 +460,7 @@ bool cmd_arg_int(const char *s, int *out)
 {
     int32_t v;
 
-    if (s == NULL || out == NULL || !strconv_to_int(s, &v)) {
+    if (s == NULL || out == NULL || !libc_to_int(s, &v)) {
         return false;
     }
     *out = (int)v;
@@ -469,10 +469,10 @@ bool cmd_arg_int(const char *s, int *out)
 
 bool cmd_arg_uint(const char *s, uint32_t *out)
 {
-    return (s != NULL && out != NULL && strconv_to_uint(s, out));
+    return (s != NULL && out != NULL && libc_to_uint(s, out));
 }
 
 bool cmd_arg_float(const char *s, float *out)
 {
-    return (s != NULL && out != NULL && strconv_to_float(s, out));
+    return (s != NULL && out != NULL && libc_to_float(s, out));
 }

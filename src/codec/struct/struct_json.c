@@ -11,10 +11,10 @@
 #include "json_in.h"
 #include "json_out.h"
 
-#include "ros_mem.h"
+#include "libc/mem.h"
 #include "string_stream.h"
-#include "strconv.h"
-#include "strings.h"
+#include "libc/libc.h"
+#include "libc/libc.h"
 
 #include <string.h>
 
@@ -900,7 +900,7 @@ static int st_store_text_int(var_e type, char *dst, const char *str)
     bool neg;
     uint64_t mag;
 
-    if (!strconv_parse_int64(str, &neg, &mag)) {
+    if (!libc_parse_int64(str, &neg, &mag)) {
         return ST_ERR_TYPE;
     }
     return st_store_int(type, dst, neg, mag);
@@ -971,14 +971,14 @@ static bool sp_on_string(void *p, const char *str)
         if (t.type == VAR_FLOAT32) {
             float f;
 
-            if (strconv_to_float(str, &f)) {
+            if (libc_to_float(str, &f)) {
                 *(float *)t.ptr = f;
                 return true;
             }
         } else if (t.type == VAR_FLOAT64) {
             double d;
 
-            if (strconv_to_double(str, &d)) {
+            if (libc_to_double(str, &d)) {
                 *(double *)t.ptr = d;
                 return true;
             }
@@ -1036,8 +1036,8 @@ static bool sp_on_null(void *p)
 }
 
 /*
- * 按目标类型把数字文本写入字段：浮点走 strconv_to_float/double，
- * 其它整数类型经 strconv_parse_int64 得到 (neg, mag) 后统一做宽度/符号检查。
+ * 按目标类型把数字文本写入字段：浮点走 libc_to_float/double，
+ * 其它整数类型经 libc_parse_int64 得到 (neg, mag) 后统一做宽度/符号检查。
  * 文本无法解析返回 ST_ERR_TYPE，越界返回 ST_ERR_RANGE。
  */
 static int sp_store_number(var_e type, char *dst, const char *raw)
@@ -1045,14 +1045,14 @@ static int sp_store_number(var_e type, char *dst, const char *raw)
     if (type == VAR_FLOAT32) {
         float v;
 
-        if (!strconv_to_float(raw, &v)) return ST_ERR_TYPE;
+        if (!libc_to_float(raw, &v)) return ST_ERR_TYPE;
         *(float *)dst = v;
         return ST_OK;
     }
     if (type == VAR_FLOAT64) {
         double v;
 
-        if (!strconv_to_double(raw, &v)) return ST_ERR_TYPE;
+        if (!libc_to_double(raw, &v)) return ST_ERR_TYPE;
         *(double *)dst = v;
         return ST_OK;
     }
@@ -1060,7 +1060,7 @@ static int sp_store_number(var_e type, char *dst, const char *raw)
         bool neg;
         uint64_t mag;
 
-        if (!strconv_parse_int64(raw, &neg, &mag)) return ST_ERR_TYPE;
+        if (!libc_parse_int64(raw, &neg, &mag)) return ST_ERR_TYPE;
         return st_store_int(type, dst, neg, mag);
     }
 }

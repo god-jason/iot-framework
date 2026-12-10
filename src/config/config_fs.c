@@ -13,8 +13,8 @@
 
 #include "config.h"
 #include "file_stream.h"
-#include "ros_mem.h"
-#include "strings.h"
+#include "libc/mem.h"
+#include "libc/libc.h"
 #include "fs.h"
 
 #include <stdbool.h>

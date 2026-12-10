@@ -9,7 +9,7 @@
 
 #include "ros.h"
 #include "common.h"
-#include "strconv.h"
+#include "libc/libc.h"
 #include "command.h"
 
 #define MOTOR_CMD_MAX 8U
@@ -69,22 +69,22 @@ static int motor_cmd_handler(cmd_ctx_t *ctx, const char *args)
     action = argv[1];
     value = (argc >= 3) ? argv[2] : NULL;
 
-    if (str_icmp(action, "speed")) {
-        if (value == NULL || !strconv_to_int(value, &v)) {
+    if (libc_icmp(action, "speed")) {
+        if (value == NULL || !libc_to_int(value, &v)) {
             cmd_printf(ctx, "usage: motor <id> speed <n>\n");
             return -1;
         }
         rc = motor_set_speed(motor, v);
-    } else if (str_icmp(action, "dir")) {
-        if (value == NULL || !strconv_to_int(value, &v) ||
+    } else if (libc_icmp(action, "dir")) {
+        if (value == NULL || !libc_to_int(value, &v) ||
             v < MOTOR_STOPPED || v > MOTOR_BRAKING) {
             cmd_printf(ctx, "usage: motor <id> dir <0-3>\n");
             return -1;
         }
         rc = motor_set_direction(motor, (motor_direction_e)v);
-    } else if (str_icmp(action, "stop")) {
+    } else if (libc_icmp(action, "stop")) {
         rc = motor_stop(motor);
-    } else if (str_icmp(action, "info")) {
+    } else if (libc_icmp(action, "info")) {
         LOG_INFO("motor", "motor[%u] speed=%ld max=%ld dir=%d", (unsigned)id,
               (long)motor->speed, (long)motor->max_speed,
               (int)motor->direction);

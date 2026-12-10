@@ -11,7 +11,7 @@
 #include "app.h"
 #include "banner.h"
 #include "version.h"
-#include "ros_mem.h"
+#include "libc/mem.h"
 
 /* 单元测试内存池：所有 ros_mem_* 分配都来自这里 */
 #define APP_MEM_POOL_SIZE   (16U * 1024U * 1024U)

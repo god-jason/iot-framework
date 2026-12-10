@@ -13,9 +13,9 @@
 #include "var.h"
 #include "common.h"
 
-#include "ros_mem.h"
-#include "strconv.h"
-#include "strings.h"
+#include "libc/mem.h"
+#include "libc/libc.h"
+#include "libc/libc.h"
 
 #include <float.h>
 #include <math.h>
@@ -114,7 +114,7 @@ static bool var_read_i64(const var_t *v, int64_t *out)
         bool neg;
         uint64_t mag;
 
-        if (!strconv_parse_int64(v->value.s, &neg, &mag)) {
+        if (!libc_parse_int64(v->value.s, &neg, &mag)) {
             return false;
         }
         if (neg) {
@@ -191,7 +191,7 @@ static bool var_read_u64(const var_t *v, uint64_t *out)
         bool neg;
         uint64_t mag;
 
-        if (!strconv_parse_int64(v->value.s, &neg, &mag) ||
+        if (!libc_parse_int64(v->value.s, &neg, &mag) ||
             (neg && mag != 0U)) {
             return false;
         }
@@ -246,7 +246,7 @@ static bool var_read_f64(const var_t *v, double *out)
         d = v->value.f64;
         break;
     case VAR_STRING:
-        if (!strconv_to_double(v->value.s, &d)) {
+        if (!libc_to_double(v->value.s, &d)) {
             return false;
         }
         break;
@@ -300,7 +300,7 @@ bool var_to_bool(const var_t *v, bool *out)
         *out = (v->value.f64 != 0.0);
         return true;
     case VAR_STRING:
-        if (strconv_to_bool(v->value.s, out)) {
+        if (libc_to_bool(v->value.s, out)) {
             return true;
         }
         *out = (v->value.s != NULL && v->value.s[0] != '\0');
@@ -500,7 +500,7 @@ bool var_to_string(const var_t *v, char *buf, uint32_t size)
         if (!isfinite(d)) {
             return false;
         }
-        return strconv_from_double(buf, size, d) >= 0;
+        return libc_from_double(buf, size, d) >= 0;
     }
     case VAR_STRING:
         return put_text(buf, size, v->value.s);

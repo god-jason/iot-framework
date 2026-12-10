@@ -28,6 +28,7 @@
 #include "hal_def.h"
 #include "ros.h"
 #include "common.h"
+#include "libc/libc.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -67,7 +68,7 @@ static void ml307_mqtt_on_urc(const char *line, uint32_t len, void *user)
     char topic[MQTT_TOPIC_MAX];
     const char *p;
     const char *q;
-    char *end;
+    const char *end;
     long plen;
     uint32_t n;
     uint32_t use;
@@ -78,12 +79,17 @@ static void ml307_mqtt_on_urc(const char *line, uint32_t len, void *user)
     }
     if (strstr(line, "\"conn\"") != NULL) {
         const char *code = strrchr(line, ',');
+        int32_t err = -1;
+        bool ok = false;
 
         /* "conn",<cid>,<code>：code 非 0 表示连接失败 */
-        if (code != NULL && strtol(code + 1, NULL, 10) == 0) {
+        if (code != NULL) {
+            ok = libc_scan_int(code + 1, NULL, 10U, &err);
+        }
+        if (ok && err == 0) {
             s_conn_urc = true;
         } else {
-            s_conn_err = (code != NULL) ? (int)strtol(code + 1, NULL, 10) : -1;
+            s_conn_err = ok ? (int)err : -1;
         }
         return;
     }
@@ -124,12 +130,25 @@ static void ml307_mqtt_on_urc(const char *line, uint32_t len, void *user)
     if (p == NULL) {
         return;
     }
-    plen = strtol(p, &end, 10);
+    {
+        int32_t v;
+
+        if (!libc_scan_int(p, &end, 10U, &v)) {
+            return;
+        }
+        plen = (long)v;
+    }
     p = ml307_mqtt_skip_field(end);
     if (p == NULL) {
         return;
     }
-    (void)strtol(p, &end, 10);
+    {
+        int32_t v;
+
+        if (!libc_scan_int(p, &end, 10U, &v)) {
+            return;
+        }
+    }
     p = ml307_mqtt_skip_field(end);
     if (p == NULL) {
         return;

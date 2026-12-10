@@ -1,7 +1,7 @@
 #include "ml307.h"
 #include "ros.h"
 #include "common.h"
-#include "strconv.h"
+#include "libc/libc.h"
 #include "at_urc.h"
 #include "hal_def.h"
 #include "datetime.h"
@@ -612,7 +612,7 @@ static void ml307_ntp_urc(const char *line, uint32_t len, void *user)
     uint32_t n = 0U;
 
     (void)user;
-    if (line == NULL || len < 8U || !str_starts_with(line, ML307_NTP_URC)) {
+    if (line == NULL || len < 8U || !libc_starts_with(line, ML307_NTP_URC)) {
         return;
     }
     p = line + 7;
@@ -701,7 +701,7 @@ static const char *wifi_next_field(const char *p, char *out, size_t cap)
     size_t n = 0U;
     bool quoted = false;
 
-    p = str_skip_ws(p);
+    p = libc_skip_ws(p);
     if (*p == '"') {
         quoted = true;
         p++;
@@ -761,15 +761,15 @@ static int parse_wifi_line(const char *line, ml307_wifi_ap_t *ap)
         return -1;
     }
     p = wifi_next_field(p, num, sizeof(num));
-    (void)str_trim(num);
-    if (!strconv_to_int(num, &value) || value < -120 || value > 0) {
+    (void)libc_trim(num);
+    if (!libc_to_int(num, &value) || value < -120 || value > 0) {
         return -1;
     }
     ap->rssi = (int16_t)value;
 
     p = wifi_next_field(p, num, sizeof(num));
-    (void)str_trim(num);
-    if (!strconv_to_int(num, &value) || value < 0 || value > 255) {
+    (void)libc_trim(num);
+    if (!libc_to_int(num, &value) || value < 0 || value > 255) {
         return -1;
     }
     ap->channel = (uint8_t)value;

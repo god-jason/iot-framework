@@ -24,7 +24,7 @@
 #include "string_stream.h"
 
 #include "ros.h"
-#include "strings.h"
+#include "libc/libc.h"
 
 #include <string.h>
 
@@ -206,10 +206,10 @@ int terminal_init(terminal_t *term, stream_t *in, stream_t *out,
     memset(term, 0, sizeof(*term));
     term->in = in;
     term->out = out;
-    str_copy(term->prompt, sizeof(term->prompt),
+    libc_copy(term->prompt, sizeof(term->prompt),
              (prompt != NULL) ? prompt : "> ");
 #ifdef FS_ENABLE
-    str_copy(term->cwd, sizeof(term->cwd), "/");
+    libc_copy(term->cwd, sizeof(term->cwd), "/");
 #endif
     term->running = true;
     term->prompt_shown = false;

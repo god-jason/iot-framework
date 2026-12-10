@@ -9,7 +9,7 @@
 #include "common.h"
 
 #include "config.h"
-#include "ros_mem.h"
+#include "libc/mem.h"
 
 #include <string.h>
 

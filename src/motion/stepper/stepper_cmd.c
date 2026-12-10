@@ -10,7 +10,7 @@
 
 #include "ros.h"
 #include "common.h"
-#include "strconv.h"
+#include "libc/libc.h"
 #include "command.h"
 
 #define STEPPER_CMD_MAX 8U
@@ -55,27 +55,27 @@ static int stepper_cmd_handler(cmd_ctx_t *ctx, const char *args)
     action = argv[1];
     value = (argc >= 3) ? argv[2] : NULL;
 
-    if (str_icmp(action, "pos")) {
+    if (libc_icmp(action, "pos")) {
         int32_t pos = 0;
 
         (void)stepper_get_position(st, &pos);
         cmd_printf(ctx, "stepper[%u] pos=%ld\n", (unsigned)id, (long)pos);
         return 0;
     }
-    if (str_icmp(action, "info")) {
+    if (libc_icmp(action, "info")) {
         cmd_printf(ctx, "stepper[%u] pos=%ld dir=%u\n", (unsigned)id,
                    (long)st->position, (unsigned)st->direction);
         return 0;
     }
-    if (value == NULL || !strconv_to_int(value, &v)) {
+    if (value == NULL || !libc_to_int(value, &v)) {
         cmd_printf(ctx, "usage: stepper <id> dir|move|moveto <value>\n");
         return -1;
     }
-    if (str_icmp(action, "dir")) {
+    if (libc_icmp(action, "dir")) {
         rc = stepper_set_direction(st, (uint8_t)v);
-    } else if (str_icmp(action, "move")) {
+    } else if (libc_icmp(action, "move")) {
         rc = stepper_move(st, v);
-    } else if (str_icmp(action, "moveto")) {
+    } else if (libc_icmp(action, "moveto")) {
         rc = stepper_move_to(st, v);
     } else {
         cmd_printf(ctx, "stepper: unknown action '%s'\n", action);

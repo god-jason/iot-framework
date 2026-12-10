@@ -21,11 +21,11 @@
 
 #include "ros.h"
 #include "log.h"
-#include "ros_mem.h"
+#include "libc/mem.h"
 #include "ros_stats.h"
 #include "ros_task.h"
-#include "strconv.h"
-#include "strings.h"
+#include "libc/libc.h"
+#include "libc/libc.h"
 #include "datetime.h"
 #include "ros_rtc.h"
 #include "hal.h"
@@ -52,7 +52,7 @@ static ros_task_t *find_task(const char *arg)
 
     /* "#tid" 形式：数字必须合法 */
     if (arg[0] == '#') {
-        if (!strconv_to_uint(arg + 1, &v)) return NULL;
+        if (!libc_to_uint(arg + 1, &v)) return NULL;
         return ros_task_get((uint16_t)v);
     }
 
@@ -222,7 +222,7 @@ static int builtin_kill_start(cmd_ctx_t *ctx, const char *args)
         return -1;
     }
     /* 纯数字 → 终端异步任务 */
-    if (term != NULL && strconv_to_uint(args, &id)) {
+    if (term != NULL && libc_to_uint(args, &id)) {
         if (terminal_job_stop(term, (int)id) != 0) {
             cmd_printf(ctx, "no such job: %u\n", (unsigned)id);
             return -1;
@@ -266,7 +266,7 @@ static int builtin_pause_start(cmd_ctx_t *ctx, const char *args)
         cmd_printf(ctx, "usage: pause <job-id|name|#tid>\n");
         return -1;
     }
-    if (term != NULL && strconv_to_uint(args, &id)) {
+    if (term != NULL && libc_to_uint(args, &id)) {
         if (terminal_job_pause(term, (int)id) != 0) {
             cmd_printf(ctx, "no such job: %u (or not pausable)\n", (unsigned)id);
             return -1;
@@ -301,7 +301,7 @@ static int builtin_resume_start(cmd_ctx_t *ctx, const char *args)
         cmd_printf(ctx, "usage: resume <job-id|name|#tid>\n");
         return -1;
     }
-    if (term != NULL && strconv_to_uint(args, &id)) {
+    if (term != NULL && libc_to_uint(args, &id)) {
         if (terminal_job_resume(term, (int)id) != 0) {
             cmd_printf(ctx, "no such job: %u (or not paused)\n", (unsigned)id);
             return -1;
@@ -363,7 +363,7 @@ static int builtin_bg_start(cmd_ctx_t *ctx, const char *args)
         cmd_printf(ctx, "usage: bg <cmd> [args]\n");
         return -1;
     }
-    str_copy(buf, sizeof(buf), args);
+    libc_copy(buf, sizeof(buf), args);
     rc = terminal_exec_line(term, buf);
     if (rc > 0) {
         return 0;                   /* 异步任务已启动 */
@@ -429,7 +429,7 @@ static int builtin_sleep_start(cmd_ctx_t *ctx, const char *args)
 {
     uint32_t ms = 0U;
 
-    if (args == NULL || args[0] == '\0' || !strconv_to_uint(args, &ms)) {
+    if (args == NULL || args[0] == '\0' || !libc_to_uint(args, &ms)) {
         cmd_printf(ctx, "usage: sleep <ms>\n");
         return -1;
     }
@@ -521,22 +521,22 @@ static int builtin_log_start(cmd_ctx_t *ctx, const char *args)
                    log_level_name(log_get_level()), log_get_level());
         return 0;
     }
-    if (str_icmp(args, "debug")) {
+    if (libc_icmp(args, "debug")) {
         level = LOG_LEVEL_DEBUG;
-    } else if (str_icmp(args, "info")) {
+    } else if (libc_icmp(args, "info")) {
         level = LOG_LEVEL_INFO;
-    } else if (str_icmp(args, "warn") || str_icmp(args, "warning")) {
+    } else if (libc_icmp(args, "warn") || libc_icmp(args, "warning")) {
         level = LOG_LEVEL_WARN;
-    } else if (str_icmp(args, "error")) {
+    } else if (libc_icmp(args, "error")) {
         level = LOG_LEVEL_ERROR;
-    } else if (str_icmp(args, "fatal")) {
+    } else if (libc_icmp(args, "fatal")) {
         level = LOG_LEVEL_FATAL;
-    } else if (str_icmp(args, "none") || str_icmp(args, "off")) {
+    } else if (libc_icmp(args, "none") || libc_icmp(args, "off")) {
         level = LOG_LEVEL_NONE;
     } else {
         uint32_t v;
 
-        if (strconv_to_uint(args, &v) && v <= (uint32_t)LOG_LEVEL_NONE) {
+        if (libc_to_uint(args, &v) && v <= (uint32_t)LOG_LEVEL_NONE) {
             level = (int)v;
         }
     }
@@ -598,16 +598,16 @@ static int builtin_date_start(cmd_ctx_t *ctx, const char *args)
     action = (argc >= 1) ? argv[0] : NULL;
     v1 = (argc >= 2) ? argv[1] : NULL;
 
-    if (action == NULL || str_icmp(action, "get")) {
+    if (action == NULL || libc_icmp(action, "get")) {
         builtin_date_show(ctx, ros_rtc_get_timestamp());
         return 0;
     }
-    if (!str_icmp(action, "set") || v1 == NULL) {
+    if (!libc_icmp(action, "set") || v1 == NULL) {
         cmd_printf(ctx, "usage: date [get] | date set <unix>\n");
         return -1;
     }
 
-    if (!strconv_to_uint(v1, &ts)) {
+    if (!libc_to_uint(v1, &ts)) {
         cmd_printf(ctx, "ERR: invalid unix time '%s'\n", v1);
         return -1;
     }
@@ -635,7 +635,7 @@ static bool builtin_gpio_parse_pin(const char *s, uint16_t *pin)
     }
 
     if ((p[0] == 'P' || p[0] == 'p') && p[1] != '\0') {
-        char c = str_upper_char(p[1]);
+        char c = libc_upper_char(p[1]);
 
         if (c < 'A' || c > 'Z') {
             return false;
@@ -643,10 +643,10 @@ static bool builtin_gpio_parse_pin(const char *s, uint16_t *pin)
         port = (uint32_t)(c - 'A');
         p += 2;
     } else if (p[0] >= '0' && p[0] <= '9') {
-        char *end = NULL;
-        unsigned long v = strtoul(p, &end, 0);
+        const char *end = NULL;
+        uint32_t v;
 
-        if (end == p || *end != '\0') {
+        if (!libc_scan_uint(p, &end, 0U, &v) || *end != '\0') {
             return false;
         }
         *pin = (uint16_t)v;
@@ -655,7 +655,7 @@ static bool builtin_gpio_parse_pin(const char *s, uint16_t *pin)
         return false;
     }
 
-    if (p[0] < '0' || p[0] > '9' || !strconv_to_uint(p, &index)) {
+    if (p[0] < '0' || p[0] > '9' || !libc_to_uint(p, &index)) {
         return false;
     }
     *pin = HAL_PIN(port, index);
@@ -672,11 +672,11 @@ static void builtin_gpio_format_pin(uint16_t pin, char *buf, size_t cap)
 
 static bool builtin_gpio_parse_level(const char *s, hal_gpio_level_e *level)
 {
-    if (str_icmp(s, "1") || str_icmp(s, "on") || str_icmp(s, "high")) {
+    if (libc_icmp(s, "1") || libc_icmp(s, "on") || libc_icmp(s, "high")) {
         *level = HAL_GPIO_HIGH;
         return true;
     }
-    if (str_icmp(s, "0") || str_icmp(s, "off") || str_icmp(s, "low")) {
+    if (libc_icmp(s, "0") || libc_icmp(s, "off") || libc_icmp(s, "low")) {
         *level = HAL_GPIO_LOW;
         return true;
     }
@@ -729,26 +729,26 @@ static int builtin_gpio_start(cmd_ctx_t *ctx, const char *args)
         return -1;
     }
 
-    if (str_icmp(action, "mode")) {
+    if (libc_icmp(action, "mode")) {
         if (a1 == NULL) {
             return -1;
         }
-        if (str_icmp(a1, "out")) {
+        if (libc_icmp(a1, "out")) {
             hal_gpio_level_e level = HAL_GPIO_LOW;
 
             if (a2 != NULL && !builtin_gpio_parse_level(a2, &level)) {
                 return -1;
             }
             rc = hal_gpio_config_output(pin, level);
-        } else if (str_icmp(a1, "in")) {
+        } else if (libc_icmp(a1, "in")) {
             hal_gpio_pull_e pull = HAL_GPIO_NOPULL;
 
             if (a2 != NULL) {
-                if (str_icmp(a2, "up") || str_icmp(a2, "pullup")) {
+                if (libc_icmp(a2, "up") || libc_icmp(a2, "pullup")) {
                     pull = HAL_GPIO_PULLUP;
-                } else if (str_icmp(a2, "down") || str_icmp(a2, "pulldown")) {
+                } else if (libc_icmp(a2, "down") || libc_icmp(a2, "pulldown")) {
                     pull = HAL_GPIO_PULLDOWN;
-                } else if (!str_icmp(a2, "none") && !str_icmp(a2, "nopull")) {
+                } else if (!libc_icmp(a2, "none") && !libc_icmp(a2, "nopull")) {
                     return -1;
                 }
             }
@@ -759,7 +759,7 @@ static int builtin_gpio_start(cmd_ctx_t *ctx, const char *args)
         return builtin_gpio_apply(ctx, rc, "mode", pin);
     }
 
-    if (str_icmp(action, "set")) {
+    if (libc_icmp(action, "set")) {
         hal_gpio_level_e level;
 
         if (a1 == NULL || !builtin_gpio_parse_level(a1, &level)) {
@@ -768,7 +768,7 @@ static int builtin_gpio_start(cmd_ctx_t *ctx, const char *args)
         return builtin_gpio_apply(ctx, hal_gpio_write(pin, level), "set", pin);
     }
 
-    if (str_icmp(action, "get")) {
+    if (libc_icmp(action, "get")) {
         hal_gpio_level_e level = HAL_GPIO_LOW;
         char name[12];
 
@@ -783,10 +783,10 @@ static int builtin_gpio_start(cmd_ctx_t *ctx, const char *args)
         return 0;
     }
 
-    if (str_icmp(action, "toggle")) {
+    if (libc_icmp(action, "toggle")) {
         return builtin_gpio_apply(ctx, hal_gpio_toggle(pin), "toggle", pin);
     }
-    if (str_icmp(action, "deinit")) {
+    if (libc_icmp(action, "deinit")) {
         return builtin_gpio_apply(ctx, hal_gpio_deinit(pin), "deinit", pin);
     }
 

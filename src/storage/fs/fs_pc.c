@@ -14,7 +14,7 @@
 
 #include "fs.h"
 #include "ros.h"
-#include "strings.h"
+#include "libc/libc.h"
 
 #include <dirent.h>
 #include <errno.h>

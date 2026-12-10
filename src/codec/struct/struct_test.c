@@ -153,8 +153,8 @@ void ut_cfg(void)
         d.id = 7;
         d.enabled = false;
         d.temperature = 36.5f;
-        str_copy(d.name, sizeof(d.name), "sensor");
-        str_copy(d.sn, sizeof(d.sn), "SN123");
+        libc_copy(d.name, sizeof(d.name), "sensor");
+        libc_copy(d.sn, sizeof(d.sn), "SN123");
 
         STRUCT_TO_VAR(t_dev, &d, &v);
         TF_CHECK_INT(v.type, VAR_OBJECT);
@@ -175,7 +175,7 @@ void ut_cfg(void)
         c.pos.x = -3;
         c.pos.y = 4;
         c.freqs[0] = 100;
-        str_copy(c.tags[0], sizeof(c.tags[0]), "aa");
+        libc_copy(c.tags[0], sizeof(c.tags[0]), "aa");
         c.pts[0].x = 7;
         c.pts[0].y = 8;
 
@@ -236,7 +236,7 @@ void ut_cfg(void)
         STRUCT_DEFAULTS(t_cmp, &c);
         c.pos.x = 99;
         c.freqs[0] = 5;
-        str_copy(c.tags[0], sizeof(c.tags[0]), "zz");
+        libc_copy(c.tags[0], sizeof(c.tags[0]), "zz");
         c.pts[0].x = 33;
         v.type = VAR_NONE;
         TF_CHECK(var_object_new(&v) != NULL);
@@ -264,8 +264,8 @@ void ut_cfg(void)
         d.id = 9;
         d.enabled = false;
         d.temperature = 12.25f;
-        str_copy(d.name, sizeof(d.name), "arm01");
-        str_copy(d.sn, sizeof(d.sn), "SN999");
+        libc_copy(d.name, sizeof(d.name), "arm01");
+        libc_copy(d.sn, sizeof(d.sn), "SN999");
 
         json = STRUCT_TO_JSON(t_dev, &d);
         TF_CHECK(json != NULL);
@@ -341,7 +341,7 @@ void ut_cfg(void)
         a.i64 = -1234567890123LL;
         a.f32 = -1.25f;
         a.f64 = 3.5;
-        str_copy(a.s, sizeof(a.s), "ok");
+        libc_copy(a.s, sizeof(a.s), "ok");
 
         STRUCT_TO_VAR(t_all, &a, &v);
         TF_CHECK_INT(v.type, VAR_OBJECT);
@@ -385,8 +385,8 @@ void ut_cfg(void)
         a.freqs[0] = 11;
         a.freqs[1] = 22;
         a.freqs[2] = 33;
-        str_copy(a.tags[0], sizeof(a.tags[0]), "t0");
-        str_copy(a.tags[1], sizeof(a.tags[1]), "t1");
+        libc_copy(a.tags[0], sizeof(a.tags[0]), "t0");
+        libc_copy(a.tags[1], sizeof(a.tags[1]), "t1");
         a.pts[0].x = 3;
         a.pts[0].y = 4;
         a.pts[1].x = 5;

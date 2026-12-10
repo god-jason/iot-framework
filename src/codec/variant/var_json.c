@@ -15,10 +15,10 @@
 #include "json_in.h"
 #include "json_out.h"
 
-#include "ros_mem.h"
+#include "libc/mem.h"
 #include "string_stream.h"
-#include "strconv.h"
-#include "strings.h"
+#include "libc/libc.h"
+#include "libc/libc.h"
 
 #include <string.h>
 
@@ -355,7 +355,7 @@ static bool vj_on_member(void *p, const char *key)
         c->err = true;
         return false;
     }
-    str_copy(c->keys[c->depth - 1U], VJ_KEY_MAX, key);
+    libc_copy(c->keys[c->depth - 1U], VJ_KEY_MAX, key);
     c->has_key[c->depth - 1U] = true;
     return true;
 }
@@ -440,7 +440,7 @@ static bool vj_on_string(void *p, const char *str)
             c->err = true;
             return false;
         }
-        str_copy(c->strbuf, c->strcap, str);   /* 截断 */
+        libc_copy(c->strbuf, c->strcap, str);   /* 截断 */
         ptr = c->strbuf;
     }
     var_set_string(&v, ptr);
@@ -462,7 +462,7 @@ static bool vj_set_number(vj_ctx_t *c, const char *raw, var_t *v)
     int32_t i32;
     float f;
 
-    if (strconv_to_int(raw, &i32)) {
+    if (libc_to_int(raw, &i32)) {
         var_set_int32(v, i32);
         return true;
     }
@@ -470,16 +470,16 @@ static bool vj_set_number(vj_ctx_t *c, const char *raw, var_t *v)
         int64_t i64;
         uint64_t u64;
 
-        if (strconv_to_int64(raw, &i64)) {
+        if (libc_to_int64(raw, &i64)) {
             var_set_int64(v, i64);
             return true;
         }
-        if (strconv_to_uint64(raw, &u64)) {
+        if (libc_to_uint64(raw, &u64)) {
             var_set_uint64(v, u64);
             return true;
         }
     }
-    if (!strconv_to_float(raw, &f)) {
+    if (!libc_to_float(raw, &f)) {
         return false;
     }
     var_set_float32(v, f);

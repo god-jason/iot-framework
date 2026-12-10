@@ -23,7 +23,7 @@
  *   ros_tick.h    tick/延时     ros_sched.h   调度器     ros_wait.h    等待队列
  *   ros_idle.h    空闲任务      ros_stats.h   运行时统计
  *   ros_isr.h     中断上下文 API                         ros_port.h    移植层接口
- *   ros_mem.h     内存分配
+ *   libc/mem.h     内存分配
  *   ros_trace.h   事件跟踪宏    ros_err.h     公共状态码
  *   ros_rtc.h     实时时钟/Unix 时间
  *   ros_config.h  编译期裁剪开关（含 ROS_VERSION 版本宏）
@@ -41,7 +41,7 @@
 
 #include "ros_config.h"  /* 裁剪开关与优先级常量 */
 #include "ros_err.h"     /* 状态码 */
-#include "ros_mem.h"
+#include "libc/mem.h"
 #include "ros_io.h"
 #include "ros_task.h"
 #include "ros_sem.h"

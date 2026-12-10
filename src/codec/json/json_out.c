@@ -6,7 +6,7 @@
  */
 
 #include "json_out.h"
-#include "strconv.h"
+#include "libc/libc.h"
 
 #include <string.h>
 
@@ -71,7 +71,7 @@ int json_out_putc(json_out_t *s, char c)
 static inline bool out_u64(json_out_t *s, uint64_t v)
 {
     char tmp[21];
-    int n = strconv_from_uint64(tmp, sizeof(tmp), v);
+    int n = libc_from_uint64(tmp, sizeof(tmp), v);
 
     return (n > 0) ? out_raw(s, tmp, (uint32_t)n) : false;
 }
@@ -80,7 +80,7 @@ static inline bool out_u64(json_out_t *s, uint64_t v)
 static inline bool out_i64(json_out_t *s, int64_t v)
 {
     char tmp[22];
-    int n = strconv_from_int64(tmp, sizeof(tmp), v);
+    int n = libc_from_int64(tmp, sizeof(tmp), v);
 
     return (n > 0) ? out_raw(s, tmp, (uint32_t)n) : false;
 }
@@ -89,7 +89,7 @@ static inline bool out_i64(json_out_t *s, int64_t v)
 static inline bool out_double(json_out_t *s, double v)
 {
     char tmp[40];
-    int n = strconv_from_double(tmp, sizeof(tmp), v);
+    int n = libc_from_double(tmp, sizeof(tmp), v);
 
     if (n < 0) {
         return out_raw(s, "null", 4U);

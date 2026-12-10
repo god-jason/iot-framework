@@ -6,7 +6,7 @@
  */
 
 #include "json_in.h"
-#include "strconv.h"
+#include "libc/libc.h"
 
 #include <string.h>
 /* ============================== 输入 ============================== */
@@ -238,7 +238,7 @@ static bool in_num_finish(json_in_t *s)
 
     s->num[s->numlen] = '\0';
     if (!in_num_valid(s->num, s->numlen) ||
-        !strconv_to_double(s->num, &v)) {
+        !libc_to_double(s->num, &v)) {
         return false;
     }
     if (s->cb != NULL && s->cb->on_number != NULL &&

@@ -43,7 +43,7 @@
 #include "gateway.h"
 #include "log.h"
 #include "master.h"
-#include "ros_mem.h"
+#include "libc/mem.h"
 #include "ml307.h"
 #include "modbus_protocol.h"
 #include "modbus_server_default.h"

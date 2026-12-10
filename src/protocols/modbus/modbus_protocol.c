@@ -6,7 +6,7 @@
 #include "common.h"
 
 #include "modbus.h"
-#include "ros_mem.h"
+#include "libc/mem.h"
 #include "thing.h"
 #include "modbus_decode.h"
 #include "var.h"

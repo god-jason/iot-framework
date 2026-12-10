@@ -15,10 +15,10 @@
 
 #include "config.h"
 #include "ros.h"
-#include "ros_mem.h"
+#include "libc/mem.h"
 #include "command.h"
 #include "string_stream.h"
-#include "strings.h"
+#include "libc/libc.h"
 #include "var_json.h"
 
 #include <string.h>
@@ -184,7 +184,7 @@ static int cmd_cfg(cmd_ctx_t *ctx, const char *args)
     char jbuf[CFG_CMD_TEXTMAX];
 
     action = (argc >= 1) ? argv[0] : NULL;
-    if (action == NULL || action[0] == '\0' || str_icmp(action, "list")) {
+    if (action == NULL || action[0] == '\0' || libc_icmp(action, "list")) {
         return cfg_list(ctx);
     }
 
@@ -199,13 +199,13 @@ static int cmd_cfg(cmd_ctx_t *ctx, const char *args)
         return -1;
     }
 
-    if (str_icmp(action, "get")) {
+    if (libc_icmp(action, "get")) {
         return cfg_get(ctx, item);
     }
-    if (str_icmp(action, "del")) {
+    if (libc_icmp(action, "del")) {
         return cfg_del(ctx, item);
     }
-    if (str_icmp(action, "set")) {
+    if (libc_icmp(action, "set")) {
         text = (argc >= 3) ? argv[2] : NULL;
         if (text == NULL || text[0] == '\0') {
             cmd_printf(ctx, "cfg: missing json text\n");

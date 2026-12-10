@@ -103,7 +103,7 @@ int storage_kv_set(const char *key, storage_kv_type_e type,
     if (len > STORAGE_KV_VAL_MAX) {
         return -1;
     }
-    /* 键名超长会被 str_copy 静默截断，导致不同键碰撞，直接拒绝 */
+    /* 键名超长会被 libc_copy 静默截断，导致不同键碰撞，直接拒绝 */
     if (strlen(key) >= STORAGE_KV_KEY_MAX) {
         return -1;
     }
@@ -137,7 +137,7 @@ int storage_kv_set(const char *key, storage_kv_type_e type,
     }
 
     /* 拷贝键名并强制以 '\0' 结尾（超长部分被截断） */
-    (void)str_copy(e->key, STORAGE_KV_KEY_MAX, key);
+    (void)libc_copy(e->key, STORAGE_KV_KEY_MAX, key);
     e->type = type;
     memcpy(e->value, value, len);
     e->len = len;

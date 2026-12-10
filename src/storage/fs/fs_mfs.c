@@ -20,7 +20,7 @@
 #include "log.h"
 #include "mfs.h"
 #include "ros.h"
-#include "strings.h"
+#include "libc/libc.h"
 #include "w25qxx/w25qxx.h"
 
 #include "stm32_cube.h"

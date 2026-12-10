@@ -167,7 +167,7 @@ static int exec_text(terminal_t *term, const char *text)
 {
     char buf[TERMINAL_LINE_MAX];
 
-    str_copy(buf, sizeof(buf), text);
+    libc_copy(buf, sizeof(buf), text);
     return terminal_exec_line(term, buf);
 }
 
@@ -192,22 +192,22 @@ void ut_terminal(void)
     TF_CHECK_INT(terminal_exec_line(&t, ""), 0);          /* 空行 */
     TF_CHECK_INT(terminal_exec_line(&t, "   \t  "), 0);   /* 全空白 */
 
-    str_copy(line, sizeof(line), "  echo   hello   world  ");
+    libc_copy(line, sizeof(line), "  echo   hello   world  ");
     TF_CHECK_INT(terminal_exec_line(&t, line), 0);
     TF_CHECK(strstr(m.out, "hello   world") != NULL);
 
     mem_clear_output(&m);
-    str_copy(line, sizeof(line), "add 12 30");
+    libc_copy(line, sizeof(line), "add 12 30");
     TF_CHECK_INT(terminal_exec_line(&t, line), 0);
     TF_CHECK(strstr(m.out, "42\n") != NULL);
 
     mem_clear_output(&m);
-    str_copy(line, sizeof(line), "add x y");
+    libc_copy(line, sizeof(line), "add x y");
     TF_CHECK_INT(terminal_exec_line(&t, line), -2);
     TF_CHECK(strstr(m.out, "error=-2") != NULL);
 
     mem_clear_output(&m);
-    str_copy(line, sizeof(line), "nosuchcmd 1");
+    libc_copy(line, sizeof(line), "nosuchcmd 1");
     TF_CHECK_INT(terminal_exec_line(&t, line), -1);
     TF_CHECK(strstr(m.out, "unknown command: nosuchcmd") != NULL);
 

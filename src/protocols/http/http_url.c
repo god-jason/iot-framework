@@ -5,6 +5,7 @@
 #include "http.h"
 #include "ros.h"
 #include "common.h"
+#include "libc/libc.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,10 +33,10 @@ int http_url_parse(const char *url, http_url_t *out)
     memset(out, 0, sizeof(*out));
     out->port = 80U;
 
-    if (str_nicmp(url, "https://", 8U)) {
+    if (libc_nicmp(url, "https://", 8U)) {
         p = url + 8;
         out->https = true;
-    } else if (str_nicmp(url, "http://", 7U)) {
+    } else if (libc_nicmp(url, "http://", 7U)) {
         p = url + 7;
     } else {
         return NET_ERR_PARAM;
@@ -54,12 +55,12 @@ int http_url_parse(const char *url, http_url_t *out)
     out->host[host_len] = '\0';
 
     if (*p == ':') {
-        char *end = NULL;
-        unsigned long port;
+        const char *end = NULL;
+        uint32_t port;
 
         p++;
-        port = strtoul(p, &end, 10);
-        if (end == p || port == 0U || port > 65535U) {
+        if (!libc_scan_uint(p, &end, 10U, &port) ||
+            end == p || port == 0U || port > 65535U) {
             return NET_ERR_PARAM;
         }
         out->port = (uint16_t)port;

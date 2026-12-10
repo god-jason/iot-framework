@@ -16,7 +16,7 @@
 #include "master.h"
 
 #include "ros.h"
-#include "strings.h"
+#include "libc/libc.h"
 #include "var.h"
 #include "uart_stream.h"
 #include "hal_uart.h"

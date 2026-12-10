@@ -11,7 +11,7 @@
 
 #include "config.h"
 #include "ros.h"
-#include "strings.h"
+#include "libc/libc.h"
 
 #ifdef FS_ENABLE
 #include "file_stream.h"
@@ -158,7 +158,7 @@ static int gw_model_cfg_register(const char *pid)
         return -1;
     }
     i = s_model_item_n++;
-    str_copy(s_model_keys[i], sizeof(s_model_keys[i]), pid);
+    libc_copy(s_model_keys[i], sizeof(s_model_keys[i]), pid);
     item = &s_model_items[i];
     item->id = s_model_keys[i];
     item->name = s_model_keys[i];

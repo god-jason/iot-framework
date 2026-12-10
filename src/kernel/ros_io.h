@@ -61,42 +61,10 @@ stream_t *ros_io_null(void);
 void ros_io_lock(void);
 void ros_io_unlock(void);
 
-/* ============================== stdio 风格封装 ============================== */
 /*
- * 与标准 stdio 对应，固定使用 ros_stdio()（当前任务 stdio，未绑定则默认）。
- * 需要指定流的场景请直接用 stream_*(stream_t*, ...)。
+ * stdio 风格封装（putchar/puts/printf/getchar/gets/scanf）已迁至
+ * src/libc/io.h/.c，由标准库替代层统一提供；本模块只负责流绑定。
  */
-
-/* 输出 1 字节 */
-static inline int ros_putchar(int c)
-{
-    return stream_putchar(ros_stdio(), c);
-}
-
-/* 输出字符串并追加换行 */
-static inline int ros_puts(const char *s)
-{
-    return stream_println(ros_stdio(), s);
-}
-
-/* 格式化输出（变参：实现见 ros_io.c，转发 stream_vprintf） */
-int ros_printf(const char *fmt, ...);
-
-/* 读 1 字节，无数据时等待 */
-static inline int ros_getchar(void)
-{
-    return stream_getchar(ros_stdio());
-}
-
-/*
- * 读一行（去掉 CR/LF），返回长度。
- * 宏形式：容量由 stream_gets 用 sizeof(buf) 推导，仅适用于数组缓冲；
- * 指针缓冲请直接调用 stream_gets_cap(ros_stdio(), buf, cap)。
- */
-#define ros_gets(buf) stream_gets(ros_stdio(), (buf))
-
-/* 支持 %d %u %x %s %c %%（实现见 ros_io.c，转发 stream_vscanf） */
-int ros_scanf(const char *fmt, ...);
 
 #ifdef __cplusplus
 }

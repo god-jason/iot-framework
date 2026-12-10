@@ -59,7 +59,7 @@ void ut_flatten(void)
         memset(&a, 0, sizeof(a));
         STRUCT_DEFAULTS(t_fx, &a);
         a.id = 1;
-        str_copy(a.name, sizeof(a.name), "fx");
+        libc_copy(a.name, sizeof(a.name), "fx");
         (void)vec_push(&a.samples, &s0);
         (void)vec_push(&a.samples, &s1);
         (void)vec_push(&a.samples, &s2);

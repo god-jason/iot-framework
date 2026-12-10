@@ -141,28 +141,3 @@ stream_t *ros_io_null(void)
 {
     return &s_null_io;
 }
-
-/* ============================== stdio 风格变参封装 ============================== */
-
-/* 固定使用 ros_stdio()（当前任务 stdio，未绑定则默认），转发到 stream 变参实现 */
-int ros_printf(const char *fmt, ...)
-{
-    va_list ap;
-    int n;
-
-    va_start(ap, fmt);
-    n = stream_vprintf(ros_stdio(), fmt, ap);
-    va_end(ap);
-    return n;
-}
-
-int ros_scanf(const char *fmt, ...)
-{
-    va_list ap;
-    int n;
-
-    va_start(ap, fmt);
-    n = stream_vscanf(ros_stdio(), fmt, ap);
-    va_end(ap);
-    return n;
-}

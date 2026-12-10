@@ -13,7 +13,7 @@
 #include "gateway.h"
 
 #include "ros.h"
-#include "strings.h"
+#include "libc/libc.h"
 #include "command.h"
 #include "master.h"
 
@@ -136,7 +136,7 @@ static void print_devs(cmd_ctx_t *ctx, const char *dev_id)
  * gw 命令入口：解析子命令并分派。
  * 返回：0 成功 / -1 失败（命令框架据此设置返回码）。
  * 参数 args：子命令之后的部分，最多解析 4 个 token（abuf 128 字节，栈上）。
- * 注意：str_icmp 返回 true 表示“相等”，故子命令为空时默认执行 status。
+ * 注意：libc_icmp 返回 true 表示“相等”，故子命令为空时默认执行 status。
  * 内存：buf[768] 用于 status 输出，位于栈上，不做动态分配。
  */
 static int gateway_cmd_handler(cmd_ctx_t *ctx, const char *args)
@@ -149,13 +149,13 @@ static int gateway_cmd_handler(cmd_ctx_t *ctx, const char *args)
     char buf[768];
     int rc;
 
-    if (sub == NULL || str_icmp(sub, "status")) {
+    if (sub == NULL || libc_icmp(sub, "status")) {
         (void)gateway_status(buf, sizeof(buf));
         cmd_printf(ctx, "%s\n", buf);
         return 0;
     }
 
-    if (str_icmp(sub, "load")) {
+    if (libc_icmp(sub, "load")) {
         rc = gateway_load();
         if (rc == GATEWAY_OK) {
             cmd_printf(ctx, "gw: loaded %u masters, %u models\n",
@@ -168,7 +168,7 @@ static int gateway_cmd_handler(cmd_ctx_t *ctx, const char *args)
         return 0;
     }
 
-    if (str_icmp(sub, "poll")) {
+    if (libc_icmp(sub, "poll")) {
         if (!gateway_loaded()) {
             cmd_printf(ctx, "gw: not loaded (gw load)\n");
             return -1;
@@ -182,13 +182,13 @@ static int gateway_cmd_handler(cmd_ctx_t *ctx, const char *args)
         return 0;
     }
 
-    if (str_icmp(sub, "dump")) {
+    if (libc_icmp(sub, "dump")) {
         print_devs(ctx, arg);
         return 0;
     }
 
-    if (str_icmp(sub, "report")) {
-        bool all = (arg != NULL && str_icmp(arg, "all"));
+    if (libc_icmp(sub, "report")) {
+        bool all = (arg != NULL && libc_icmp(arg, "all"));
 
         if (!master_is_online()) {
             cmd_printf(ctx, "gw: master offline, data kept dirty\n");
@@ -199,14 +199,14 @@ static int gateway_cmd_handler(cmd_ctx_t *ctx, const char *args)
         return (rc >= 0) ? 0 : -1;
     }
 
-    if (str_icmp(sub, "start")) {
+    if (libc_icmp(sub, "start")) {
         rc = gateway_start();
         cmd_printf(ctx, "gw: %s (%d)\n",
                    (rc == GATEWAY_OK) ? "started" : "failed", rc);
         return (rc == GATEWAY_OK) ? 0 : -1;
     }
 
-    if (str_icmp(sub, "stop")) {
+    if (libc_icmp(sub, "stop")) {
         rc = gateway_stop();
         cmd_printf(ctx, "gw: %s (%d)\n",
                    (rc == GATEWAY_OK) ? "stopped" : "stop failed", rc);
