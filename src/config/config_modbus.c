@@ -1,7 +1,7 @@
 /*
  * config_modbus.c - 配置项到 Modbus 保持寄存器的映射
  *
- * 整段保持寄存器挂读/写回调，回调按 src/storage/config 的注册项
+ * 整段保持寄存器挂读/写回调，回调按 src/config 的注册项
  * （register_address + size）命中配置结构体；写命中立即 config_save()，
  * 由配置后端决定落盘方式（fkv / JSON 文件）。
  */

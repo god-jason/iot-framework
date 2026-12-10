@@ -6,7 +6,7 @@
  *
  * app_main() 是独立任务入口：板级 main() 完成板级初始化（时钟 / 串口 /
  * ros_init）后创建该任务，再启动调度器。apps/<name>/app_main.c 提供强定义；
- * 未链接任何应用时使用 src/services/app/app.c 的弱定义（打印接入提示后等待）。
+ * 未链接任何应用时使用 src/app/app.c 的弱定义（打印接入提示后等待）。
  *
  * 约定：
  *   - 任务体内不要调用 ros_sched_start()（调度器由板级 main 启动）；

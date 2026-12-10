@@ -4,27 +4,27 @@
  * 解析阶段：把表达式 5 个字段分别展开成 64 位“时间掩码”，
  *           每一位代表该字段的一个取值（分 0~59、时 0~23、日 1~31、
  *           月 1~12、周 0~6，星期日统一映射到 bit0）。
- * 运行阶段：scheduler_process 将当前时间换算为分钟级时间戳，
+ * 运行阶段：crontab_process 将当前时间换算为分钟级时间戳，
  *           用掩码做按位与判断是否命中；同一分钟内只触发一次（last_minute 去重）。
  *
  * 日期与星期的组合语义遵循 cron 规则：
  *   两者都受限定时为“或”，任一为 * 时为“与”。
  *
- * 边界：任务表为变长数组（初始容量 SCHEDULER_MAX_ENTRIES），按需扩容，
+ * 边界：任务表为变长数组（初始容量 CRONTAB_MAX_ENTRIES），按需扩容，
  *       内存不足时添加失败返回 -1；
- *       表达式长度上限 SCHEDULER_EXPR_MAX（含结尾 '\0' 前的有效字符）。
+ *       表达式长度上限 CRONTAB_EXPR_MAX（含结尾 '\0' 前的有效字符）。
  *       回调在调用 process 的上下文中同步执行。
  */
-#include "scheduler.h"
+#include "crontab.h"
 #include "ros.h"
 #include "common.h"
 
 /* 任务表初始容量（按需扩容）；资源受限平台可用 -D 覆盖 */
-#ifndef SCHEDULER_MAX_ENTRIES
-#define SCHEDULER_MAX_ENTRIES 8
+#ifndef CRONTAB_MAX_ENTRIES
+#define CRONTAB_MAX_ENTRIES 8
 #endif
 /* cron 表达式最大长度（字符数，不含结尾 '\0'） */
-#define SCHEDULER_EXPR_MAX    128
+#define CRONTAB_EXPR_MAX    128
 
 typedef struct {
     uint64_t minute_mask;   /* bit 0~59：允许的分钟 */
@@ -37,27 +37,27 @@ typedef struct {
     bool weekday_star;      /* 周字段是否为 * */
     bool reboot;            /* @reboot */
 
-    scheduler_fn callback;  /* 触发回调 */
+    crontab_fn callback;  /* 触发回调 */
     void *user;             /* 回调上下文 */
     bool used;              /* 槽位是否已占用 */
     bool has_fired;         /* 是否已触发过（@reboot 用于只执行一次） */
     int64_t last_minute;    /* 上次触发的分钟时间戳，用于同分钟去重 */
-} scheduler_entry_t;
+} crontab_entry_t;
 
-/* 任务表（变长数组，元素为 scheduler_entry_t） */
+/* 任务表（变长数组，元素为 crontab_entry_t） */
 static vec_t s_entries;
 
 /*
  * 惰性初始化任务表。
  * 返回：0 成功（已初始化或本次初始化成功）；-1 分配失败。
  */
-static int scheduler_ensure(void)
+static int crontab_ensure(void)
 {
     if (vec_data(&s_entries) != NULL) {
         return 0;
     }
-    return vec_init(&s_entries, sizeof(scheduler_entry_t),
-                    SCHEDULER_MAX_ENTRIES);
+    return vec_init(&s_entries, sizeof(crontab_entry_t),
+                    CRONTAB_MAX_ENTRIES);
 }
 
 /*
@@ -222,7 +222,7 @@ static int split_fields(char *buf, char **fields, int max)
  * 返回：0 成功；-1 字段数不为 5 或任一字段非法。
  * 说明：分/时/日/月/周的取值范围分别为 0-59、0-23、1-31、1-12、0-7。
  */
-static int parse_fields(char *buf, scheduler_entry_t *entry)
+static int parse_fields(char *buf, crontab_entry_t *entry)
 {
     char *fields[5];
     bool any = false;
@@ -261,9 +261,9 @@ static int parse_fields(char *buf, scheduler_entry_t *entry)
  * 说明：@reboot 只置 reboot 标志，不做时间掩码解析；
  *       其余宏先展开为标准 5 字段文本，再复用 parse_fields。
  */
-static int parse_crontab(const char *expression, scheduler_entry_t *entry)
+static int parse_crontab(const char *expression, crontab_entry_t *entry)
 {
-    char buf[SCHEDULER_EXPR_MAX];
+    char buf[CRONTAB_EXPR_MAX];
     const char *src = expression;
     const char *expanded = NULL;
     size_t len;
@@ -318,7 +318,7 @@ static int parse_crontab(const char *expression, scheduler_entry_t *entry)
  *       两者均被限定（非 *）时为“或”，否则为“与”。
  *       传入的 weekday 先对 7 取模，兼容 0 与 7 都表示周日的约定。
  */
-static bool sched_match(const scheduler_entry_t *entry,
+static bool sched_match(const crontab_entry_t *entry,
                         const datetime_t *now)
 {
     bool day_ok;
@@ -342,10 +342,10 @@ static bool sched_match(const scheduler_entry_t *entry,
 
 /* 初始化调度器：重建任务表并清空所有槽位及其运行状态。
  * 返回：0 成功；-1 内存分配失败。 */
-int scheduler_init(void)
+int crontab_init(void)
 {
     vec_deinit(&s_entries);
-    return scheduler_ensure();
+    return crontab_ensure();
 }
 
 /*
@@ -355,33 +355,33 @@ int scheduler_init(void)
  * 返回：0 成功；-1 参数非法、无空闲槽位或解析失败。
  * 说明：解析失败时不占用槽位（used 保持 false）。
  */
-int scheduler_add(const char *crontab, scheduler_fn callback,
+int crontab_add(const char *crontab, crontab_fn callback,
                   void *user, uint32_t *id)
 {
     uint32_t i;
-    scheduler_entry_t *entry;
+    crontab_entry_t *entry;
 
     if (crontab == NULL || callback == NULL) {
         return -1;
     }
-    if (scheduler_ensure() != 0) {
+    if (crontab_ensure() != 0) {
         return -1;
     }
 
     for (i = 0; i < vec_size(&s_entries); i++) {
-        if (!((scheduler_entry_t *)vec_at(&s_entries, i))->used) {
+        if (!((crontab_entry_t *)vec_at(&s_entries, i))->used) {
             break;
         }
     }
     if (i == vec_size(&s_entries)) {
-        scheduler_entry_t empty;
+        crontab_entry_t empty;
         memset(&empty, 0, sizeof(empty));
         if (vec_push(&s_entries, &empty) != 0) {
             return -1;                  /* 扩容失败 */
         }
     }
 
-    entry = (scheduler_entry_t *)vec_at(&s_entries, i);
+    entry = (crontab_entry_t *)vec_at(&s_entries, i);
     memset(entry, 0, sizeof(*entry));
     if (parse_crontab(crontab, entry) != 0) {
         return -1;
@@ -404,14 +404,14 @@ int scheduler_add(const char *crontab, scheduler_fn callback,
  * 参数：id 任务标识（即槽位下标）。
  * 返回：0 成功；-1 下标越界或槽位未使用。
  */
-int scheduler_remove(uint32_t id)
+int crontab_remove(uint32_t id)
 {
-    scheduler_entry_t *entry;
+    crontab_entry_t *entry;
 
     if (id >= vec_size(&s_entries)) {
         return -1;
     }
-    entry = (scheduler_entry_t *)vec_at(&s_entries, id);
+    entry = (crontab_entry_t *)vec_at(&s_entries, id);
     if (!entry->used) {
         return -1;
     }
@@ -427,7 +427,7 @@ int scheduler_remove(uint32_t id)
  *       @reboot 任务只触发一次；回调在遍历过程中同步执行，
  *       若回调内增删任务需注意遍历语义（本实现直接读写静态表）。
  */
-int scheduler_process(const datetime_t *now)
+int crontab_process(const datetime_t *now)
 {
     int64_t timestamp;
     int64_t minute;
@@ -444,7 +444,7 @@ int scheduler_process(const datetime_t *now)
 
     /* 逐槽位检查：跳过空闲槽位，命中则更新状态并同步回调 */
     for (i = 0; i < vec_size(&s_entries); i++) {
-        scheduler_entry_t *entry = (scheduler_entry_t *)vec_at(&s_entries, i);
+        crontab_entry_t *entry = (crontab_entry_t *)vec_at(&s_entries, i);
 
         if (!entry->used) {
             continue;

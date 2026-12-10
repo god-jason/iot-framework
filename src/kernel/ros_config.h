@@ -10,7 +10,7 @@
 
 /* ------------------------------ 版本 ------------------------------ */
 
-/* 内核版本（semver）。版本信息统一由 src/services/app/version.c 注册与打印 */
+/* 内核版本（semver）。版本信息统一由 src/app/version.c 注册与打印 */
 #ifndef ROS_VERSION
 #define ROS_VERSION "1.0.0"
 #endif

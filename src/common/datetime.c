@@ -8,7 +8,7 @@
  *
  * 数据流与依赖：
  *   历法换算只依赖标准头文件，无平台接口与动态内存；
- *   date 命令（datetime_cmd.c）额外依赖内核 ros_rtc 与 roshell（命令注册）。
+ *   date 命令（cmd_builtin.c）额外依赖内核 ros_rtc 与命令表（命令注册）。
  *   历法换算采用 Howard Hinnant 的 civil_from_days / days_from_civil 算法，
  *   以 1970-01-01 为纪元，按 400 年 = 146097 天的周期处理闰年规则。
  *

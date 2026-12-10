@@ -1,5 +1,5 @@
 /*
- * config_fkv.c - src/storage/config 的 fkv 存储后端
+ * config_fkv.c - src/config 的 fkv 存储后端
  *
  * set：flatten 结构体后写入 fkv；get：读取原始字节并 unflatten 到
  * ros_mem 结构体；exists/delete 直接映射到 fkv。

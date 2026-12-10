@@ -12,8 +12,10 @@ if not is_plat("cross") then
     ros_host_app("app-test", {
         files = { "app_main.c",
                   "../../src/kernel/*_test.c",
+                  "../../src/common/*_test.c",
+                  "../../src/config/*_test.c",
                   "../../src/*/*/*_test.c",
-                  path.join(ROS_ROOT, "src/services/app/version.c") },
+                  path.join(ROS_ROOT, "src/app/version.c") },
         -- 与 ros-roshell 的主机配置一致
         defines = { "RS_MATH_ENABLE=1",
                     "PROJECT=\"" .. project .. "\"",

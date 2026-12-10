@@ -8,12 +8,12 @@ if not is_plat("cross") then
 
     ros_host_app("app-shell", {
         files = { "app_main.c",
-                  path.join(ROS_ROOT, "src/services/app/version.c") },
+                  path.join(ROS_ROOT, "src/app/version.c") },
         defines = { "ROS_PC_REAL_TIME",
                     "PROJECT=\"" .. project .. "\"",
                     "VERSION=\"" .. version .. "\"",
                     "PLATFORM=\"" .. platform .. "\"" },
-        -- 本应用使用 src/io/command 的 terminal，不再依赖 roshell；
+        -- 本应用使用 src/io/terminal 的 terminal，不再依赖 roshell；
         -- ros-ymodem 的 rz/sz 依赖 roshell raw 模式，一并去掉
         skip_deps = { ["ros-roshell"] = true, ["ros-ymodem"] = true },
     })

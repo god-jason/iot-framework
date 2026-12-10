@@ -11,8 +11,8 @@
  *   7. 平台接入：master_init(NULL)，主循环 master_tick（自动重连）
  *   8. 主循环：驱动 Modbus 从站 tick 与平台收发
  *
- * 平台 MQTT 由 ML307 后端提供（src/modules/ml307/ml307_mqtt.c 实现 mqtt_* 接口），
- * 因此不需要链接 src/network/mqtt。
+ * 平台 MQTT 由 ML307 后端提供（src/network/ml307/ml307_mqtt.c 实现 mqtt_* 接口），
+ * 因此不需要链接 src/protocols/mqtt。
  */
 
 #include "hal.h"
@@ -21,7 +21,6 @@
 #include "app.h"
 #include "command.h"
 #include "config_cmd.h"
-#include "gpio_cmd.h"
 #include "fan_cmd.h"
 #include "encoder_cmd.h"
 #include "motor_cmd.h"
@@ -77,7 +76,6 @@ static int app_config_init(void)
 static void app_register_commands(void)
 {
     (void)config_cmd_register();        /* cfg */
-    (void)gpio_cmd_register();          /* gpio */
 
     fan_cmd_register();                 /* fan */
     encoder_cmd_register();             /* encoder */

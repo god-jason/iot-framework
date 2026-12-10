@@ -7,7 +7,7 @@
  * 描述一路 RTU 从站的硬件与协议参数：串口号、从站地址、波特率、
  * 校验方式、字长、停止位、事务超时与帧间静默时间。
  *
- * 字段表供 src/storage/config 的 STRUCT_DEFINE 使用，可直接用 cfg 命令按 JSON
+ * 字段表供 src/config 的 STRUCT_DEFINE 使用，可直接用 cfg 命令按 JSON
  * 读写；配置类型由应用在 app_main.c 的 app_config_init() 中用 CFG_REGISTER 注册，
  * 寄存器起始地址也在那里统一分配。
  */

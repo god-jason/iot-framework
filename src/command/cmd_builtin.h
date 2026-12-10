@@ -1,7 +1,7 @@
 /*
  * cmd_builtin.h - terminal 内建命令集合（通过 cmd_register 注册）
  *
- * 命令名：help / ver / echo / ps / kill / pause / resume / mem / state / log / sleep / wait / exit
+ * 命令名：help / ver / date / gpio / echo / ps / kill / pause / resume / mem / state / log / sleep / wait / exit
  */
 
 #ifndef CMD_BUILTIN_H

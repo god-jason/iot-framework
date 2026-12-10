@@ -6,7 +6,7 @@
  * 交互会话（接收缓冲 / 行编辑 / 输入任务 / start / shutdown）也在本文件。
  * 词法 / 求值 / 语句解释分别在 roshell_lexer.c / roshell_eval.c /
  * roshell_interp.c，内置函数表在 roshell_func.c，命令行分派在本文件末尾
- * （命令表与参数解析由 src/io/command 提供）。
+ * （命令表与参数解析由 src/command 提供）。
  */
 
 #include "roshell.h"
@@ -692,9 +692,9 @@ int rs_get_str(roshell_t *rs, const char *name, char *buf, uint32_t cap)
     return RS_OK;
 }
 
-/* ============================== 命令分派（src/io/command） ==============================
+/* ============================== 命令分派（src/command） ==============================
  *
- * 命令表、参数辅助与状态机均由 src/io/command 提供：
+ * 命令表、参数辅助与状态机均由 src/command 提供：
  *   cmd_register / cmd_find / cmd_run_to / cmd_tick / cmd_stop
  * 本文件只负责：
  *   - 首次使用时初始化命令表并登记内建命令（cmd_builtin）；

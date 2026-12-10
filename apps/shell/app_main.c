@@ -33,9 +33,7 @@
 #include "app.h"
 #include "command.h"
 #include "config_cmd.h"
-#include "datetime_cmd.h"
 #include "fs_cmd.h"
-#include "gpio_cmd.h"
 #include "net_cmd.h"
 #include "fan_cmd.h"
 #include "encoder_cmd.h"
@@ -44,7 +42,7 @@
 #include "stepper_cmd.h"
 #include "gateway_cmd.h"
 #include "config.h"
-#include "config_vfs.h"
+#include "config_fs.h"
 #include "master_config.h"
 #include "modbus_server_config.h"
 #include "fs_pc.h"
@@ -71,7 +69,7 @@ static uart_stream_t s_term_stream;       /* uart0 -> stream，交给 terminal_d
 /* 配置：绑定 VFS JSON 后端并注册配置类型 */
 static int app_config_init(void)
 {
-    (void)config_vfs_init(NULL);
+    (void)config_fs_init(NULL);
 
     CFG_REGISTER(MODBUS_SERVER_CFG_KEY, modbus_server_cfg_t, 0x0000U);
     CFG_REGISTER(MASTER_CFG_KEY, master_cfg_t, 0x0100U);
@@ -98,9 +96,7 @@ static void app_register_commands(void)
 {
     /* 通用组件命令 */
     (void)config_cmd_register();        /* cfg */
-    (void)datetime_cmd_register();      /* date */
     (void)fs_cmd_register();            /* ls/cat/put/... */
-    (void)gpio_cmd_register();          /* gpio */
     (void)net_cmd_register();           /* ping */
 
     /* 执行器命令（实例通过 *_cmd_add 登记，命令本身先注册好） */

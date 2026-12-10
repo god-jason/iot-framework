@@ -22,12 +22,10 @@
 #include "board.h"
 #include "command.h"
 #include "config_cmd.h"
-#include "datetime_cmd.h"
 #include "encoder_cmd.h"
 #include "fan_cmd.h"
 #include "fs_cmd.h"
 #include "gateway_cmd.h"
-#include "gpio_cmd.h"
 #include "motor_cmd.h"
 #include "net_cmd.h"
 #include "servo_cmd.h"
@@ -87,9 +85,7 @@ static int app_config_init(void)
 static void app_register_commands(void)
 {
     (void)config_cmd_register();        /* cfg */
-    (void)datetime_cmd_register();      /* date */
     (void)fs_cmd_register();            /* ls/cat/put/run/... */
-    (void)gpio_cmd_register();          /* gpio */
     (void)net_cmd_register();           /* ping */
 
     fan_cmd_register();                 /* fan */

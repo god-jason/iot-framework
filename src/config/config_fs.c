@@ -1,12 +1,12 @@
 /*
- * config_vfs.c - src/storage/config 的 VFS JSON 存储后端
+ * config_fs.c - src/config 的文件系统 JSON 存储后端
  *
  * set：结构体经 to_json_stream 写成 "<dir>/<key>.json"；
  * get：读取 JSON 文件并通过 from_json_stream 还原为 ros_mem 结构体；
  * exists/delete 直接使用 fs_exists / fs_unlink。
  */
 
-#include "config_vfs.h"
+#include "config_fs.h"
 
 #ifdef FS_ENABLE
 
@@ -133,7 +133,7 @@ static const config_ops_t s_store_ops = {
     .delete = fs_store_delete
 };
 
-int config_vfs_init(const char *dir)
+int config_fs_init(const char *dir)
 {
     if (dir == NULL || dir[0] == '\0') {
         dir = "/cfg";
@@ -148,7 +148,7 @@ int config_vfs_init(const char *dir)
 
 #else /* !FS_ENABLE */
 
-int config_vfs_init(const char *dir)
+int config_fs_init(const char *dir)
 {
     (void)dir;
     return -1;                              /* 未启用文件系统 */

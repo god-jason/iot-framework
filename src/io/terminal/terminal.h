@@ -1,7 +1,7 @@
 /*
  * terminal.h - 极简行式终端 + 异步命令任务池
  *
- * 命令全部走 src/io/command/command.h 的 cmd_t + 全局 s_cmd_table，
+ * 命令全部走 src/command/command.h 的 cmd_t + 全局 s_cmd_table，
  * 本模块负责：行解析、stdio 绑定、prompt、tick 循环、异步任务池。
  *
  * 运行方式（对外接口）：

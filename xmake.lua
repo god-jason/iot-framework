@@ -21,8 +21,12 @@
                 --sdk=... --bin=... -c
         xmake b app-fw-f407ve
 
-    目录结构（src 为两级：一级分组 / 二级模块，每个模块一个独立 target）：
-        src/kernel/ -> ros-rtos（实时内核 + 内存分配器）
+    目录结构（src 下 common/kernel/app 为一级模块，其余为一级分组 / 二级模块）：
+        src/common/      -> ros-common（容器 / 字符串 / 日志 / crontab / datetime）
+        src/kernel/      -> ros-rtos（实时内核 + 内存分配器）
+        src/app/         -> ros-app（启动 / banner / 版本）
+        src/command/     -> ros-command（命令表框架与内建命令）
+        src/config/      -> ros-config（配置注册与持久化后端）
         src/hal/api/     -> 硬件抽象接口（仅头文件，无独立目标）
         src/<group>/<x>/ -> ros-<x>（业务/算法组件，一级分组仅用于组织）
         src/network/ml307/ -> mod-ml307（模组后端）
@@ -206,7 +210,8 @@ end
 -- 统一转成绝对路径：各子目录 xmake.lua 中的相对 include 会以该目录为基准解析
 do
     local function ap(p) return path.join(ROS_ROOT, p) end
-    local incs = { ap("src/drivers"), ap("src/kernel"),
+    local incs = { ap("src/common"), ap("src/app"), ap("src/command"), ap("src/config"),
+                   ap("src/drivers"), ap("src/kernel"),
                    ap("src/platforms"), ap("src/platforms/pc"),
                    ap("src/platforms/stm32"),
                    ap("src/platforms/stm32/bootloader") }
@@ -215,7 +220,7 @@ do
     if is_plat("cross") then
         incs[#incs + 1] = ap("src/platforms/stm32" .. family)
     end
-    -- src/<group>/<module>：所有叶子目录（含 hal/api）都进搜索路径；src/kernel 上移一级单独加入
+    -- src/<group>/<module>：所有叶子目录（含 hal/api）都进搜索路径；common / kernel / app / command / config 为一级模块，单独加入
     -- 平台层子目录单独管理（系列目录互斥），器件子目录由驱动按 "器件/头文件" 引用，均跳过
     for _, d in ipairs(os.dirs("src/*/*")) do
         if not d:find("^src/platforms/") and not d:find("^src/drivers/") then

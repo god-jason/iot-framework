@@ -1,2 +1,2 @@
--- src/io/command/xmake.lua - 极简行式终端
+-- src/command/xmake.lua - 命令表框架与内建命令
 ros_object("ros-command", { scope = "both", files = { "*.c" } })

@@ -26,7 +26,11 @@
 #include "ros_task.h"
 #include "strconv.h"
 #include "strings.h"
+#include "datetime.h"
+#include "ros_rtc.h"
+#include "hal.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 /* ============================== 私有工具 ============================== */
@@ -566,6 +570,250 @@ static int builtin_log_start(cmd_ctx_t *ctx, const char *args)
     return 0;
 }
 
+/* ============================== date ============================== */
+
+static const char *const s_weekday_name[] = {
+    "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"
+};
+
+/* 打印系统时间，并同步 datetime 模块内的软件时钟 */
+static void builtin_date_show(cmd_ctx_t *ctx, uint32_t ts)
+{
+    datetime_t dt;
+    const char *src;
+    const char *wd;
+
+    if (timestamp_to_datetime((int64_t)ts, &dt) != 0) {
+        return;
+    }
+    (void)datetime_set(&dt);
+
+    wd = (dt.weekday < 7U) ? s_weekday_name[dt.weekday] : "?";
+    switch (ros_rtc_source()) {
+    case ROS_RTC_SOURCE_HW:   src = "hw";   break;
+    case ROS_RTC_SOURCE_TICK: src = "tick"; break;
+    default:                  src = "none"; break;
+    }
+    cmd_printf(ctx, "%04u-%02u-%02u %02u:%02u:%02u %s unix=%lu src=%s\n",
+               (unsigned)dt.year, (unsigned)dt.month, (unsigned)dt.day,
+               (unsigned)dt.hour, (unsigned)dt.minute, (unsigned)dt.second,
+               wd, (unsigned long)ts, src);
+}
+
+/*
+ * date [get] | date set <unix>
+ *   date            显示当前系统时间
+ *   date get        同上
+ *   date set <unix> 按 Unix 秒设置系统时间
+ */
+static int builtin_date_start(cmd_ctx_t *ctx, const char *args)
+{
+    char buf[96];
+    char *argv[3];
+    int argc = cmd_args_split(args, buf, sizeof(buf), argv, 3);
+    const char *action;
+    const char *v1;
+    uint32_t ts;
+    int rc;
+
+    action = (argc >= 1) ? argv[0] : NULL;
+    v1 = (argc >= 2) ? argv[1] : NULL;
+
+    if (action == NULL || str_icmp(action, "get")) {
+        builtin_date_show(ctx, ros_rtc_get_timestamp());
+        return 0;
+    }
+    if (!str_icmp(action, "set") || v1 == NULL) {
+        cmd_printf(ctx, "usage: date [get] | date set <unix>\n");
+        return -1;
+    }
+
+    if (!strconv_to_uint(v1, &ts)) {
+        cmd_printf(ctx, "ERR: invalid unix time '%s'\n", v1);
+        return -1;
+    }
+
+    rc = ros_rtc_set_timestamp(ts);
+    if (rc != ROS_OK) {
+        cmd_printf(ctx, "ERR: rtc backend unavailable (%d)\n", rc);
+        return -1;
+    }
+    builtin_date_show(ctx, ts);
+    return 0;
+}
+
+/* ============================== gpio ============================== */
+
+/* 解析引脚：PA5 / pb12 / 0x0105（十进制或十六进制原始编码） */
+static bool builtin_gpio_parse_pin(const char *s, uint16_t *pin)
+{
+    uint32_t port;
+    uint32_t index = 0U;
+    const char *p = s;
+
+    if (s == NULL || pin == NULL) {
+        return false;
+    }
+
+    if ((p[0] == 'P' || p[0] == 'p') && p[1] != '\0') {
+        char c = str_upper_char(p[1]);
+
+        if (c < 'A' || c > 'Z') {
+            return false;
+        }
+        port = (uint32_t)(c - 'A');
+        p += 2;
+    } else if (p[0] >= '0' && p[0] <= '9') {
+        char *end = NULL;
+        unsigned long v = strtoul(p, &end, 0);
+
+        if (end == p || *end != '\0') {
+            return false;
+        }
+        *pin = (uint16_t)v;
+        return true;
+    } else {
+        return false;
+    }
+
+    if (p[0] < '0' || p[0] > '9' || !strconv_to_uint(p, &index)) {
+        return false;
+    }
+    *pin = HAL_PIN(port, index);
+    return true;
+}
+
+/* 格式化为 PA5 形式，便于打印 */
+static void builtin_gpio_format_pin(uint16_t pin, char *buf, size_t cap)
+{
+    (void)str_printf(buf, (uint32_t)cap, "P%c%u",
+                     (char)('A' + (char)HAL_PIN_GET_PORT(pin)),
+                     (unsigned)HAL_PIN_GET_INDEX(pin));
+}
+
+static bool builtin_gpio_parse_level(const char *s, hal_gpio_level_e *level)
+{
+    if (str_icmp(s, "1") || str_icmp(s, "on") || str_icmp(s, "high")) {
+        *level = HAL_GPIO_HIGH;
+        return true;
+    }
+    if (str_icmp(s, "0") || str_icmp(s, "off") || str_icmp(s, "low")) {
+        *level = HAL_GPIO_LOW;
+        return true;
+    }
+    return false;
+}
+
+static int builtin_gpio_apply(cmd_ctx_t *ctx, int rc, const char *what,
+                              uint16_t pin)
+{
+    char name[12];
+
+    builtin_gpio_format_pin(pin, name, sizeof(name));
+    if (rc != HAL_OK) {
+        cmd_printf(ctx, "ERR %d: gpio %s %s failed: %d\n", -1, what, name, rc);
+        return -1;
+    }
+    cmd_printf(ctx, "gpio %s %s ok\n", what, name);
+    return 0;
+}
+
+/*
+ * gpio mode <pin> in|out [pull|level]
+ * gpio set <pin> <0|1>
+ * gpio get <pin>
+ * gpio toggle <pin>
+ * gpio deinit <pin>
+ *
+ * 引脚格式：PA5 / pb12 / 0x0105（HAL_PIN 原始编码）。
+ */
+static int builtin_gpio_start(cmd_ctx_t *ctx, const char *args)
+{
+    char buf[96];
+    char *argv[5];
+    int argc = cmd_args_split(args, buf, sizeof(buf), argv, 5);
+    const char *action;
+    const char *pin_s;
+    const char *a1;
+    const char *a2;
+    uint16_t pin;
+    int rc;
+
+    action = (argc >= 1) ? argv[0] : NULL;
+    pin_s = (argc >= 2) ? argv[1] : NULL;
+    a1 = (argc >= 3) ? argv[2] : NULL;
+    a2 = (argc >= 4) ? argv[3] : NULL;
+    if (action == NULL || pin_s == NULL ||
+        !builtin_gpio_parse_pin(pin_s, &pin)) {
+        cmd_printf(ctx, "usage: gpio mode <pin> in|out [pull] | set <pin> <0|1> | "
+                        "get <pin> | toggle <pin> | deinit <pin>\n");
+        return -1;
+    }
+
+    if (str_icmp(action, "mode")) {
+        if (a1 == NULL) {
+            return -1;
+        }
+        if (str_icmp(a1, "out")) {
+            hal_gpio_level_e level = HAL_GPIO_LOW;
+
+            if (a2 != NULL && !builtin_gpio_parse_level(a2, &level)) {
+                return -1;
+            }
+            rc = hal_gpio_config_output(pin, level);
+        } else if (str_icmp(a1, "in")) {
+            hal_gpio_pull_e pull = HAL_GPIO_NOPULL;
+
+            if (a2 != NULL) {
+                if (str_icmp(a2, "up") || str_icmp(a2, "pullup")) {
+                    pull = HAL_GPIO_PULLUP;
+                } else if (str_icmp(a2, "down") || str_icmp(a2, "pulldown")) {
+                    pull = HAL_GPIO_PULLDOWN;
+                } else if (!str_icmp(a2, "none") && !str_icmp(a2, "nopull")) {
+                    return -1;
+                }
+            }
+            rc = hal_gpio_config_input(pin, pull);
+        } else {
+            return -1;
+        }
+        return builtin_gpio_apply(ctx, rc, "mode", pin);
+    }
+
+    if (str_icmp(action, "set")) {
+        hal_gpio_level_e level;
+
+        if (a1 == NULL || !builtin_gpio_parse_level(a1, &level)) {
+            return -1;
+        }
+        return builtin_gpio_apply(ctx, hal_gpio_write(pin, level), "set", pin);
+    }
+
+    if (str_icmp(action, "get")) {
+        hal_gpio_level_e level = HAL_GPIO_LOW;
+        char name[12];
+
+        rc = hal_gpio_read(pin, &level);
+        if (rc != HAL_OK) {
+            cmd_printf(ctx, "ERR %d: gpio get failed: %d\n", -1, rc);
+            return -1;
+        }
+        builtin_gpio_format_pin(pin, name, sizeof(name));
+        cmd_printf(ctx, "gpio %s = %u\n", name,
+                   (unsigned)((level == HAL_GPIO_HIGH) ? 1U : 0U));
+        return 0;
+    }
+
+    if (str_icmp(action, "toggle")) {
+        return builtin_gpio_apply(ctx, hal_gpio_toggle(pin), "toggle", pin);
+    }
+    if (str_icmp(action, "deinit")) {
+        return builtin_gpio_apply(ctx, hal_gpio_deinit(pin), "deinit", pin);
+    }
+
+    return -1;
+}
+
 /* ============================== 命令表 ============================== */
 
 /*
@@ -582,6 +830,8 @@ static const cmd_t s_builtin[] = {
     /* name      desc                                    on_start             on_tick on_pause on_resume on_stop */
     { "help",   "show command list or help <cmd>",       builtin_help_start,  NULL,   NULL,    NULL,     NULL },
     { "ver",    "show build version",                    builtin_ver_start,   NULL,   NULL,    NULL,     NULL },
+    { "date",   "get / set system time",                 builtin_date_start,  NULL,   NULL,    NULL,     NULL },
+    { "gpio",   "GPIO mode / read / write",               builtin_gpio_start,  NULL,   NULL,    NULL,     NULL },
     { "echo",   "echo <text>",                           builtin_echo_start,  NULL,   NULL,    NULL,     NULL },
     { "ps",     "list ros tasks",                         builtin_ps_start,    NULL,   NULL,    NULL,     NULL },
     { "jobs",   "list async jobs",                        builtin_jobs_start,  NULL,   NULL,    NULL,     NULL },

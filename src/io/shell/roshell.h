@@ -260,8 +260,8 @@ int rs_cmd_dispatch(roshell_t *rs, const char *line);
 /*
  * 给实例安装命令 hook（rs_set_cmd_hook）：脚本块内的命令行
  * （sleep / wait / echo 等，规格 §8 statement -> command）经
- * 全局命令表（src/io/command）分派，不进入脚本引擎语句解释。
- * 同时惰性初始化命令表并登记 src/io/command 的内建命令。
+ * 全局命令表（src/command）分派，不进入脚本引擎语句解释。
+ * 同时惰性初始化命令表并登记 src/command 的内建命令。
  */
 void rs_cmd_install(roshell_t *rs);
 
@@ -279,7 +279,7 @@ bool rs_cmd_has_async(roshell_t *rs);
  *   roshell_io.h    基于 stream_t 的流式会话（rs_repl_open/poll/run）
  *   roshell_fs.h    直接执行文件 / 按行源（流式，不整读）
  *
- * 命令与参数解析统一由 src/io/command（command.h）提供：
+ * 命令与参数解析统一由 src/command（command.h）提供：
  *   命令用 cmd_register 注册，命令处理函数签名 (cmd_ctx_t*, const char*)。
  */
 

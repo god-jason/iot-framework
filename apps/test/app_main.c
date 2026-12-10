@@ -80,7 +80,7 @@ void ut_filter(void);
 void ut_interp(void);
 void ut_pid(void);
 void ut_params(void);
-void ut_scheduler(void);
+void ut_crontab(void);
 
 /* ---------------- 通信与运维 ---------------- */
 void ut_at(void);
@@ -196,7 +196,7 @@ void app_main(void *arg)
     ut_interp();
     ut_pid();
     ut_params();
-    ut_scheduler();
+    ut_crontab();
 
     printf("\n--- 通信与运维 ---\n");
     ut_at();

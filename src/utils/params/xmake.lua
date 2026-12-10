@@ -1,2 +1,2 @@
--- src/services/params/xmake.lua
+-- src/utils/params/xmake.lua
 ros_object("ros-params", { scope = "both", files = { "*.c" } })

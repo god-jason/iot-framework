@@ -2,7 +2,7 @@
 #define CONFIG_FKV_H
 
 /*
- * config_fkv.h - src/storage/config 的 fkv 存储后端
+ * config_fkv.h - src/config 的 fkv 存储后端
  *
  * 把配置项 flatten 后写入 src/storage/fkv 实例，读取时 unflatten 回 ros_mem 结构体。
  * 实例由应用/平台初始化（STM32 上通常是 boot_kv()）。

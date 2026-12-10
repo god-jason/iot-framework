@@ -219,7 +219,7 @@ fkv_foreach(&s_kv, dump_one, NULL);
    `cfg.workbuf` 必须不小于 `max_value`。
 3. **`fkv_get` 的 `buf` 可以为 NULL**：只查询存在性；`cap` 不足返回
    `FKV_ERR_NOMEM`，但 `*len` 仍会写入实际长度。
-4. **fkv 自身不加锁**：并发访问由调用方负责（本工程在 src/storage/config 用
+4. **fkv 自身不加锁**：并发访问由调用方负责（本工程在 src/config 用
    ROS 互斥量保护）。`fkv_foreach` 回调执行期间静态槽位表与工作缓冲仍在使用，
    回调内不要调用其它 `fkv_*`，需要写回时先收集到本地数组。
 5. **容量语义**：`fkv_statfs` 的 `used_bytes` 是活动区已追加字节数，

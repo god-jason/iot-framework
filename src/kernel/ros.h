@@ -16,7 +16,7 @@
  *   定义在自身头文件中，公共状态码见 ros_err.h，裁剪开关与常量见 ros_config.h）。
  * `src/` 之外的代码（components / modules / drivers / platforms 等）
  * 包含本文件即可获得内核声明；标准库与基础组件由
- * src/base/common/common.h 提供，使用到的地方需自行包含。
+ * src/common/common.h 提供，使用到的地方需自行包含。
  *   ros_task.h    任务/TCB      ros_sem.h     信号量     ros_mutex.h   互斥量
  *   ros_io.h      标准输入输出  ros_queue.h   消息队列   ros_event.h   事件组
  *   ros_sbuf.h    流式缓冲      ros_msgq.h    变长消息队列
@@ -27,7 +27,7 @@
  *   ros_trace.h   事件跟踪宏    ros_err.h     公共状态码
  *   ros_rtc.h     实时时钟/Unix 时间
  *   ros_config.h  编译期裁剪开关（含 ROS_VERSION 版本宏）
- *   版本/构建信息注册表见 src/services/app/version.h（version_register/version_print）
+ *   版本/构建信息注册表见 src/app/version.h（version_register/version_print）
  *
  * 典型使用顺序：
  *   ros_init();                       // 初始化内核

@@ -7,7 +7,6 @@
 
 #include "test.h"
 #include "datetime.h"
-#include "datetime_cmd.h"
 #include "roshell.h"
 #include "ros_rtc.h"
 
@@ -147,7 +146,7 @@ void ut_datetime(void)
 
     tf_begin("datetime/date 命令获取与修改");
 
-    TF_CHECK_INT(datetime_cmd_register(), 0);
+    /* date 是 cmd_builtin 的内置命令，rs_cmd_dispatch 首次调用时自动注册 */
 
     /* 未注册 RTC 后端时写入失败 */
     ros_rtc_unregister();
