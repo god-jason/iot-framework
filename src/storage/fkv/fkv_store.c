@@ -4,16 +4,17 @@
  *
  * 读取：扫描日志，取同一 key 中 sequence 最大的记录；最新记录是墓碑则视为不存在。
  *
- * 压缩（分区切换）：
+ * 压缩（分区切换，分区按 0..region_count-1 顺序轮转）：
  *   1) 扫描一遍活动区，建立「每个 key 的最新记录」槽位表；
- *   2) 擦除另一分区（其内容只会更旧）；
+ *   2) 擦除下一个分区（它在轮转序上最旧，内容只会比活动区更旧）；
  *   3) 第二遍扫描，把每个 key 的最新、未删除记录按原序号复制过去；
- *   4) 最后写 SUPER 提交（代次 +1），随后擦除旧分区。
+ *   4) 最后写 SUPER 提交（代次 +1）；
+ *   5) 旧分区保留为上一代数据，下一轮压缩时才会成为目标区被擦除。
  *
  * 掉电安全性：
  *   - 步骤 3 中断：目标区没有 SUPER，不会被挂载选中，旧区仍完整；
  *   - 步骤 4 中断：旧区仍可挂载（代次更小）；
- *   - 步骤 4 完成后掉电：新区完整，旧区可丢弃。
+ *   - 步骤 4 完成后掉电：新区完整，旧区仍可回退。
  */
 
 #include "fkv_internal.h"
@@ -382,7 +383,7 @@ int fkv_compact(fkv_t *fs)
         return FKV_ERR_READONLY;
     }
 
-    target = (uint32_t)(fs->active ^ 1U);
+    target = ((uint32_t)fs->active + 1U) % (uint32_t)fs->region_count;
 
     /* 1) 先确定每个键的最新记录；键过多则直接放弃，不破坏任何分区 */
     rc = fkv_build_latest(fs, &live);
@@ -415,14 +416,11 @@ int fkv_compact(fkv_t *fs)
         return rc;
     }
 
-    /* 5) 切换内存状态 */
+    /* 5) 切换内存状态；旧分区保留为上一代数据，下轮压缩时才被擦除 */
     fs->active = (uint8_t)target;
     fs->write_off = c.off;
     fs->generation = sb.generation;
     fs->record_count = c.copied;
 
-    /* 6) 旧分区已无价值，擦除以便下一轮使用；失败不影响数据正确性 */
-    (void)fkv_dev_erase(fs, fkv_region_addr(fs, fs->active ^ 1U),
-                         fs->region_size);
     return FKV_OK;
 }

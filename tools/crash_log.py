@@ -7,16 +7,17 @@
 
 输入二选一：
     --dump <file>   日志区原始 Flash 转储（二进制）：
-                    F1CB 无错误日志区；F4 0x0800C000 起 16KB
+                    F1CB 无错误日志区；F4 自 0x0800C000 改为 KV 区 C 后也无
+                    独立日志区，该参数仅用于旧固件或自定义日志区
     位置参数        文本文件（串口捕获的 Bootloader 输出或日志文本），省略读 stdin
 
 典型用法：
-    # 1) 从板子上导出日志区（F4 16KB；F1CB 无日志区）
+    # 1) 解析串口抓到的启动/崩溃日志（当前主用方式）
+    python tools/crash_log.py serial.txt
+
+    # 2) 旧固件导出的日志区（F4 0x0800C000 起 16KB）
     ST-LINK_CLI.exe -c SWD HotPlug -Dump 0x0800C000 0x4000 crashlog_f4.bin
     python tools/crash_log.py --dump crashlog_f4.bin
-
-    # 2) 直接解析串口抓到的启动日志
-    python tools/crash_log.py serial.txt
 
     # 3) 指定 ELF（默认 build/cross/arm/release/app-fw-f103rc.elf）
     python tools/crash_log.py --elf build/cross/arm/release/app-fw-f103rc.elf serial.txt

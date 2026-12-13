@@ -2,7 +2,7 @@
 #define FKV_H
 
 /*
- * fkv.h - 双区滚动日志键值存储（字符串 key → 小数据）
+ * fkv.h - 多分区滚动日志键值存储（字符串 key → 小数据）
  * ============================================================================
  *
  * 设计参照：
@@ -12,14 +12,17 @@
  * 用途：保存配置、标定参数、运行计数等「小数据」，不是通用文件系统。
  * 每个键对应一条记录，更新/删除都追加新记录，不原地覆盖。
  *
- * 分区布局（两个等大分区 A/B，region = total_size / 2）：
+ * 分区布局（N 个等大分区，N = cfg.region_count，默认 2，最大 FKV_MAX_REGIONS）：
+ *   region_size = floor(total_size / N / erase_size) * erase_size
  *
- *   +---------------------------+  <- region_base
+ *   +---------------------------+  <- region_base[0]
  *   | SUPER (32B，最后写入)      |
- *   +---------------------------+  <- region_base + 32
+ *   +---------------------------+  <- region_base[0] + 32
  *   | 记录 1 (key/value)        |  顺序追加
  *   | 记录 2 ...                |
  *   | 0xFF ...                  |  空尾
+ *   +---------------------------+  <- region_base[1]
+ *   | ...（其余分区结构相同）    |
  *   +---------------------------+
  *
  * 记录逻辑格式（Header/Key/Payload 各自按 4B 对齐，填充字节为 0）：
@@ -38,7 +41,8 @@
  *   - 分区提交：压缩时先复制全部有效记录，最后写 SUPER（代次 +1）；
  *   - 挂载只选择 SUPER 已提交且代次更大的分区，因此掉电不会
  *     把“拷贝到一半”的分区当成有效数据；
- *   - 切换完成后擦除旧分区，两块交替使用，天然均摊擦除次数。
+ *   - 分区数 > 2 时按顺序轮转：新分区提交后旧分区保留为上一代数据，
+ *     直到下一轮回收才被擦除，天然均摊擦除次数。
  *
  * 键的数量上限为 FKV_MAX_KEYS（压缩时需要常驻槽位表判定最新值），
  * 超出后写入仍可进行，但压缩会返回 FKV_ERR_NOSPC。
@@ -71,6 +75,14 @@ extern "C" {
 
 /* 分区最小容量 */
 #define FKV_MIN_REGION_SIZE     512u
+
+/*
+ * 分区数量上限：A/B/C/D 四个分区轮流使用。
+ * 实际数量由 fkv_config_t.region_count 指定（默认 2）。
+ * 分区越多：写满后回收集中搬的数据越少、上一代数据保留越久、可用容量占比越高，
+ * 代价是 FORMAT 时一次性擦除的分区更多。
+ */
+#define FKV_MAX_REGIONS         4u
 
 /* ============================== 错误码 ============================== */
 
@@ -124,6 +136,12 @@ typedef struct {
 
     uint32_t max_value;                     /* 单条数据上限，0 或超限时取 FKV_VALUE_MAX */
 
+    /*
+     * 分区数量（2..FKV_MAX_REGIONS）。0 或非法值按 2 处理。
+     * 分区在介质上首尾相接，region_size = total_size / region_count。
+     */
+    uint8_t region_count;
+
     uint8_t readonly;                       /* 非 0：禁止写/删除/格式化 */
 } fkv_config_t;
 
@@ -135,7 +153,7 @@ typedef struct {
  *   total_bytes = region_size - SUPER 大小（单区可容纳容量）；
  *   used_bytes  = 活动区已追加字节数（含压缩后才回收的旧记录）；
  *   free_bytes  = total_bytes - used_bytes；
- *   total_blocks = 2（A/B 两区），used_blocks = 1，block_size = region_size。
+ *   total_blocks = region_count，used_blocks = 1，block_size = region_size。
  */
 typedef struct {
     uint32_t total_bytes;
@@ -163,10 +181,11 @@ typedef struct fkv {
     uint8_t mounted;
     uint8_t readonly;
 
-    uint32_t region_base[2];                /* A/B 分区起始绝对地址 */
-    uint32_t region_size;                   /* 单个分区大小 */
+    uint32_t region_base[FKV_MAX_REGIONS];  /* 各分区起始绝对地址 */
+    uint32_t region_size;                   /* 单个分区大小 = total_size / region_count */
 
-    uint8_t active;                         /* 当前追加分区：0/1 */
+    uint8_t region_count;                   /* 实际分区数（2..FKV_MAX_REGIONS） */
+    uint8_t active;                         /* 当前追加分区索引：0..region_count-1 */
     uint32_t write_off;                     /* 下一条记录偏移（>=32） */
     uint32_t generation;                    /* 当前分区代次 */
     uint32_t seq;                           /* 下一条记录序号 */
@@ -188,7 +207,7 @@ int fkv_init(fkv_t *kv, const fkv_blockdev_t *dev, const fkv_config_t *cfg);
 int fkv_format(fkv_t *kv);
 
 /*
- * 挂载：读取 A/B 两区 SUPER，选择代次更大的已提交分区并扫描日志。
+ * 挂载：读取各分区 SUPER，选择代次最大的已提交分区并扫描日志。
  * 未格式化返回 FKV_ERR_FORMAT；版本不匹配返回 FKV_ERR_VERSION。
  */
 int fkv_mount(fkv_t *kv);
@@ -207,7 +226,7 @@ int fkv_check(fkv_t *kv);
 
 int fkv_statfs(fkv_t *kv, fkv_statfs_t *stat);
 
-/* 手动触发一次分区滚动压缩（把有效记录搬到另一区并擦除旧区） */
+/* 手动触发一次分区滚动压缩（把有效记录搬到下一分区并提交） */
 int fkv_gc(fkv_t *kv);
 
 /* ============================== 键值操作 ============================== */

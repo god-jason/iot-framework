@@ -1,7 +1,7 @@
 /*
  * board_flash.c - STM32F407VE Flash 原语（扇区擦除、字节编程）
  *
- * 供 KV/错误日志/OTA/App 的 Flash 写入使用，
+ * 供 KV/OTA/App 的 Flash 写入使用，
  * 同时编入 Bootloader 与 App，不调用 libc。
  */
 

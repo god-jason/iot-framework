@@ -1,15 +1,17 @@
 /*
- * fkv_test.c - 双区滚动键值存储测试
+ * fkv_test.c - 多分区滚动键值存储测试
  *
- * 用两段 RAM 模拟 Flash（编程只能 1→0、擦除按扇区），覆盖：
- *   空设备、格式化、读写覆盖、删除/墓碑、掉电半条记录、写满轮转、只读、遍历。
+ * 用 RAM 模拟 Flash（编程只能 1→0、擦除按扇区），覆盖：
+ *   空设备、格式化、读写覆盖、删除/墓碑、掉电半条记录、写满轮转、
+ *   多分区（4 区）轮转、只读、遍历。
  */
 
 #include "test.h"
 #include "fkv_internal.h"
 
-#define T_ERASE     1024u
-#define T_TOTAL     (T_ERASE * 2u)
+#define T_ERASE     1024u                       /* 单扇区大小 */
+#define T_SECTORS   4u                          /* 模拟介质扇区数（覆盖最大分区数） */
+#define T_TOTAL     (T_ERASE * T_SECTORS)
 
 static uint8_t s_flash[T_TOTAL];
 static uint32_t s_erase_count;
@@ -77,7 +79,7 @@ static const fkv_blockdev_t s_dev = {
     .sync = NULL,
     .ctx = NULL,
     .start_addr = 0U,
-    .total_size = T_TOTAL,
+    .total_size = T_ERASE * 2u,
     .erase_size = T_ERASE,
     .program_size = 1U
 };
@@ -86,6 +88,28 @@ static const fkv_config_t s_cfg = {
     .workbuf = s_work,
     .workbuf_size = sizeof(s_work),
     .max_value = 64U,
+    .region_count = 2U,
+    .readonly = 0U
+};
+
+/* 4 分区配置：整个模拟介质等分为 4 个扇区区 */
+static const fkv_blockdev_t s_dev4 = {
+    .read = t_read,
+    .program = t_program,
+    .erase = t_erase,
+    .sync = NULL,
+    .ctx = NULL,
+    .start_addr = 0U,
+    .total_size = T_TOTAL,
+    .erase_size = T_ERASE,
+    .program_size = 1U
+};
+
+static const fkv_config_t s_cfg4 = {
+    .workbuf = s_work,
+    .workbuf_size = sizeof(s_work),
+    .max_value = 64U,
+    .region_count = 4U,
     .readonly = 0U
 };
 
@@ -110,6 +134,17 @@ static int kv_open(uint8_t readonly)
     cfg.readonly = readonly;
     memset(&s_kv, 0, sizeof(s_kv));
     return fkv_init(&s_kv, &s_dev, &cfg);
+}
+
+/* 以指定块设备/配置初始化（只读标志可覆盖），用于多分区用例 */
+static int kv_open_cfg(const fkv_blockdev_t *dev, const fkv_config_t *cfg,
+                       uint8_t readonly)
+{
+    fkv_config_t c = *cfg;
+
+    c.readonly = readonly;
+    memset(&s_kv, 0, sizeof(s_kv));
+    return fkv_init(&s_kv, dev, &c);
 }
 
 /*
@@ -175,7 +210,7 @@ static int visit_cb(void *ctx, const char *key, const void *value, uint32_t len)
 /* ============================== 测试 ============================== */
 
 /*
- * 双区 KV 综合用例。
+ * 多分区 KV 综合用例。
  * 覆盖：未格式化、格式化、读写覆盖、缓冲不足/超长、墓碑删除、掉电半条记录、
  *       写满轮转、手动 GC 与遍历、只读挂载。
  * 关键断言：未挂载时写入返回 FKV_ERR_STATE；掉电半条记录不可见且该区标记待压缩；
@@ -351,5 +386,54 @@ void ut_fkv(void)
     TF_CHECK_INT(fkv_format(&s_kv), FKV_ERR_READONLY);
     TF_CHECK_INT(expect_value("k10", "aaa", 3U), FKV_OK);
     TF_CHECK_INT(fkv_check(&s_kv), FKV_OK);
+    tf_end();
+
+    tf_begin("fkv/四分区分区轮转");
+    kv_reset();
+    TF_CHECK_INT(kv_open_cfg(&s_dev4, &s_cfg4, 0U), FKV_OK);
+    TF_CHECK_INT(s_kv.region_count, 4U);
+    TF_CHECK_INT(fkv_format(&s_kv), FKV_OK);
+    TF_CHECK_INT(fkv_mount(&s_kv), FKV_OK);
+    {
+        fkv_statfs_t st;
+
+        TF_CHECK_INT(fkv_statfs(&s_kv, &st), FKV_OK);
+        TF_CHECK_INT(st.block_size, T_ERASE);
+        TF_CHECK_INT(st.total_blocks, 4U);
+        TF_CHECK_INT(st.used_blocks, 1U);
+    }
+    {
+        uint8_t prev = s_kv.active;
+        uint32_t roll = 0U;
+
+        for (i = 0U; i < 200U; i++) {
+            uint8_t buf[8];
+
+            memset(buf, 0, sizeof(buf));
+            buf[0] = (uint8_t)i;
+            buf[1] = (uint8_t)(i >> 8);
+            TF_CHECK_INT(fkv_put(&s_kv, "r0", buf, sizeof(buf)), FKV_OK);
+            if (s_kv.active != prev) {
+                /* 分区必须严格按 0→1→2→3→0 轮转 */
+                TF_CHECK_INT(s_kv.active, (uint8_t)((prev + 1U) % 4U));
+                prev = s_kv.active;
+                roll++;
+            }
+        }
+        TF_CHECK(roll >= 4U);                   /* 4 个分区都轮到过 */
+        TF_CHECK_INT(s_kv.generation, roll + 1U);
+    }
+    /* 重新上电：仍取代次最大的分区，数据不丢 */
+    TF_CHECK_INT(kv_open_cfg(&s_dev4, &s_cfg4, 0U), FKV_OK);
+    TF_CHECK_INT(fkv_mount(&s_kv), FKV_OK);
+    TF_CHECK_INT(fkv_check(&s_kv), FKV_OK);
+    {
+        uint8_t want[8];
+
+        memset(want, 0, sizeof(want));
+        want[0] = (uint8_t)199U;
+        want[1] = (uint8_t)(199U >> 8);
+        TF_CHECK_INT(expect_value("r0", want, sizeof(want)), FKV_OK);
+    }
     tf_end();
 }

@@ -1,8 +1,8 @@
-# FKV - 双区滚动日志键值存储
+# FKV - 多分区滚动日志键值存储
 
 面向 MCU 的**小数据键值存储**：`字符串 key → 一段小数据`，用于保存配置、标定参数、
-运行计数等场景。所有更新都是追加写，不原地覆盖；两个分区 A/B 轮流使用，
-写满时把有效数据搬到另一区并擦除旧区。
+运行计数等场景。所有更新都是追加写，不原地覆盖；N 个分区（默认 2，最多 4）按顺序
+轮转使用，写满时把有效数据搬到下一分区，旧分区保留一代后才会被擦除。
 
 > 不是通用文件系统：没有目录树、没有文件名、不支持任意长度的大文件。
 > 需要文件/目录语义请用 `src/storage/mfs`。
@@ -12,30 +12,34 @@
 | 参考 | 借鉴点 |
 |---|---|
 | [boot_meta.c](../../src/platforms/stm32/bootloader/boot_meta.c) | 分区状态记录 + CRC 校验 + 追加历史 |
-| [config.c](../config/config.c) | 双区轮转、记录追加、**Commit 最后写** |
+| [config.c](../config/config.c) | 分区轮转、记录追加、**Commit 最后写** |
 
 相比 `config`：从"只保存一份结构体"扩展到"多键独立更新"，并增加了
-写满后的**有效数据搬迁**（相当于整分区 GC）。
+写满后的**有效数据搬迁**（相当于整分区 GC）；分区数可配（2~4），
+分区越多单次回收搬的数据越少、旧数据保留越久。
 
 ## 2. 存储布局
 
 ```
-介质分区（fkv_blockdev_t.total_size）
-┌──────────────────────────────┐  <- start_addr
-│ 分区 A（region_size）         │
+介质分区（fkv_blockdev_t.total_size，N = cfg.region_count）
+┌──────────────────────────────┐  <- start_addr（分区 0）
+│ 分区 0（region_size）         │
 │   0x00: SUPER 32B（最后写入） │
 │   0x20: 记录 1                │
 │         记录 2 ...            │
 │         0xFF ...（空尾）      │
-├──────────────────────────────┤  <- start_addr + region_size
-│ 分区 B（region_size）         │
-│   与 A 结构完全相同           │
+├──────────────────────────────┤  <- start_addr + region_size（分区 1）
+│ 分区 1（region_size）         │
+│   与分区 0 结构完全相同       │
+├──────────────────────────────┤
+│ ...（最多 4 个分区）          │
 └──────────────────────────────┘
 ```
 
-- `region_size = floor(total_size / 2 / erase_size) * erase_size`
-- 要求 `total_size >= 2 * erase_size`，且 `region_size >= 512`
-- 只有 `SUPER` 已提交的分区才可用；A/B 中取 `generation` 更大的一个
+- `region_size = floor(total_size / region_count / erase_size) * erase_size`
+- 要求 `total_size >= region_count * erase_size`，且 `region_size >= 512`
+- 分区首尾相接：第 i 个分区起始 = `start_addr + i * region_size`
+- 只有 `SUPER` 已提交的分区才可用；所有已提交分区中取 `generation` 最大的一个
 
 ### 2.1 SUPER（32B，位于分区起始）
 
@@ -93,18 +97,19 @@ Header/Key/Payload 各自扩展到 4B 对齐，填充字节统一写 **0**（不
 | `fkv_foreach` | 扫描出每个 key 的最新存活记录，逐条回调 |
 | 写满 | 自动触发分区切换（压缩）；也可 `fkv_gc` 手动触发 |
 
-压缩（分区切换）流程：
+压缩（分区切换）流程，分区索引按 `(active + 1) % region_count` 轮转：
 
 ```
 1) 扫描活动区 -> 建立“每个 key 的最新记录”表（静态 32 槽）
-2) 擦除另一分区（其内容只会更旧）
+2) 擦除下一个分区（轮转序上最旧，其内容只会更旧）
 3) 第二遍扫描，把最新且未删除的记录按原序号复制到新分区
 4) 写 SUPER（generation + 1）           <-- 新分区此刻才提交
-5) 内存状态切到新分区
-6) 擦除旧分区，供下一轮使用
+5) 内存状态切到新分区；旧分区保留为上一代数据，
+   直到下一轮压缩成为目标区时才被擦除
 ```
 
 任意一步掉电都能恢复到某一完整分区：新分区没有 SUPER 就继续用旧分区。
+分区数 > 2 时至少保留两个已提交分区，新区出现坏块仍可回退到上一代。
 
 ## 4. API 速览
 
@@ -112,7 +117,7 @@ Header/Key/Payload 各自扩展到 4B 对齐，填充字节统一写 **0**（不
 
 ```c
 int fkv_init(fkv_t *kv, const fkv_blockdev_t *dev, const fkv_config_t *cfg);
-int fkv_format(fkv_t *kv);      // 擦除两区并写 SUPER（代次 1）
+int fkv_format(fkv_t *kv);      // 擦除全部分区并写 SUPER（代次 1）
 int fkv_mount(fkv_t *kv);       // 选更大代次的已提交分区
 int fkv_unmount(fkv_t *kv);
 int fkv_sync(fkv_t *kv);
@@ -159,7 +164,7 @@ int board_kv_init(void)
         .sync = NULL,
         .ctx = NULL,
         .start_addr = 0x08004000u,     /* 分区起始（F407VE 的 KV A 区） */
-        .total_size = 32u * 1024u,     /* 两个 16KB 扇区（A/B） */
+        .total_size = 48u * 1024u,     /* 三个 16KB 扇区（A/B/C） */
         .erase_size = 16u * 1024u,     /* F4 最小擦除单位 */
         .program_size = 4u,            /* F4 字编程 */
     };
@@ -167,6 +172,7 @@ int board_kv_init(void)
         .workbuf = s_work,
         .workbuf_size = sizeof(s_work),
         .max_value = 96u,              /* 单条数据上限 */
+        .region_count = 3u,            /* 分区数：A/B/C 轮转 */
     };
 
     if (fkv_init(&s_kv, &dev, &cfg) != FKV_OK) {
@@ -232,6 +238,10 @@ fkv_foreach(&s_kv, dump_one, NULL);
 9. **魔术字**（定义见 `fkv_internal.h` 的 `FKV_MAGIC4`）：
    `FKVS`（分区 SUPER）、`FKVR`（记录头）、`FKVC`（提交标记）。
    格式不兼容时会返回 `FKV_ERR_FORMAT`（按未格式化处理）。
+10. **分区数**：`cfg.region_count` 取 2~`FKV_MAX_REGIONS`（=4），
+   0/1 或超限按 2/4 处理；`total_size` 必须不小于 `region_count * erase_size`。
+   分区越多：单次回收要搬的数据越少、旧数据保留越久（可回退），
+   但格式化时要擦的分区也越多，且 `fkv_statfs` 的 `total_blocks` 随之变化。
 
 ## 6. 资源占用
 
@@ -241,7 +251,7 @@ ARM Cortex-M4（`-Os`）实测：
 |---|---|
 | 代码（fkv.c + fkv_log.c + fkv_store.c） | 约 3.9 KB Flash |
 | 键槽表（`FKV_MAX_KEYS` = 32） | 640 B `.bss`（组件内静态） |
-| `fkv_t` 实例 | 160 B（调用者静态分配） |
+| `fkv_t` 实例 | 108 B（调用者静态分配，含 4 个分区基址） |
 | 工作缓冲 | `>= cfg.max_value`（调用者提供） |
 | 栈占用 | 无递归、无大局部数组（最大局部缓冲为 32B 的 CRC 分块） |
 
@@ -263,8 +273,8 @@ ARM Cortex-M4（`-Os`）实测：
 | STM32F1 内部 Flash | 1 KB | 4 |
 | W25Qxx（SPI NOR） | 4 KB | 1 |
 
-内部 Flash 注意：F4 扇区最小 16KB，两区需要 32KB；且执行 Flash 擦写时
-代码不能运行在同一 Bank 上（按芯片手册处理）。
+内部 Flash 注意：F4 扇区最小 16KB，两区需 32KB、三区需 48KB；且执行 Flash
+擦写时代码不能运行在同一 Bank 上（按芯片手册处理）。
 
 ## 8. 测试
 

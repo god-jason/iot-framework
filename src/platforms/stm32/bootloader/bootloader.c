@@ -8,9 +8,9 @@
  *   boot_config.h 编译期功能开关（BOOT_OTA_DEFLATE 等）
  *
  * 分区与升级参数见 src/platforms/stm32<family> 或 apps/<board> 中的 partition.h：
- *   - F103：单 App 槽，Boot 8K / KV 8K×2 / App 52K / 升级包 52K（无文本日志）；
- *   - F407：单 App 槽，Boot 16K / KV 16K×2 / 错误日志 16K /
- *            App 192K / 升级包 256K。
+ *   - F103：单 App 槽，Boot 8K / KV 8K×2 / App 116K / 升级包 116K（无文本日志）；
+ *   - F407：单 App 槽，Boot 16K / KV 16K×3 /
+ *            App 256K / 升级包 192K。
  *
  * 启动状态只保存 tries/crash（KV 区，src/storage/fkv）；OTA 信息不落盘：
  * OTA 区自带包头（src/storage/fota/fota.h），Bootloader 每次启动直接检测

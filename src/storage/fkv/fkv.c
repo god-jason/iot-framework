@@ -2,9 +2,9 @@
  * fkv.c - 实例生命周期：初始化、格式化、挂载、统计、校验
  * ============================================================================
  *
- * 挂载流程（对应 config.c 的“扫描两区取最新”）：
- *   1) 分别读取 A/B 区 SUPER 并校验 CRC；
- *   2) 取代次更大的已提交分区；
+ * 挂载流程（对应 config.c 的“扫描全部区取最新”）：
+ *   1) 逐个读取各分区 SUPER 并校验 CRC；
+ *   2) 取代次最大的已提交分区；
  *   3) 扫描该分区日志，恢复可追加偏移与最大序号。
  *
  * 只有在压缩完成、SUPER 最后写入之后，分区才被视为已提交，
@@ -147,12 +147,24 @@ int fkv_init(fkv_t *fs, const fkv_blockdev_t *dev, const fkv_config_t *cfg)
 {
     uint32_t region;
     uint32_t max_value;
+    uint32_t count;
+    uint32_t i;
 
     if (fs == NULL || dev == NULL || cfg == NULL ||
         dev->read == NULL || dev->program == NULL || dev->erase == NULL) {
         return FKV_ERR_PARAM;
     }
-    if (dev->erase_size == 0U || dev->total_size < 2U * dev->erase_size) {
+    if (dev->erase_size == 0U) {
+        return FKV_ERR_PARAM;
+    }
+
+    count = cfg->region_count;
+    if (count < 2U) {
+        count = 2U;                     /* 0/1 回落到默认双区 */
+    } else if (count > FKV_MAX_REGIONS) {
+        count = FKV_MAX_REGIONS;
+    }
+    if (dev->total_size < count * dev->erase_size) {
         return FKV_ERR_PARAM;
     }
 
@@ -172,14 +184,16 @@ int fkv_init(fkv_t *fs, const fkv_blockdev_t *dev, const fkv_config_t *cfg)
     fs->max_value = max_value;
     fs->readonly = (cfg->readonly != 0U) ? 1U : 0U;
 
-    /* 两个等大分区；容量按擦除单元向下取整 */
-    region = (dev->total_size / 2U / dev->erase_size) * dev->erase_size;
+    /* 分区数等分介质；容量按擦除单元向下取整 */
+    region = (dev->total_size / count / dev->erase_size) * dev->erase_size;
     if (region < FKV_MIN_REGION_SIZE) {
         return FKV_ERR_PARAM;
     }
+    fs->region_count = (uint8_t)count;
     fs->region_size = region;
-    fs->region_base[0] = dev->start_addr;
-    fs->region_base[1] = dev->start_addr + region;
+    for (i = 0U; i < count; i++) {
+        fs->region_base[i] = dev->start_addr + i * region;
+    }
 
     fs->mounted = 0U;
     return FKV_OK;
@@ -193,7 +207,7 @@ int fkv_format(fkv_t *fs)
     uint32_t i;
     int rc;
 
-    if (fs == NULL || fs->dev.read == NULL) {
+    if (fs == NULL || fs->dev.read == NULL || fs->region_count < 2U) {
         return FKV_ERR_PARAM;
     }
     if (fs->readonly != 0U) {
@@ -202,7 +216,7 @@ int fkv_format(fkv_t *fs)
 
     fs->mounted = 0U;
 
-    for (i = 0U; i < 2U; i++) {
+    for (i = 0U; i < (uint32_t)fs->region_count; i++) {
         rc = fkv_dev_erase(fs, fs->region_base[i], fs->region_size);
         if (rc != FKV_OK) {
             return rc;
@@ -231,13 +245,15 @@ int fkv_format(fkv_t *fs)
 
 int fkv_mount(fkv_t *fs)
 {
-    fkv_super_t sb[2];
-    int rc[2];
-    uint32_t pick;
+    fkv_super_t sb[FKV_MAX_REGIONS];
+    int rc[FKV_MAX_REGIONS];
+    uint32_t pick = 0U;
+    uint8_t found = 0U;
     uint32_t write_off = 0U;
     uint32_t count = 0U;
     uint32_t max_seq = 0U;
     uint32_t i;
+    int wrc;
 
     if (fs == NULL || fs->dev.read == NULL) {
         return FKV_ERR_PARAM;
@@ -245,30 +261,33 @@ int fkv_mount(fkv_t *fs)
 
     fs->mounted = 0U;
 
-    for (i = 0U; i < 2U; i++) {
+    for (i = 0U; i < (uint32_t)fs->region_count; i++) {
         rc[i] = fkv_super_read(fs, i, &sb[i]);
-    }
-    if (rc[0] != FKV_OK && rc[1] != FKV_OK) {
-        int err = FKV_ERR_FORMAT;
-
-        if (rc[0] == FKV_ERR_VERSION || rc[1] == FKV_ERR_VERSION) {
-            err = FKV_ERR_VERSION;
+        if (rc[i] != FKV_OK) {
+            continue;
         }
-        return err;
+        if (found == 0U ||
+            (int32_t)(sb[i].generation - sb[pick].generation) > 0) {
+            pick = i;
+            found = 1U;
+        }
     }
-    if (rc[0] == FKV_OK && rc[1] == FKV_OK) {
-        pick = ((int32_t)(sb[1].generation - sb[0].generation) > 0) ? 1U : 0U;
-    } else {
-        pick = (rc[0] == FKV_OK) ? 0U : 1U;
+    if (found == 0U) {
+        for (i = 0U; i < (uint32_t)fs->region_count; i++) {
+            if (rc[i] == FKV_ERR_VERSION) {
+                return FKV_ERR_VERSION;
+            }
+        }
+        return FKV_ERR_FORMAT;
     }
 
     fs->active = (uint8_t)pick;
     fs->generation = sb[pick].generation;
     fs->write_off = FKV_SUPER_SIZE;
 
-    rc[0] = fkv_walk(fs, pick, 0U, NULL, NULL, &write_off, &count, &max_seq);
-    if (rc[0] != FKV_OK) {
-        return rc[0];
+    wrc = fkv_walk(fs, pick, 0U, NULL, NULL, &write_off, &count, &max_seq);
+    if (wrc != FKV_OK) {
+        return wrc;
     }
 
     fs->write_off = write_off;
@@ -319,7 +338,7 @@ int fkv_statfs(fkv_t *fs, fkv_statfs_t *stat)
     stat->total_bytes = total;
     stat->used_bytes = used;
     stat->free_bytes = total - used;
-    stat->total_blocks = 2U;
+    stat->total_blocks = (uint32_t)fs->region_count;
     stat->used_blocks = 1U;
     stat->block_size = fs->region_size;
     return FKV_OK;

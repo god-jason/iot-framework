@@ -157,7 +157,7 @@ int fkv_dev_erase(fkv_t *fs, uint32_t addr, uint32_t size);
 
 static inline uint32_t fkv_region_addr(const fkv_t *fs, uint32_t index)
 {
-    return fs->region_base[index & 1u];
+    return fs->region_base[index % (uint32_t)fs->region_count];
 }
 
 /* ============================== 记录读写 ============================== */

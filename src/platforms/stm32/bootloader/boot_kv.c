@@ -52,7 +52,7 @@ static const fkv_blockdev_t s_dev = {
     .sync = NULL,
     .ctx = NULL,
     .start_addr = FLASH_KV_BASE0,
-    .total_size = FLASH_KV_SIZE * 2U,
+    .total_size = FLASH_KV_SIZE * FLASH_KV_COUNT,
     .erase_size = FLASH_KV_SIZE,
     .program_size = 4U
 };
@@ -61,6 +61,7 @@ static const fkv_config_t s_cfg = {
     .workbuf = s_work,
     .workbuf_size = sizeof(s_work),
     .max_value = BOOT_KV_MAX_VALUE,
+    .region_count = FLASH_KV_COUNT,
     .readonly = 0U
 };
 

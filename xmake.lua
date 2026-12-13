@@ -15,6 +15,8 @@
                 --bin=C:\xpack-arm-none-eabi-gcc-15.2.1-1.1\bin -c
         xmake b app-fw-f103rc
 
+        本机HAL目录：C:\Users\jason\AppData\Local\Arm\Packs\Keil\STM32F4xx_DFP\2.17.0\Drivers\STM32F4xx_HAL_Driver
+
         # F4 固件（需要 Cube HAL 源码）
         xmake f -p cross --stm32_family=f4 --stm32_chip=STM32F407xx ^
                 --cube_hal_dir=C:\path\to\STM32F4xx_HAL_Driver ^

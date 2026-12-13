@@ -1,8 +1,8 @@
 /*
  * boot_kv.h - Bootloader/App 共享的 KV 存储（src/storage/fkv）
  *
- * KV 分区（A/B 两个等大区）地址与大小见各板 partition.h：
- *   FLASH_KV_BASE0 / FLASH_KV_BASE1 / FLASH_KV_SIZE
+ * KV 分区（N 个等大区首尾相接）地址、大小与分区数见各板 partition.h：
+ *   FLASH_KV_BASE0 / FLASH_KV_SIZE / FLASH_KV_COUNT（= fkv 的 region_count）
  *
  * 存放内容（key 固定，value 为结构体原始内存）：
  *   BOOT_KV_KEY_STATE  : boot_state_t   启动状态（tries/crash）

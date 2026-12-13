@@ -4,7 +4,7 @@
 /*
  * board_flash.h - STM32F407VE Flash 原语接口
  *
- * 供 KV/错误日志/OTA/App 的 Flash 写入使用；
+ * 供 KV/OTA/App 的 Flash 写入使用；
  * 实现见 board_flash.c（按扇区擦除、字节编程）。
  */
 
