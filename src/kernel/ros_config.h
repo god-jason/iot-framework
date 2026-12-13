@@ -71,6 +71,29 @@
 #define ROS_STACK_MAGIC 0xC0DEFACEUL
 #endif
 
+/*
+ * MPU 栈守护：创建任务时在栈缓冲区底部预留 ROS_STACK_GUARD_SIZE 字节，
+ * 由移植层把它设为 MPU 不可访问区。栈溢出会在踩坏相邻内存之前触发异常，
+ * 而不是事后靠魔数推断。
+ *
+ * 平台无 MPU（Cortex-M3 等）时移植层返回不支持，内核自动降级为
+ * 栈底魔数校验（ROS_USE_STACK_CHECK），两条路径互不干扰：
+ * 守护生效时溢出的写根本落不到魔数上，魔数校验仍然成立。
+ */
+#ifndef ROS_USE_STACK_GUARD
+#define ROS_USE_STACK_GUARD 1
+#endif
+
+/* 守护区大小（字节）：必须等于 HAL_MPU_GUARD_SIZE（ARMv7-M 最小 region 32B） */
+#ifndef ROS_STACK_GUARD_SIZE
+#define ROS_STACK_GUARD_SIZE 32U
+#endif
+
+/* 扣除守护区后可用栈不小于该值才启用守护，否则保持原栈不变（仅魔数校验） */
+#ifndef ROS_STACK_MIN_SIZE
+#define ROS_STACK_MIN_SIZE 128U
+#endif
+
 /* 互斥量优先级继承（含阻塞链递归传播） */
 #ifndef ROS_USE_PRIORITY_INHERIT
 #define ROS_USE_PRIORITY_INHERIT 1

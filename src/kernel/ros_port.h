@@ -36,6 +36,20 @@ int ros_port_stack_init(ros_task_t *task);
  */
 void ros_port_stack_deinit(ros_task_t *task);
 
+/*
+ * 栈底守护（MPU）：把 [stack_base - ROS_STACK_GUARD_SIZE, stack_base)
+ * 设为硬件不可访问。stack_base 是内核调整过、按守护粒度对齐的可用栈底。
+ *
+ * 返回 ROS_OK 表示已由硬件守护；返回非 0 时内核不改变行为，
+ * 继续依赖栈底魔数校验（ROS_USE_STACK_CHECK）。
+ *   - Cortex-M4/M7：调用 HAL 的 hal_mpu_guard_stack()；
+ *   - Cortex-M3（无 MPU）/PC 模拟端：返回 ROS_ERROR 的空实现。
+ */
+int ros_port_stack_guard(void *stack_base);
+
+/* 解除栈底守护（动态任务销毁时调用）；未守护时必须是安全空操作 */
+void ros_port_stack_unguard(void *stack_base);
+
 /* 启动第一个任务，通常不返回 */
 void ros_port_start_first(ros_task_t *task);
 

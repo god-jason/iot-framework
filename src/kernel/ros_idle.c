@@ -17,7 +17,16 @@
 ros_task_t *ros_idle_task = NULL;
 
 static ros_task_t s_idle_tcb;
-static uint8_t s_idle_stack[ROS_IDLE_STACK_SIZE];
+
+/*
+ * 栈缓冲区：底部预留 ROS_STACK_GUARD_SIZE 字节给 MPU 守护，基址按守护粒度对齐。
+ * 可用栈从 s_idle_stack 开始；无 MPU 平台也保留这段（32B，相对整块 SRAM 可忽略）。
+ */
+static uint32_t s_idle_stack_mem[(ROS_IDLE_STACK_SIZE + ROS_STACK_GUARD_SIZE) /
+                                 (uint32_t)sizeof(uint32_t)]
+    __attribute__((aligned(ROS_STACK_GUARD_SIZE)));
+static uint8_t *const s_idle_stack = (uint8_t *)s_idle_stack_mem +
+                                     ROS_STACK_GUARD_SIZE;
 
 /* 空闲任务主体：平台空闲处理 + 让出 CPU */
 static void idle_entry(void *arg)
@@ -60,7 +69,7 @@ int ros_idle_init(void)
     s_idle_tcb.entry = idle_entry;
     s_idle_tcb.arg = NULL;
     s_idle_tcb.stack_mem = s_idle_stack;
-    s_idle_tcb.stack_size = sizeof(s_idle_stack);
+    s_idle_tcb.stack_size = ROS_IDLE_STACK_SIZE;
     s_idle_tcb.state = ROS_TASK_READY;
     s_idle_tcb.created = true;
     s_idle_tcb.wait_queue = NULL;
@@ -74,9 +83,14 @@ int ros_idle_init(void)
 #endif
 #if ROS_USE_STACK_CHECK
     /* 整栈填充魔数，与用户任务保持一致的水位线语义 */
-    for (i = 0U; i < sizeof(s_idle_stack) / sizeof(uint32_t); i++) {
+    for (i = 0U; i < s_idle_tcb.stack_size / (uint32_t)sizeof(uint32_t); i++) {
         ((uint32_t *)s_idle_stack)[i] = ROS_STACK_MAGIC;
     }
+#endif
+
+#if ROS_USE_STACK_GUARD
+    /* 栈底交给 MPU；平台无 MPU 时返回非 0，由上面的魔数校验兜底 */
+    (void)ros_port_stack_guard((void *)s_idle_stack);
 #endif
 
     list_node_init(&s_idle_tcb.ready_node);
@@ -94,6 +108,6 @@ int ros_idle_init(void)
     ros_task_register(&s_idle_tcb);
 
     LOG_INFO(ROS_TAG, "idle task created, stack=%u bytes",
-              (unsigned)sizeof(s_idle_stack));
+              (unsigned)ROS_IDLE_STACK_SIZE);
     return ROS_OK;
 }

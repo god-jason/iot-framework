@@ -175,6 +175,40 @@ static void ros_stack_fill(void *stack_mem, uint32_t stack_size)
 }
 #endif
 
+#if ROS_USE_STACK_GUARD
+/*
+ * 栈底预留 MPU 守护区：把可用栈上移到按守护粒度对齐的位置，
+ * 并使底部正好空出 ROS_STACK_GUARD_SIZE 字节供移植层设为不可访问。
+ * 返回 true 时通过 out_mem / out_size 输出调整后的可用栈范围；
+ * 返回 false（空间不足/无法对齐）时保持原栈，仅靠魔数校验。
+ */
+static bool ros_stack_reserve_guard(void *mem, uint32_t size,
+                                    void **out_mem, uint32_t *out_size)
+{
+    uintptr_t base = (uintptr_t)mem;
+    uintptr_t guard_end;
+    uintptr_t top;
+    uint32_t usable;
+
+    guard_end = (base + (uintptr_t)(ROS_STACK_GUARD_SIZE - 1U)) &
+                ~(uintptr_t)(ROS_STACK_GUARD_SIZE - 1U);
+    guard_end += (uintptr_t)ROS_STACK_GUARD_SIZE;   /* 底部这段交给 MPU */
+    top = base + (uintptr_t)size;
+    if (guard_end >= top) {
+        return false;
+    }
+
+    usable = (uint32_t)(top - guard_end) & ~7UL;    /* 8 字节栈对齐 */
+    if (usable < ROS_STACK_MIN_SIZE) {
+        return false;
+    }
+
+    *out_mem = (void *)guard_end;
+    *out_size = usable;
+    return true;
+}
+#endif
+
 /*
  * 任务创建公共实现：校验参数、填充 TCB、填充栈魔数、构造移植层上下文，
  * 最后加入就绪表与任务注册表。stack_owned 标识栈是否由动态接口分配。
@@ -186,6 +220,10 @@ static int ros_task_create_impl(ros_task_t *task, const char *name,
                                 stream_t *stdio)
 {
     bool preempt = false;
+    void *stack_alloc = stack_owned ? stack_mem : NULL;
+#if ROS_USE_STACK_GUARD
+    bool guarded = false;
+#endif
     int rc;
 
     if (task == NULL || entry == NULL || stack_mem == NULL || stack_size == 0U) {
@@ -197,6 +235,13 @@ static int ros_task_create_impl(ros_task_t *task, const char *name,
         return ROS_INVALID_PARAM;   /* 最低优先级保留给空闲任务 */
     }
 
+#if ROS_USE_STACK_GUARD
+    /* 栈底预留守护区：调整后的范围用于上下文/水位线/守护，原始指针留给 free */
+    if (ros_stack_reserve_guard(stack_mem, stack_size, &stack_mem, &stack_size)) {
+        guarded = true;
+    }
+#endif
+
     /* 清空并填充控制块 */
     memset(task, 0, sizeof(*task));
     task->name = name;
@@ -206,6 +251,7 @@ static int ros_task_create_impl(ros_task_t *task, const char *name,
     task->arg = arg;
     task->stack_mem = stack_mem;
     task->stack_size = stack_size;
+    task->stack_alloc = stack_alloc;
     /* stdio 未指定时继承创建者（脚本 JOB 因此共享父任务的 stdio） */
     task->stdio = (stdio != NULL) ? stdio : ros_stdio();
     task->state = ROS_TASK_READY;
@@ -233,10 +279,23 @@ static int ros_task_create_impl(ros_task_t *task, const char *name,
     task->zombie = false;
     task->wait_queue = NULL;
 
+#if ROS_USE_STACK_GUARD
+    /* 栈底交给 MPU：平台无 MPU 或 region 用尽时返回非 0，仍由魔数校验兜底 */
+    if (guarded) {
+        (void)ros_port_stack_guard(stack_mem);
+    }
+#endif
+
     /* 由移植层构造任务上下文/栈帧；失败时不得进入就绪表 */
     rc = ros_port_stack_init(task);
     if (rc != ROS_OK) {
         LOG_ERROR(ROS_TAG, "task_create: port stack init failed: %d", rc);
+#if ROS_USE_STACK_GUARD
+        /* 栈会被调用方释放：先撤销守护，避免 region 指向已回收内存 */
+        if (guarded) {
+            ros_port_stack_unguard(stack_mem);
+        }
+#endif
         return rc;
     }
 
@@ -411,7 +470,7 @@ int ros_task_destroy(ros_task_t *task)
     ROS_TRACE(ROS_EVT_TASK_DESTROY, (uint32_t)(uintptr_t)task, 0U);
 
     ros_port_stack_deinit(task);
-    free(task->stack_mem);
+    free(task->stack_alloc);
     free(task);
     return ROS_OK;
 }
@@ -438,7 +497,7 @@ void ros_task_reap(void)
             break;
         }
         ros_port_stack_deinit(task);
-        free(task->stack_mem);
+        free(task->stack_alloc);
         free(task);
     }
 }

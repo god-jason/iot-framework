@@ -190,6 +190,18 @@ void ros_port_stack_deinit(ros_task_t *task)
     task->stack_ptr = NULL;
 }
 
+/* PC 模拟端没有 MPU：栈守护不生效，内核退回栈底魔数校验 */
+int ros_port_stack_guard(void *stack_base)
+{
+    (void)stack_base;
+    return ROS_ERROR;
+}
+
+void ros_port_stack_unguard(void *stack_base)
+{
+    (void)stack_base;
+}
+
 void ros_port_start_first(ros_task_t *task)
 {
 #if defined(ROS_PC_WIN32_FIBER)

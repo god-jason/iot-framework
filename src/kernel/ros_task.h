@@ -62,6 +62,7 @@ struct ros_task {
     uint32_t exc_return;
     void *stack_mem;                /* 任务栈内存（调用者提供） */
     uint32_t stack_size;            /* 任务栈大小（字节） */
+    void *stack_alloc;              /* 动态栈的原始分配指针（栈底预留守护区后仍可 free） */
 
     const char *name;               /* 任务名（只读引用，不拷贝） */
     ros_entry_t entry;             /* 入口函数 */

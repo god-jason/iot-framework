@@ -22,6 +22,7 @@
 
 #include "ros.h"
 #include "common.h"
+#include "hal.h"
 
 #include <stdint.h>
 
@@ -208,9 +209,32 @@ int ros_port_stack_init(ros_task_t *task)
 
 void ros_port_stack_deinit(ros_task_t *task)
 {
-    /* Cortex-M 的上下文保存在任务栈内，随任务栈一起释放，无独立资源 */
+    /* Cortex-M 的上下文保存在任务栈内，随任务栈一起释放，无独立资源；
+     * 栈释放前先解除 MPU 守护，否则该 region 会一直指向已回收的地址。 */
+#if ROS_USE_STACK_GUARD
+    if (task != NULL) {
+        ros_port_stack_unguard(task->stack_mem);
+    }
+#else
     (void)task;
+#endif
 }
+
+#if ROS_USE_STACK_GUARD
+/* 编译期保证内核预留的守护区与 HAL 的 MPU region 大小一致 */
+typedef char ros_stack_guard_size_mismatch[
+    (ROS_STACK_GUARD_SIZE == HAL_MPU_GUARD_SIZE) ? 1 : -1];
+
+int ros_port_stack_guard(void *stack_base)
+{
+    return (hal_mpu_guard_stack(stack_base) == HAL_OK) ? ROS_OK : ROS_ERROR;
+}
+
+void ros_port_stack_unguard(void *stack_base)
+{
+    (void)hal_mpu_unguard_stack(stack_base);
+}
+#endif
 
 /*
  * 首个任务的栈指针，由 SVC_Handler 读取。必须是全局符号：
