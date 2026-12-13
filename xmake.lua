@@ -29,7 +29,7 @@
         src/app/         -> ros-app（启动 / banner / 版本）
         src/command/     -> ros-command（命令表框架与内建命令）
         src/config/      -> ros-config（配置注册与持久化后端）
-        src/hal/api/     -> 硬件抽象接口（仅头文件，无独立目标）
+        src/hal/         -> 硬件抽象接口（仅头文件，无独立目标）
         src/<group>/<x>/ -> ros-<x>（业务/算法组件，一级分组仅用于组织）
         src/network/ml307/ -> mod-ml307（模组后端）
         src/platforms/<x>/ -> plat-<x>（平台层）/ plat-board-<x>（板级）/ plat-boot-<x>（Bootloader 板级）
@@ -213,7 +213,7 @@ end
 do
     local function ap(p) return path.join(ROS_ROOT, p) end
     local incs = { ap("src"), ap("src/common"), ap("src/app"), ap("src/command"), ap("src/config"),
-                   ap("src/drivers"), ap("src/kernel"),
+                   ap("src/hal"), ap("src/drivers"), ap("src/kernel"),
                    ap("src/platforms"), ap("src/platforms/pc"),
                    ap("src/platforms/stm32"),
                    ap("src/platforms/stm32/bootloader") }
@@ -222,7 +222,7 @@ do
     if is_plat("cross") then
         incs[#incs + 1] = ap("src/platforms/stm32" .. family)
     end
-    -- src/<group>/<module>：所有叶子目录（含 hal/api）都进搜索路径；common / kernel / app / command / config 为一级模块，单独加入
+    -- src/<group>/<module>：所有叶子目录都进搜索路径；common / kernel / app / command / config / hal 为一级模块，单独加入
     -- 平台层子目录单独管理（系列目录互斥），器件子目录由驱动按 "器件/头文件" 引用，均跳过
     for _, d in ipairs(os.dirs("src/*/*")) do
         if not d:find("^src/platforms/") and not d:find("^src/drivers/") then

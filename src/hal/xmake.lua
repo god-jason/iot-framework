@@ -1,9 +1,5 @@
 -- src/hal/xmake.lua - 硬件抽象接口分组
--- 子模块：api（hal_*.h，仅头文件，无独立目标）
 --
--- 具体实现在 src/platforms/<plat> 下；本文件只负责向下引入。
-for _, dir in ipairs(os.dirs(path.join(os.scriptdir(), "*"))) do
-    if os.isfile(path.join(dir, "xmake.lua")) then
-        includes(dir)
-    end
-end
+-- 31 个 hal_*.h 平铺在本目录（仅头文件，不定义 target）；
+-- 搜索路径由根脚本按一级模块加入（见根 xmake.lua 的 ROS_INCLUDEDIRS）。
+-- 具体实现在 src/platforms/<plat> 下。
