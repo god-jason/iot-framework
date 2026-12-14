@@ -68,8 +68,8 @@ static void app_fan_init(void)
 #define STEPPER_STEP_PIN   HAL_PIN(0, 4)    /* PA4: STEP 脉冲 */
 #define STEPPER_DIR_PIN    HAL_PIN(0, 5)    /* PA5: DIR 方向 */
 
-/* PB12：蜂鸣器（低电平鸣叫） */
-#define APP_BUZZER_PIN          HAL_PIN(1, 12)
+/* PC7：蜂鸣器（低电平鸣叫） */
+#define APP_BUZZER_PIN          HAL_PIN(2, 7)
 #define APP_BUZZER_ACTIVE       0U          /* 0 = 低电平鸣叫 */
 #define APP_BUZZER_ON_MS        1000U       /* 鸣叫时长 */
 #define APP_BUZZER_OFF_MS       10000U      /* 停止时长 */
@@ -174,12 +174,16 @@ static void blink_entry(void *arg)
 }
 
 /* ==========================================================================
- * 蜂鸣器（PB12）：开机后"响 1s / 停 10s"循环
+ * 蜂鸣器（PC7）：开机后"响 1s / 停 10s"循环
  * ========================================================================== */
+
+/* 蜂鸣器任务要打日志（LOG_INFO → printf → stream_vprintf），
+ * 不能沿用 256B 的心跳栈，否则会越界踩坏相邻的 UART 句柄。 */
+#define APP_BUZZER_STACK_SIZE   512U
 
 static buzzer_t   s_buzzer;
 static ros_task_t s_buzzer_task;
-static uint8_t    s_buzzer_stack[BOARD_BLINK_STACK_SIZE];
+static uint8_t    s_buzzer_stack[APP_BUZZER_STACK_SIZE];
 
 static void buzzer_entry(void *arg)
 {

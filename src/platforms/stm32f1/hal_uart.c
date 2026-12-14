@@ -460,6 +460,11 @@ int hal_uart_transmit(hal_uart_t *handle, const uint8_t *data,
     if (length == 0U) {
         return HAL_OK;
     }
+    /* 上一次发送超时会把状态留在 ERROR；这里允许自恢复，
+     * 否则一次偶发超时（如被高优先级任务长时间抢占）会让控制台永久静默。 */
+    if (handle->base.state == HAL_STATE_ERROR) {
+        handle->base.state = HAL_STATE_READY;
+    }
     if (handle->base.state != HAL_STATE_READY &&
         handle->base.state != HAL_STATE_BUSY_TX) {
         return HAL_NOT_READY;

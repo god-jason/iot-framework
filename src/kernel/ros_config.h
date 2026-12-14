@@ -89,9 +89,12 @@
 #define ROS_STACK_GUARD_SIZE 32U
 #endif
 
-/* 扣除守护区后可用栈不小于该值才启用守护，否则保持原栈不变（仅魔数校验） */
+/*
+ * 扣除守护区后可用栈不小于该值才启用 MPU 守护，否则保持原栈不变（仅魔数校验）。
+ * 取 256B：更小的栈本身就紧张，不宜再为守护区牺牲 32B 可用空间。
+ */
 #ifndef ROS_STACK_MIN_SIZE
-#define ROS_STACK_MIN_SIZE 128U
+#define ROS_STACK_MIN_SIZE 256U
 #endif
 
 /* 互斥量优先级继承（含阻塞链递归传播） */

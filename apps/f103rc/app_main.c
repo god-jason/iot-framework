@@ -3,7 +3,7 @@
  *
  * 由板级 main 创建为 app 任务，依次完成：
  *   1. 内存池 -> banner / version
- *   2. UART1(9600，日志) / UART2(115200，ML307) -> 板级设备（蜂鸣器）
+ *   2. UART1(115200，日志) / UART2(115200，ML307) -> 板级设备（蜂鸣器）
  *   3. 命令注册（cfg / gpio / 执行器，本文件集中登记）
  *   4. 配置（KV）-> Modbus RTU 从站（modbus_server_default）+ 协议注册
  *   5. 网关：gateway_start()（加载 link/device/model 并周期采集）
@@ -121,8 +121,8 @@ void app_main(void *arg)
 
     (void)libc_mem_init(s_mem_pool, sizeof(s_mem_pool));
 
-    app_uart_init();                    /* UART1 9600 / UART2 115200 */
-    app_device_buzzer_init();           /* PB12 蜂鸣器 */
+    app_uart_init();                    /* UART1 115200 / UART2 115200 */
+    app_device_buzzer_init();           /* PC7 蜂鸣器 */
 
     banner_print();
     version_print();

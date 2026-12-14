@@ -401,6 +401,16 @@ void ros_sched(void)
     }
 
     ros_port_critical_enter();
+    /*
+     * 与中断抢占路径（ros_sched_from_isr）保持一致：任务上下文的“重新调度”
+     * 不能把调用者丢掉。调用者此刻仍是 RUNNING 且不在就绪表上，
+     * 先放回同优先级队尾（同时实现同优先级轮转），再由调度器选下一个任务；
+     * 否则它既不在就绪表也不再运行，会被永久挂在 RUNNING 状态。
+     */
+    if (ros_current_task != NULL && ros_current_task != ros_idle_task &&
+        ros_current_task->state == ROS_TASK_RUNNING) {
+        ros_make_ready(ros_current_task);
+    }
     next = ros_sched_pick();
     ros_port_critical_exit();
 
