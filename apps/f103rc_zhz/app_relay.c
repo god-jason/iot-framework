@@ -1,7 +1,7 @@
 /*
  * app_relay.c - 5 路继电器输出
  *
- * 只做 GPIO 输出，业务判定（风扇/跳闸/报警/故障/门锁）由 app_gui 负责。
+ * 只做 GPIO 输出，业务判定（风扇/跳闸/报警/故障/开门）由 app_gui 负责。
  * 引脚见 app_relay.h；换成低电平吸合的模块时把 RELAY_ON_LEVEL 改成 HAL_GPIO_LOW。
  */
 
@@ -16,15 +16,15 @@
 
 /* 顺序必须与 app_relay_e 一致 */
 static const uint16_t s_relay_pins[APP_RELAY_COUNT] = {
-    HAL_PIN(2, 6),      /* PC6  风扇 */
-    HAL_PIN(1, 15),     /* PB15 跳闸 */
-    HAL_PIN(1, 13),     /* PB13 过温报警 */
-    HAL_PIN(1, 14),     /* PB14 故障 */
-    HAL_PIN(1, 12),     /* PB12 门锁 */
+    HAL_PIN(2, 7),      /* PC7  风扇 */
+    HAL_PIN(2, 6),      /* PC6  故障跳闸 */
+    HAL_PIN(1, 15),     /* PB15 高温跳闸 */
+    HAL_PIN(1, 14),     /* PB14 超温报警 */
+    HAL_PIN(1, 13),     /* PB13 开门跳闸 */
 };
 
 static const char *const s_relay_name[APP_RELAY_COUNT] = {
-    "fan", "trip", "over-temp", "fault", "door"
+    "fan", "fault-trip", "over-trip", "over-alarm", "door-trip"
 };
 
 static bool s_relay_on[APP_RELAY_COUNT];

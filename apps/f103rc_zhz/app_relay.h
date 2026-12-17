@@ -4,11 +4,11 @@
 /*
  * app_relay.h - 5 路继电器输出（纯硬件层，不含业务判断）
  *
- *   PC6  风扇
- *   PB15 跳闸
- *   PB13 过温报警
- *   PB14 故障
- *   PB12 门锁
+ *   PC7  风扇
+ *   PC6  故障跳闸
+ *   PB15 高温跳闸
+ *   PB14 超温报警
+ *   PB13 开门跳闸
  *
  * 有效电平由 RELAY_ON_LEVEL 宏决定，默认高电平吸合。
  */
@@ -20,11 +20,11 @@ extern "C" {
 #endif
 
 typedef enum {
-    APP_RELAY_FAN = 0,      /* 风扇 */
-    APP_RELAY_TRIP,         /* 跳闸 */
-    APP_RELAY_OVER_TEMP,    /* 过温报警 */
-    APP_RELAY_FAULT,        /* 故障 */
-    APP_RELAY_DOOR,         /* 门锁 */
+    APP_RELAY_FAN = 0,      /* PC7  风扇 */
+    APP_RELAY_FAULT_TRIP,   /* PC6  故障跳闸 */
+    APP_RELAY_OVER_TRIP,    /* PB15 高温跳闸 */
+    APP_RELAY_OVER_ALARM,   /* PB14 超温报警 */
+    APP_RELAY_DOOR_TRIP,    /* PB13 开门跳闸 */
     APP_RELAY_COUNT
 } app_relay_e;
 

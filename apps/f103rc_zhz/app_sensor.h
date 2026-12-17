@@ -28,7 +28,7 @@ typedef enum {
 /* 初始化 ADC 与引脚，并创建采样任务（100ms 周期） */
 void app_sensor_init(void);
 
-/* 读取最近一次滤波后的温度（0.1℃）与故障位图（1=故障） */
+/* 读取最近一次滤波后的温度（0.1℃）与故障码（0 正常 / 1 开路 / 2 短路） */
 void app_sensor_get(int16_t temp[APP_NTC_COUNT], uint8_t err[APP_NTC_COUNT]);
 
 /* 是否存在任一通道故障 */

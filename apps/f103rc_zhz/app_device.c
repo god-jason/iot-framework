@@ -16,7 +16,7 @@
 #include "ros.h"
 
 /* 引脚 */
-#define DEV_BUZZER_PIN      HAL_PIN(2, 7)   /* PC7 */
+#define DEV_BUZZER_PIN      HAL_PIN(1, 12)  /* PB12 */
 #define DEV_DOOR_IN_PIN     HAL_PIN(0, 15)  /* PA15 */
 
 /* 蜂鸣器有效电平（低电平响的蜂鸣器改成 HAL_GPIO_LOW） */
@@ -135,7 +135,7 @@ void app_device_init(void)
 
     (void)ros_task_create(&s_task, "dev", 2U, dev_entry, NULL,
                           s_stack, sizeof(s_stack));
-    LOG_INFO("dev", "door(PA15) + buzzer(PC7) ready");
+    LOG_INFO("dev", "door(PA15) + buzzer(PB12) ready");
 }
 
 bool app_device_door_open(void)

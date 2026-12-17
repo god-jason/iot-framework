@@ -120,11 +120,13 @@ static void sensor_sample_channel(uint8_t idx, uint32_t full)
 
     t = sensor_code_to_tenths(sum / SENSOR_AVG_TIMES, full);
     if ((t == SENSOR_OPEN) || (t == SENSOR_SHORT)) {
+        uint8_t type = (t == SENSOR_OPEN) ? 1U : 2U;    /* 1 开路 / 2 短路 */
+
         if (s_err_cnt[idx] < SENSOR_ERR_LATCH) {
             s_err_cnt[idx]++;
         }
         if (s_err_cnt[idx] >= SENSOR_ERR_LATCH) {
-            s_err[idx] = 1U;
+            s_err[idx] = type;
         }
         return;                     /* 保留上一次有效温度 */
     }

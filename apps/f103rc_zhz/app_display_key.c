@@ -69,6 +69,7 @@ static void dk_entry(void *arg)
     uint8_t last[TM1668_KEY_BYTES] = { 0U };
     uint8_t same = 0U;
     uint8_t i;
+    uint8_t held_log = 0U;
 
     (void)arg;
 
@@ -89,6 +90,23 @@ static void dk_entry(void *arg)
 
             memcpy(s_raw, keys, sizeof(s_raw));
             app_state()->key = (uint16_t)pressed;
+
+            /* 稳定变化时打印原始字节，便于核对键位矩阵 */
+            if (same == DK_DEBOUNCE) {
+                LOG_INFO("key", "raw=%02X %02X %02X %02X %02X -> %u",
+                         keys[0], keys[1], keys[2], keys[3], keys[4],
+                         (unsigned)pressed);
+            }
+
+            /* 有键按住时每秒再报一次，便于不依赖时序观察 */
+            if ((held_log % 50U) == 0U) {
+                if ((keys[0] | keys[1] | keys[2] | keys[3] | keys[4]) != 0U) {
+                    LOG_INFO("key", "held %02X %02X %02X %02X %02X -> %u",
+                             keys[0], keys[1], keys[2], keys[3], keys[4],
+                             (unsigned)pressed);
+                }
+            }
+            held_log++;
 
             for (i = 1U; i <= 4U; i++) {
                 uint8_t down = (pressed == (app_key_e)i) ? 1U : 0U;
@@ -112,6 +130,41 @@ static void dk_entry(void *arg)
     }
 }
 
+/* 开机显示自检：全亮 1s，然后逐个字节点亮（日志同步打印位置号），
+ * 用于核对显存地址与面板物理位/数码管的对应关系。 */
+#define DK_SELFTEST_ON      1
+#define DK_SELFTEST_STEP_MS 800U
+
+static void dk_selftest(void)
+{
+#if DK_SELFTEST_ON
+    uint8_t pos;
+
+    memset(s_ram, 0xFF, sizeof(s_ram));
+    (void)tm1668_show(&s_dev);
+    LOG_INFO("disp", "selftest all-on");
+    ros_sleep_ms(1000U);
+
+    for (pos = 0U; pos < TM1668_RAM_SIZE; pos++) {
+        memset(s_ram, 0x00, sizeof(s_ram));
+        s_ram[pos] = 0xFFU;
+        (void)tm1668_show(&s_dev);
+        LOG_INFO("disp", "selftest pos=%u", (unsigned)pos);
+        ros_sleep_ms(DK_SELFTEST_STEP_MS);
+    }
+
+    /* 全字节点亮：14 个显存字节全部 0xFF，面板上存在的段都应亮起 */
+    memset(s_ram, 0xFF, sizeof(s_ram));
+    (void)tm1668_show(&s_dev);
+    LOG_INFO("disp", "selftest all-digits");
+    ros_sleep_ms(2000U);
+
+    memset(s_ram, 0x00, sizeof(s_ram));
+    (void)tm1668_show(&s_dev);
+    LOG_INFO("disp", "selftest done");
+#endif
+}
+
 void app_display_key_init(void)
 {
     tm1668_config_t cfg;
@@ -127,6 +180,8 @@ void app_display_key_init(void)
         LOG_ERROR("disp", "tm1668 init failed");
         return;
     }
+
+    dk_selftest();
 
     (void)ros_task_create(&s_task, "key", 3U, dk_entry, NULL,
                           s_stack, sizeof(s_stack));

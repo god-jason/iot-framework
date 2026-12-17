@@ -1,13 +1,20 @@
 /*
- * app_gui.c - 温控状态机、风扇/报警/跳闸逻辑、显示与菜单
+ * app_gui.c - 温控逻辑、参数菜单、显示与测试页
  *
- * 显示布局（TM1668 显存）：
- *   ram[0]  指示灯字节（APP_LED_*）
- *   ram[2]  相位/菜单字符位（A / b / C / H / P）
- *   ram[4]  个位（显示 0.1℃ 时在此位带小数点）
- *   ram[6]  十位
- *   ram[8]  百位（负数时显示负号）
- *   ram[10] 横线
+ * 菜单结构（移植自 lhz-stm8）：
+ *   P00 显示页（SET 退出）
+ *   P01 断电记忆查看（H/A/b/C，ADD 切换）
+ *   P02 风机周期 Fd（停机分钟）
+ *   P03 报警阈值 C1~C4（C1 风扇停、C2 风扇启、C3 超温报警、C4 高温跳闸）
+ *   P04 温度校准 A/b/C/H
+ *   P05 模拟温度（使能后用模拟值参与控制与保护）
+ *   P06 保留
+ *   P07 通讯参数 dr（地址）/ Pc（校验）/ bd（波特率）
+ * 任意菜单页 30 秒无按键自动保存退出；阈值调整带顺序约束。
+ *
+ * 显示布局（TM1668 14 字节显存）：
+ *   ram[0] 指示灯、ram[2] 相位/标识字符、ram[4] 个位(带小数点)、
+ *   ram[6] 十位、ram[8] 百位、ram[10] 横线
  */
 
 #include "app_gui.h"
@@ -17,26 +24,27 @@
 #include "app_display_key.h"
 #include "app_relay.h"
 #include "app_sensor.h"
+#include "app_uart.h"
 
 #include "common.h"
 #include "log.h"
 #include "ros.h"
 
-/* 任务周期 */
+/* 任务与超时 */
 #define GUI_PERIOD_MS       100U
 #define GUI_STACK_SIZE      1024U
+#define GUI_CYCLE_MS        2000U       /* 正常页 A/b/C/H 轮换 */
+#define GUI_MENU_IDLE_MS    30000U      /* 菜单无按键超时 */
+#define GUI_TEST_IDLE_MS    30000U      /* 测试页无按键超时 */
+#define GUI_HYST            5           /* 阈值回差 0.5℃ */
+#define GUI_COMBO_MS        6000U       /* SET+DEC 长按进测试页 */
+#define GUI_SILENCE_MS      2000U       /* 长按 DEC 消音 */
+#define GUI_TEST_STEP_MS    500U        /* 测试页显示刷新 */
 
-/* 正常显示轮换：每 2 秒换一相 */
-#define GUI_CYCLE_MS        2000U
-
-/* 阈值回差 0.5℃ */
-#define GUI_HYST            5
-
-/* 长按门限 */
-#define GUI_LONG_MS         2000U
-
-/* 测试模式每个输出的时长 */
-#define GUI_TEST_STEP_MS    1000U
+/* 断电记忆 / 最高温记录 */
+#define GUI_RECORD_MS       1000U
+#define GUI_RECORD_DIFF     2           /* 0.2℃ 变化即记录 */
+#define GUI_SAVE_MS         60000U      /* 至少 60s 落盘一次 */
 
 /* 七段码补充字符 */
 #define SEG_P               0xBCU
@@ -45,6 +53,7 @@
 #define SEG_C               0xD8U
 #define SEG_H               0xADU
 #define SEG_d               0xE5U
+#define SEG_F               0x9CU
 #define SEG_E               0xDCU
 #define SEG_r               0x84U
 #define SEG_t               0xCCU
@@ -53,24 +62,57 @@
 #define SEG_DASH            0x04U
 #define SEG_DP              0x02U
 
+/* 页面/菜单编号（也写到状态寄存器 menu 字段） */
+#define GUI_MENU_BASE       100U
+#define GUI_MEM_BASE        200U
+#define GUI_FAN_PAGE        300U
+#define GUI_ALARM_BASE      310U
+#define GUI_CAL_BASE        320U
+#define GUI_SIM_PAGE        330U
+#define GUI_COMM_BASE       340U
+#define GUI_TEST_PAGE       400U
+
+typedef enum {
+    GUI_ST_NORMAL = 0,
+    GUI_ST_MENU,
+    GUI_ST_MEM,
+    GUI_ST_FAN_SET,
+    GUI_ST_ALARM_EDIT,
+    GUI_ST_CAL_EDIT,
+    GUI_ST_SIM_EDIT,
+    GUI_ST_COMM_EDIT,
+    GUI_ST_TEST
+} gui_state_e;
+
 static ros_task_t s_task;
 static uint8_t    s_stack[GUI_STACK_SIZE];
 
-/* 显示/菜单状态 */
-static uint8_t  s_disp_phase;       /* 0..3 = A/B/C/H */
-static uint32_t s_disp_ms;
-static uint8_t  s_menu_idx;         /* 0 = 不在菜单；1..N = 第 N 个参数 */
-static uint8_t  s_test;             /* 非 0 = 测试模式 */
-static uint32_t s_test_ms;
-static uint8_t  s_long_done;        /* 位图：已处理过的长按 */
+static gui_state_e s_gui;
+static uint8_t  s_menu;         /* 0..7 = P00..P07 */
+static uint8_t  s_sub;          /* 子项：C1..C4 / A..H / dr,pc,bd / 记忆项 */
+static uint32_t s_idle_ms;
 
-/* 温控中间状态 */
+static uint8_t  s_disp_phase;
+static uint32_t s_disp_ms;
+static bool     s_max_disp;     /* 正常页显示历史最高温 */
+static uint32_t s_test_ms;
+
+/* 报警/消音 */
+static bool     s_mute;
+static bool     s_alarm_prev;
+
+/* 风扇 */
 static bool     s_fan_req;
 static uint32_t s_fan_cycle_ms;
+static uint32_t s_min_ms;
+
+/* 记忆与落盘 */
+static uint32_t s_record_ms;
+static uint32_t s_save_ms;
+static bool     s_dirty;
 
 /* ============================== 显示工具 ============================== */
 
-/* 3 位数字位显示 0.1℃ 单位的数值（如 250 -> 25.0） */
 static void gui_show_tenths(uint16_t tenths)
 {
     app_display_key_put(4U, app_seg_digits[tenths % 10U]);
@@ -79,7 +121,6 @@ static void gui_show_tenths(uint16_t tenths)
                              ? app_seg_digits[(tenths / 100U) % 10U] : SEG_BLANK);
 }
 
-/* 3 位整数显示（不带小数点） */
 static void gui_show_int(uint16_t value)
 {
     uint8_t ones = (uint8_t)(value % 10U);
@@ -91,16 +132,14 @@ static void gui_show_int(uint16_t value)
     app_display_key_put(8U, (hund != 0U) ? app_seg_digits[hund] : SEG_BLANK);
 }
 
-/* 温度显示：<100℃ 用 0.1℃（xx.x），否则取整显示（xxx） */
+/* 温度：<100℃ 用 xx.x，否则取整 xxx；负数百位显示负号 */
 static void gui_show_temp(int16_t temp)
 {
     uint16_t v;
 
     if (temp < 0) {
-        app_display_key_put(8U, SEG_DASH);
         v = (uint16_t)(-temp);
-        app_display_key_put(6U, 0U);
-        app_display_key_put(4U, 0U);
+        app_display_key_put(8U, SEG_DASH);
         if (v >= 1000U) {
             app_display_key_put(6U, app_seg_digits[(v / 10U) % 10U]);
             app_display_key_put(4U, app_seg_digits[(v / 100U) % 10U]);
@@ -110,7 +149,6 @@ static void gui_show_temp(int16_t temp)
         }
         return;
     }
-
     if (temp >= 1000) {
         gui_show_int((uint16_t)temp / 10U);
     } else {
@@ -118,7 +156,6 @@ static void gui_show_temp(int16_t temp)
     }
 }
 
-/* 指示灯字节 */
 static void gui_show_leds(const app_state_t *st)
 {
     uint8_t led = 0U;
@@ -138,11 +175,28 @@ static void gui_show_leds(const app_state_t *st)
     if ((st->flag & APP_ST_FAN) != 0U) {
         led |= APP_LED_FAN;
     }
+    if (s_max_disp) {
+        led |= APP_LED_MAX_TEMP;
+    }
     app_display_key_put(0U, led);
     app_display_key_put(10U, SEG_DASH);
 }
 
-/* ============================== 温控逻辑 ============================== */
+/* ============================== 状态同步 ============================== */
+
+static void gui_set_page(uint16_t page)
+{
+    app_state()->menu = page;
+}
+
+static void gui_enter(gui_state_e st, uint8_t sub)
+{
+    s_gui = st;
+    s_sub = sub;
+    s_idle_ms = 0U;
+}
+
+/* ============================== 控制逻辑 ============================== */
 
 static int16_t gui_max_phase(const int16_t *t)
 {
@@ -157,7 +211,19 @@ static int16_t gui_max_phase(const int16_t *t)
     return m;
 }
 
-/* 每 100ms：采集 -> 判定 -> 输出 */
+/* 风扇周期：自动模式下运行 1 分钟、停机 Fd 分钟循环 */
+static bool gui_fan_cycle_allow(uint16_t off_min)
+{
+    uint32_t on_ms = 60000UL;
+    uint32_t off_ms = (uint32_t)off_min * 60000UL;
+
+    s_fan_cycle_ms += GUI_PERIOD_MS;
+    if (s_fan_cycle_ms >= (on_ms + off_ms)) {
+        s_fan_cycle_ms = 0U;
+    }
+    return (s_fan_cycle_ms < on_ms);
+}
+
 static void gui_control(void)
 {
     app_cfg_t *cfg = app_cfg();
@@ -169,12 +235,21 @@ static void gui_control(void)
     bool alarm = false;
     bool trip = false;
     bool door;
+    bool sim = (cfg->sim_enable != 0U);
 
     app_sensor_get(t, err);
     for (i = 0U; i < (uint8_t)APP_NTC_COUNT; i++) {
         if (err[i] != 0U) {
             ntc_err |= (uint8_t)(1U << i);
         }
+    }
+
+    if (sim) {
+        /* 模拟温度：四相统一用模拟值，屏蔽探头故障判定 */
+        for (i = 0U; i < (uint8_t)APP_NTC_COUNT; i++) {
+            t[i] = cfg->sim_temp;
+        }
+        ntc_err = 0U;
     }
 
     st->temp_a = t[APP_NTC_A];
@@ -191,7 +266,7 @@ static void gui_control(void)
     } else {
         st->flag &= (uint16_t)~APP_ST_DOOR;
     }
-    app_relay_set(APP_RELAY_DOOR, door);
+    app_relay_set(APP_RELAY_DOOR_TRIP, door);
 
     /* ---------- 风扇 ---------- */
     if (cfg->manual_fan == 1U) {
@@ -210,20 +285,17 @@ static void gui_control(void)
         if (st->max_t <= cfg->fan_stop_t) {
             need = false;
         }
-
-        /* 循环停：需要散热时，运行 fan_cycle_min 分钟再停同样时长 */
-        if (cfg->fan_cycle_min > 0U) {
-            uint32_t half = (uint32_t)cfg->fan_cycle_min * 60000UL;
-
-            s_fan_cycle_ms += GUI_PERIOD_MS;
-            if (s_fan_cycle_ms >= (half * 2U)) {
-                s_fan_cycle_ms = 0U;
-            }
-            need = need && (s_fan_cycle_ms < half);
+        if ((cfg->fan_off_min > 0U) && need) {
+            need = gui_fan_cycle_allow(cfg->fan_off_min);
         } else {
             s_fan_cycle_ms = 0U;
         }
         s_fan_req = need;
+    }
+    /* Modbus 强制开风扇优先 */
+    if (app_ctrl_manual_fan_on()) {
+        s_fan_req = true;
+        st->flag |= APP_ST_MANUAL_FAN;
     }
     app_relay_set(APP_RELAY_FAN, s_fan_req);
     st->fan_run = s_fan_req ? 1U : 0U;
@@ -233,7 +305,7 @@ static void gui_control(void)
         st->flag &= (uint16_t)~APP_ST_FAN;
     }
 
-    /* ---------- 过温报警 / 跳闸（带回差） ---------- */
+    /* ---------- 过温报警 / 跳闸 ---------- */
     if (ntc_err == 0U) {
         if (st->max_t >= (int16_t)(cfg->alarm_t + GUI_HYST)) {
             alarm = true;
@@ -252,8 +324,11 @@ static void gui_control(void)
         }
     }
 
-    /* 开门跳闸（可配置使能） */
+    /* 开门跳闸 / Modbus 远程跳闸 */
     if ((cfg->door_enable != 0U) && door) {
+        trip = true;
+    }
+    if (app_ctrl_remote_trip()) {
         trip = true;
     }
 
@@ -262,14 +337,14 @@ static void gui_control(void)
     } else {
         st->flag &= (uint16_t)~APP_ST_ALARM;
     }
-    app_relay_set(APP_RELAY_OVER_TEMP, alarm);
+    app_relay_set(APP_RELAY_OVER_ALARM, alarm);
 
     if (trip) {
         st->flag |= APP_ST_TRIP;
     } else {
         st->flag &= (uint16_t)~APP_ST_TRIP;
     }
-    app_relay_set(APP_RELAY_TRIP, trip);
+    app_relay_set(APP_RELAY_OVER_TRIP, trip);
 
     /* ---------- 故障：NTC 异常 ---------- */
     {
@@ -280,134 +355,490 @@ static void gui_control(void)
         } else {
             st->flag &= (uint16_t)~APP_ST_FAULT;
         }
-        app_relay_set(APP_RELAY_FAULT, fault);
+        app_relay_set(APP_RELAY_FAULT_TRIP, fault | trip);
     }
 
-    /* ---------- 蜂鸣器：报警/跳闸/故障常鸣 ---------- */
+    /* ---------- 蜂鸣器与手动消音 ---------- */
     {
-        bool beep = alarm || trip || (ntc_err != 0U);
+        bool loud = alarm || trip || (ntc_err != 0U);
 
-        if (beep) {
+        /* 新的报警沿自动解除消音；报警全部消失也解除 */
+        if (loud && !s_alarm_prev) {
+            s_mute = false;
+            app_ctrl_clear_mute();
+        }
+        if (!loud) {
+            s_mute = false;
+            app_ctrl_clear_mute();
+        }
+        if (app_ctrl_buzzer_mute()) {
+            s_mute = true;
+        }
+        s_alarm_prev = loud;
+
+        if (s_mute) {
+            st->flag |= APP_ST_MUTE;
+        } else {
+            st->flag &= (uint16_t)~APP_ST_MUTE;
+        }
+        if (loud && !s_mute) {
             st->flag |= APP_ST_BUZZER;
         } else {
             st->flag &= (uint16_t)~APP_ST_BUZZER;
         }
-        app_device_set_alarm(beep);
+        app_device_set_alarm(loud && !s_mute);
     }
 }
 
-/* ============================== 测试模式 ============================== */
-
-/* 依次驱动 5 路继电器与蜂鸣器，验证输出通路 */
-static void gui_test_step(void)
+/* 每秒：断电记忆 + 历史最高温 */
+static void gui_record(void)
 {
-    uint8_t step;
+    app_cfg_t *cfg = app_cfg();
+    app_state_t *st = app_state();
+    bool changed = false;
 
-    s_test_ms += GUI_PERIOD_MS;
-    step = (uint8_t)((s_test_ms / GUI_TEST_STEP_MS) % 6U);
+    s_record_ms += GUI_PERIOD_MS;
+    if (s_record_ms < GUI_RECORD_MS) {
+        return;
+    }
+    s_record_ms = 0U;
 
-    app_relay_set(APP_RELAY_FAN, step == 0U);
-    app_relay_set(APP_RELAY_TRIP, step == 1U);
-    app_relay_set(APP_RELAY_OVER_TEMP, step == 2U);
-    app_relay_set(APP_RELAY_FAULT, step == 3U);
-    app_relay_set(APP_RELAY_DOOR, step == 4U);
-    app_device_set_alarm(step == 5U);
+    if ((st->ntc_err & 0x01U) == 0U &&
+        ((st->temp_a - cfg->mem_a) >= GUI_RECORD_DIFF ||
+         (cfg->mem_a - st->temp_a) >= GUI_RECORD_DIFF)) {
+        cfg->mem_a = st->temp_a;
+        changed = true;
+    }
+    if ((st->ntc_err & 0x02U) == 0U &&
+        ((st->temp_b - cfg->mem_b) >= GUI_RECORD_DIFF ||
+         (cfg->mem_b - st->temp_b) >= GUI_RECORD_DIFF)) {
+        cfg->mem_b = st->temp_b;
+        changed = true;
+    }
+    if ((st->ntc_err & 0x04U) == 0U &&
+        ((st->temp_c - cfg->mem_c) >= GUI_RECORD_DIFF ||
+         (cfg->mem_c - st->temp_c) >= GUI_RECORD_DIFF)) {
+        cfg->mem_c = st->temp_c;
+        changed = true;
+    }
+    if ((st->ntc_err & 0x08U) == 0U &&
+        ((st->temp_h - cfg->mem_h) >= GUI_RECORD_DIFF ||
+         (cfg->mem_h - st->temp_h) >= GUI_RECORD_DIFF)) {
+        cfg->mem_h = st->temp_h;
+        changed = true;
+    }
+    if (st->max_t > cfg->max_temp) {
+        cfg->max_temp = st->max_t;
+        changed = true;
+    }
+    if (changed) {
+        s_dirty = true;
+    }
 
-    app_display_key_clear();
-    app_display_key_put(2U, SEG_t);
-    app_display_key_put(4U, app_seg_digits[step]);
-    app_display_key_put(6U, SEG_S);
-    app_display_key_put(8U, SEG_t);
-    app_display_key_flush();
+    /* 风扇累计计时（分钟级） */
+    s_min_ms += GUI_RECORD_MS;
+    if (s_min_ms >= 60000U) {
+        s_min_ms = 0U;
+        if (s_fan_req) {
+            if (st->fan_on_min < 65535U) {
+                st->fan_on_min++;
+            }
+        } else if (st->fan_off_min < 65535U) {
+            st->fan_off_min++;
+        }
+    }
+
+    /* 限制落盘频率 */
+    s_save_ms += GUI_RECORD_MS;
+    if (s_dirty && (s_save_ms >= GUI_SAVE_MS)) {
+        s_save_ms = 0U;
+        s_dirty = false;
+        (void)app_cfg_save();
+    }
 }
 
 /* ============================== 菜单 ============================== */
 
-/* 菜单项名称（与 APP_CFG_FIELDS 顺序一致） */
-static const char *const s_menu_name[] = {
-    "P00 fan start", "P01 fan stop", "P02 alarm", "P03 trip",
-    "P04 cal A", "P05 cal B", "P06 cal C", "P07 cal H",
-    "P08 fan cycle", "P09 manual fan", "P10 door trip", "P11 addr"
+static const char *const s_menu_name[8] = {
+    "P00 display", "P01 memory", "P02 fan cycle", "P03 alarm",
+    "P04 calib", "P05 sim", "P06 reserved", "P07 comm"
 };
 
-/* 菜单标识字符（3 位数字位的最左位显示） */
-static const uint8_t s_menu_char[] = {
-    SEG_P, SEG_P, SEG_P, SEG_P, SEG_A, SEG_b, SEG_C, SEG_H,
-    SEG_t, SEG_S, SEG_d, SEG_A
-};
+static const uint8_t s_cal_char[4] = { SEG_A, SEG_b, SEG_C, SEG_H };
+static const uint8_t s_comm_char[3] = { SEG_d, SEG_P, SEG_b };
 
-static void gui_menu_show(void)
+/* 取第 index 个配置字段（0 基），用于菜单读写 */
+static uint16_t gui_cfg_get(uint32_t index)
 {
-    uint16_t *words = (uint16_t *)app_cfg();
-    uint32_t item = (uint32_t)s_menu_idx - 1U;
+    const uint16_t *w = (const uint16_t *)app_cfg();
 
+    return (index < app_cfg_field_count()) ? w[index] : 0U;
+}
+
+static void gui_cfg_set(uint32_t index, int32_t value)
+{
+    uint16_t *w = (uint16_t *)app_cfg();
+
+    if (value < 0) {
+        value = 0;
+    }
+    if (value > 65535) {
+        value = 65535;
+    }
+    if (index < app_cfg_field_count()) {
+        w[index] = (uint16_t)value;
+    }
+}
+
+/* 配置字段下标 */
+#define IDX_FAN_START   0U
+#define IDX_FAN_STOP    1U
+#define IDX_ALARM       2U
+#define IDX_TRIP        3U
+#define IDX_CAL_A       4U
+#define IDX_FAN_OFF     8U
+#define IDX_SLAVE       11U
+#define IDX_PARITY      12U
+#define IDX_BAUD        13U
+#define IDX_MEM_A       14U
+#define IDX_MEM_B       15U
+#define IDX_MEM_C       16U
+#define IDX_MEM_H       17U
+#define IDX_MAX_TEMP    18U
+#define IDX_SIM_TEMP    19U
+#define IDX_SIM_EN      20U
+
+/* 报警阈值项：C1..C4 对应的字段与最小值约束 */
+static const uint8_t s_alarm_idx[4] = { IDX_FAN_STOP, IDX_FAN_START, IDX_ALARM, IDX_TRIP };
+
+/* 步进 0.5℃（5 个 0.1 单位），带顺序约束 */
+static void gui_alarm_adjust(int8_t dir)
+{
+    int32_t v = (int32_t)(int16_t)gui_cfg_get(s_alarm_idx[s_sub]);
+    int32_t lo = (s_sub == 0U) ? -400
+                 : (int32_t)(int16_t)gui_cfg_get(s_alarm_idx[s_sub - 1U]);
+    int32_t hi = (s_sub == 3U) ? 2000
+                 : (int32_t)(int16_t)gui_cfg_get(s_alarm_idx[s_sub + 1U]);
+
+    v += (int32_t)dir * 5;
+    if (v < lo) {
+        v = lo;
+    }
+    if (v > hi) {
+        v = hi;
+    }
+    if (v < -400) {
+        v = -400;
+    }
+    if (v > 2000) {
+        v = 2000;
+    }
+    gui_cfg_set(s_alarm_idx[s_sub], v);
+}
+
+static void gui_menu_draw(void)
+{
     app_display_key_clear();
     gui_show_leds(app_state());
-    app_display_key_put(2U, s_menu_char[item]);
-    gui_show_int(words[item]);
+    app_display_key_put(2U, SEG_P);
+    gui_show_int(s_menu);
     app_display_key_flush();
 }
 
-static void gui_menu_adjust(int8_t delta)
+static void gui_mem_draw(void)
 {
-    uint16_t *words = (uint16_t *)app_cfg();
-    uint32_t item = (uint32_t)s_menu_idx - 1U;
-    int32_t v;
+    static const uint8_t chars[4] = { SEG_H, SEG_A, SEG_b, SEG_C };
+    static const uint8_t idxs[4] = { IDX_MEM_H, IDX_MEM_A, IDX_MEM_B, IDX_MEM_C };
 
-    if (item >= app_cfg_field_count()) {
-        return;
-    }
-    /* 温度类字段（前 8 个）步进 1℃ = 10 个 0.1 单位，其余步进 1 */
-    v = (int32_t)words[item];
-    v += (item < 8U) ? ((int32_t)delta * 10) : (int32_t)delta;
-    if (v < 0) {
-        v = 0;
-    }
-    if (v > 65535) {
-        v = 65535;
-    }
-    words[item] = (uint16_t)v;
+    app_display_key_clear();
+    gui_show_leds(app_state());
+    app_display_key_put(2U, chars[s_sub]);
+    gui_show_temp((int16_t)gui_cfg_get(idxs[s_sub]));
+    app_display_key_flush();
 }
 
-static void gui_menu_enter(void)
+static void gui_edit_draw(uint8_t head, int32_t value, bool tenths)
 {
-    s_menu_idx = 1U;
-    app_state()->menu = s_menu_idx;
-    LOG_INFO("gui", "menu %s", s_menu_name[0]);
+    app_display_key_clear();
+    gui_show_leds(app_state());
+    app_display_key_put(2U, head);
+    if (tenths) {
+        gui_show_temp((int16_t)value);
+    } else {
+        gui_show_int((uint16_t)((value < 0) ? 0 : value));
+    }
+    app_display_key_flush();
 }
 
+/* 菜单页显示 */
+static void gui_menu_page_draw(void)
+{
+    switch (s_gui) {
+    case GUI_ST_MENU:
+        gui_menu_draw();
+        break;
+    case GUI_ST_MEM:
+        gui_mem_draw();
+        break;
+    case GUI_ST_FAN_SET:
+        gui_edit_draw(SEG_F, (int32_t)gui_cfg_get(IDX_FAN_OFF), false);
+        break;
+    case GUI_ST_ALARM_EDIT:
+        gui_edit_draw((uint8_t)app_seg_digits[s_sub + 1U],
+                      (int32_t)(int16_t)gui_cfg_get(s_alarm_idx[s_sub]), true);
+        break;
+    case GUI_ST_CAL_EDIT:
+        gui_edit_draw(s_cal_char[s_sub],
+                      (int32_t)(int16_t)gui_cfg_get((uint32_t)IDX_CAL_A + s_sub), true);
+        break;
+    case GUI_ST_SIM_EDIT:
+        gui_edit_draw(SEG_S, (int32_t)(int16_t)gui_cfg_get(IDX_SIM_TEMP), true);
+        break;
+    case GUI_ST_COMM_EDIT:
+        if (s_sub == 0U) {
+            gui_edit_draw(s_comm_char[0], (int32_t)gui_cfg_get(IDX_SLAVE), false);
+        } else if (s_sub == 1U) {
+            gui_edit_draw(s_comm_char[1], (int32_t)gui_cfg_get(IDX_PARITY), false);
+        } else {
+            gui_edit_draw(s_comm_char[2],
+                          (int32_t)app_uart_baud_at((uint8_t)gui_cfg_get(IDX_BAUD)),
+                          false);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+/* 保存并退出菜单 */
 static void gui_menu_exit(bool save)
 {
     if (save) {
-        (void)app_cfg_save();
-        LOG_INFO("gui", "menu saved");
-    } else {
-        app_cfg_reload();
-        LOG_INFO("gui", "menu cancel");
+        if (app_cfg_check_order() >= 0) {
+            LOG_WARN("gui", "threshold order invalid");
+        } else {
+            (void)app_cfg_save();
+            (void)app_uart_reconfigure(app_uart_baud_at((uint8_t)app_cfg()->baud_idx),
+                                       (uint8_t)app_cfg()->parity);
+            LOG_INFO("gui", "menu saved");
+        }
     }
-    s_menu_idx = 0U;
-    app_state()->menu = 0U;
+    gui_enter(GUI_ST_NORMAL, 0U);
+    gui_set_page(0U);
 }
 
-/* SET：切到下一项，最后一项再按保存退出 */
-static void gui_menu_next(void)
+/* 菜单页按键处理 */
+static void gui_menu_key(app_key_e key)
 {
-    uint32_t n = app_cfg_field_count();
+    switch (s_gui) {
+    case GUI_ST_MENU:
+        if (key == APP_KEY_ADD) {
+            s_menu = (uint8_t)((s_menu + 1U) % 8U);
+            gui_set_page((uint16_t)(GUI_MENU_BASE + s_menu));
+        } else if (key == APP_KEY_DEC) {
+            s_menu = (uint8_t)((s_menu + 7U) % 8U);
+            gui_set_page((uint16_t)(GUI_MENU_BASE + s_menu));
+        } else if (key == APP_KEY_SET) {
+            switch (s_menu) {
+            case 0U:    /* P00：退出 */
+                gui_menu_exit(true);
+                break;
+            case 1U:
+                gui_enter(GUI_ST_MEM, 0U);
+                gui_set_page(GUI_MEM_BASE);
+                break;
+            case 2U:
+                gui_enter(GUI_ST_FAN_SET, 0U);
+                gui_set_page(GUI_FAN_PAGE);
+                break;
+            case 3U:
+                gui_enter(GUI_ST_ALARM_EDIT, 0U);
+                gui_set_page(GUI_ALARM_BASE);
+                break;
+            case 4U:
+                gui_enter(GUI_ST_CAL_EDIT, 0U);
+                gui_set_page(GUI_CAL_BASE);
+                break;
+            case 5U:
+                gui_enter(GUI_ST_SIM_EDIT, 0U);
+                gui_set_page(GUI_SIM_PAGE);
+                break;
+            case 6U:    /* P06 保留 */
+                break;
+            default:
+                gui_enter(GUI_ST_COMM_EDIT, 0U);
+                gui_set_page(GUI_COMM_BASE);
+                break;
+            }
+        }
+        break;
 
-    if ((uint32_t)s_menu_idx >= n) {
-        gui_menu_exit(true);
+    case GUI_ST_MEM:
+        if (key == APP_KEY_ADD) {
+            s_sub = (uint8_t)((s_sub + 1U) % 4U);
+            gui_set_page((uint16_t)(GUI_MEM_BASE + s_sub));
+        } else if (key == APP_KEY_SET || key == APP_KEY_DEC) {
+            gui_enter(GUI_ST_MENU, 0U);
+            gui_set_page((uint16_t)(GUI_MENU_BASE + s_menu));
+        }
+        break;
+
+    case GUI_ST_FAN_SET:
+        if (key == APP_KEY_ADD) {
+            gui_cfg_set(IDX_FAN_OFF, (int32_t)gui_cfg_get(IDX_FAN_OFF) + 1);
+        } else if (key == APP_KEY_DEC) {
+            gui_cfg_set(IDX_FAN_OFF, (int32_t)gui_cfg_get(IDX_FAN_OFF) - 1);
+        } else if (key == APP_KEY_SET) {
+            gui_menu_exit(true);
+        }
+        break;
+
+    case GUI_ST_ALARM_EDIT:
+        if (key == APP_KEY_ADD) {
+            gui_alarm_adjust(+1);
+        } else if (key == APP_KEY_DEC) {
+            gui_alarm_adjust(-1);
+        } else if (key == APP_KEY_SET) {
+            if (s_sub < 3U) {
+                s_sub++;
+                gui_set_page((uint16_t)(GUI_ALARM_BASE + s_sub));
+            } else {
+                gui_menu_exit(true);
+            }
+        }
+        break;
+
+    case GUI_ST_CAL_EDIT:
+        if (key == APP_KEY_ADD) {
+            gui_cfg_set((uint32_t)IDX_CAL_A + s_sub,
+                        (int32_t)(int16_t)gui_cfg_get((uint32_t)IDX_CAL_A + s_sub) + 1);
+        } else if (key == APP_KEY_DEC) {
+            gui_cfg_set((uint32_t)IDX_CAL_A + s_sub,
+                        (int32_t)(int16_t)gui_cfg_get((uint32_t)IDX_CAL_A + s_sub) - 1);
+        } else if (key == APP_KEY_SET) {
+            if (s_sub < 3U) {
+                s_sub++;
+                gui_set_page((uint16_t)(GUI_CAL_BASE + s_sub));
+            } else {
+                gui_menu_exit(true);
+            }
+        }
+        break;
+
+    case GUI_ST_SIM_EDIT:
+        if (key == APP_KEY_ADD) {
+            gui_cfg_set(IDX_SIM_TEMP, (int32_t)(int16_t)gui_cfg_get(IDX_SIM_TEMP) + 10);
+        } else if (key == APP_KEY_DEC) {
+            gui_cfg_set(IDX_SIM_TEMP, (int32_t)(int16_t)gui_cfg_get(IDX_SIM_TEMP) - 10);
+        } else if (key == APP_KEY_SET) {
+            /* SET 切换模拟使能并保存 */
+            gui_cfg_set(IDX_SIM_EN, (gui_cfg_get(IDX_SIM_EN) == 0U) ? 1 : 0);
+            LOG_INFO("gui", "sim %s %d.%dC",
+                     (gui_cfg_get(IDX_SIM_EN) != 0U) ? "on" : "off",
+                     (int)((int16_t)gui_cfg_get(IDX_SIM_TEMP) / 10),
+                     (int)((int16_t)gui_cfg_get(IDX_SIM_TEMP) % 10));
+            gui_menu_exit(true);
+        }
+        break;
+
+    case GUI_ST_COMM_EDIT:
+        if (key == APP_KEY_ADD || key == APP_KEY_DEC) {
+            int32_t d = (key == APP_KEY_ADD) ? 1 : -1;
+
+            if (s_sub == 0U) {
+                int32_t v = (int32_t)gui_cfg_get(IDX_SLAVE) + d;
+
+                if (v < 1) {
+                    v = 1;
+                }
+                if (v > 247) {
+                    v = 247;
+                }
+                gui_cfg_set(IDX_SLAVE, v);
+            } else if (s_sub == 1U) {
+                int32_t v = (int32_t)gui_cfg_get(IDX_PARITY) + d;
+
+                if (v < 0) {
+                    v = 0;
+                }
+                if (v > 2) {
+                    v = 2;
+                }
+                gui_cfg_set(IDX_PARITY, v);
+            } else {
+                int32_t v = (int32_t)gui_cfg_get(IDX_BAUD) + d;
+
+                if (v < 0) {
+                    v = 0;
+                }
+                if (v >= (int32_t)APP_UART_BAUD_COUNT) {
+                    v = (int32_t)APP_UART_BAUD_COUNT - 1;
+                }
+                gui_cfg_set(IDX_BAUD, v);
+            }
+        } else if (key == APP_KEY_SET) {
+            if (s_sub < 2U) {
+                s_sub++;
+                gui_set_page((uint16_t)(GUI_COMM_BASE + s_sub));
+            } else {
+                gui_menu_exit(true);
+            }
+        }
+        break;
+
+    default:
+        break;
+    }
+}
+
+/* ============================== 测试页 ============================== */
+
+static void gui_test_draw(void)
+{
+    s_test_ms += GUI_PERIOD_MS;
+
+    app_display_key_clear();
+    app_display_key_put(2U, SEG_t);
+    app_display_key_put(4U, SEG_S);
+    app_display_key_put(6U, SEG_t);
+    /* 门状态：门开时点亮小数点提示 */
+    app_display_key_put(8U, (app_device_door_open()) ? (uint8_t)(SEG_DP) : SEG_BLANK);
+    app_display_key_flush();
+
+    /* 门联锁：门开时蜂鸣器 + 开门跳闸继电器 */
+    if (app_device_door_open()) {
+        app_device_set_alarm(true);
+        app_relay_set(APP_RELAY_DOOR_TRIP, true);
+    } else {
+        app_device_set_alarm(false);
+        app_relay_set(APP_RELAY_DOOR_TRIP, false);
+    }
+}
+
+static void gui_test_key(app_key_e key)
+{
+    switch (key) {
+    case APP_KEY_SET:
+        app_relay_set(APP_RELAY_FAN, !app_relay_get(APP_RELAY_FAN));
+        break;
+    case APP_KEY_ADD:
+        app_relay_set(APP_RELAY_OVER_ALARM, !app_relay_get(APP_RELAY_OVER_ALARM));
+        break;
+    case APP_KEY_DEC:
+        app_relay_set(APP_RELAY_OVER_TRIP, !app_relay_get(APP_RELAY_OVER_TRIP));
+        break;
+    case APP_KEY_FAN:
+        app_relay_set(APP_RELAY_FAULT_TRIP, !app_relay_get(APP_RELAY_FAULT_TRIP));
+        break;
+    default:
         return;
     }
-    s_menu_idx++;
-    app_state()->menu = s_menu_idx;
-    if ((uint32_t)s_menu_idx <= n) {
-        LOG_INFO("gui", "menu %s", s_menu_name[s_menu_idx - 1U]);
-    }
+    LOG_INFO("gui", "test relay toggled");
 }
 
-/* ============================== 正常显示 ============================== */
+/* ============================== 正常页 ============================== */
 
-static void gui_show_normal(void)
+static void gui_normal_draw(void)
 {
     const app_state_t *st = app_state();
     int16_t temp;
@@ -415,6 +846,13 @@ static void gui_show_normal(void)
 
     app_display_key_clear();
     gui_show_leds(st);
+
+    if (s_max_disp) {
+        app_display_key_put(2U, SEG_BLANK);
+        gui_show_temp(st->max_t);
+        app_display_key_flush();
+        return;
+    }
 
     switch (s_disp_phase) {
     case 0U:
@@ -449,6 +887,25 @@ static void gui_show_normal(void)
     app_display_key_flush();
 }
 
+static void gui_normal_key(app_key_e key)
+{
+    if (key == APP_KEY_SET) {
+        gui_enter(GUI_ST_MENU, 0U);
+        s_menu = 0U;
+        gui_set_page(GUI_MENU_BASE);
+        LOG_INFO("gui", "menu %s", s_menu_name[0]);
+    } else if (key == APP_KEY_ADD) {
+        s_max_disp = !s_max_disp;
+        LOG_INFO("gui", "display %s", s_max_disp ? "max" : "cycle");
+    } else if (key == APP_KEY_FAN) {
+        app_cfg_t *cfg = app_cfg();
+
+        cfg->manual_fan = (uint16_t)((cfg->manual_fan + 1U) % 3U);
+        (void)app_cfg_save();
+        LOG_INFO("gui", "manual fan = %u", (unsigned)cfg->manual_fan);
+    }
+}
+
 /* ============================== 任务 ============================== */
 
 static void gui_entry(void *arg)
@@ -457,83 +914,76 @@ static void gui_entry(void *arg)
 
     for (;;) {
         app_key_e key = app_display_key_get();
+        bool in_menu = (s_gui != GUI_ST_NORMAL) && (s_gui != GUI_ST_TEST);
 
         gui_control();
+        gui_record();
 
-        /* 长按 SET：正常显示时进测试模式 */
-        if (app_display_key_is_down(APP_KEY_SET) &&
-            (app_display_key_hold_ms(APP_KEY_SET) >= GUI_LONG_MS)) {
-            if ((s_long_done & 0x01U) == 0U) {
-                s_long_done |= 0x01U;
-                if ((s_menu_idx == 0U) && (s_test == 0U)) {
-                    s_test = 1U;
-                    s_test_ms = 0U;
-                    LOG_INFO("gui", "enter test mode");
-                }
+        /* 长按 DEC：手动消音 */
+        if (app_display_key_is_down(APP_KEY_DEC) &&
+            (app_display_key_hold_ms(APP_KEY_DEC) >= GUI_SILENCE_MS)) {
+            if (!s_mute) {
+                s_mute = true;
+                LOG_INFO("gui", "buzzer mute");
             }
-        } else {
-            s_long_done &= (uint8_t)~0x01U;
         }
 
-        /* 长按 FAN：正常显示时切换手动风扇 0->1->2->0 */
-        if (app_display_key_is_down(APP_KEY_FAN) &&
-            (app_display_key_hold_ms(APP_KEY_FAN) >= GUI_LONG_MS)) {
-            if ((s_long_done & 0x02U) == 0U) {
-                s_long_done |= 0x02U;
-                if (s_menu_idx == 0U) {
-                    app_cfg_t *cfg = app_cfg();
-
-                    cfg->manual_fan = (uint16_t)((cfg->manual_fan + 1U) % 3U);
-                    (void)app_cfg_save();
-                    LOG_INFO("gui", "manual fan = %u", (unsigned)cfg->manual_fan);
-                }
-            }
-        } else {
-            s_long_done &= (uint8_t)~0x02U;
+        /* SET+DEC 同时按住 6 秒：进入测试页（仅正常页） */
+        if ((s_gui == GUI_ST_NORMAL) &&
+            app_display_key_is_down(APP_KEY_SET) &&
+            app_display_key_is_down(APP_KEY_DEC) &&
+            (app_display_key_hold_ms(APP_KEY_SET) >= GUI_COMBO_MS) &&
+            (app_display_key_hold_ms(APP_KEY_DEC) >= GUI_COMBO_MS)) {
+            gui_enter(GUI_ST_TEST, 0U);
+            gui_set_page(GUI_TEST_PAGE);
+            app_relay_all_off();
+            LOG_INFO("gui", "enter test page");
         }
 
-        /* 短按事件 */
+        /* 按键分发 */
         if (key != APP_KEY_NONE) {
-            if (s_test != 0U) {
-                s_test = 0U;
-                app_device_set_alarm(false);
-                app_relay_all_off();
-                s_fan_req = false;
-                LOG_INFO("gui", "exit test mode");
-            } else if (s_menu_idx == 0U) {
-                if (key == APP_KEY_SET) {
-                    gui_menu_enter();
-                }
+            s_idle_ms = 0U;
+            if (s_gui == GUI_ST_TEST) {
+                gui_test_key(key);
+            } else if (in_menu) {
+                gui_menu_key(key);
             } else {
-                switch (key) {
-                case APP_KEY_SET:
-                    gui_menu_next();
-                    break;
-                case APP_KEY_ADD:
-                    gui_menu_adjust(+1);
-                    break;
-                case APP_KEY_DEC:
-                    gui_menu_adjust(-1);
-                    break;
-                default:
-                    gui_menu_exit(false);
-                    break;
-                }
+                gui_normal_key(key);
             }
+        } else {
+            s_idle_ms += GUI_PERIOD_MS;
+        }
+
+        /* 超时退出 */
+        if (in_menu && (s_idle_ms >= GUI_MENU_IDLE_MS)) {
+            LOG_INFO("gui", "menu timeout");
+            gui_menu_exit(true);
+        }
+        if ((s_gui == GUI_ST_TEST) && (s_idle_ms >= GUI_TEST_IDLE_MS)) {
+            app_relay_all_off();
+            app_device_set_alarm(false);
+            s_fan_req = false;
+            gui_enter(GUI_ST_NORMAL, 0U);
+            gui_set_page(0U);
+            LOG_INFO("gui", "exit test page");
         }
 
         /* 显示 */
-        if (s_test != 0U) {
-            gui_test_step();
-        } else if (s_menu_idx != 0U) {
-            gui_menu_show();
-        } else {
+        switch (s_gui) {
+        case GUI_ST_NORMAL:
             s_disp_ms += GUI_PERIOD_MS;
             if (s_disp_ms >= GUI_CYCLE_MS) {
                 s_disp_ms = 0U;
                 s_disp_phase = (uint8_t)((s_disp_phase + 1U) % 4U);
             }
-            gui_show_normal();
+            gui_normal_draw();
+            break;
+        case GUI_ST_TEST:
+            gui_test_draw();
+            break;
+        default:
+            gui_menu_page_draw();
+            break;
         }
 
         ros_sleep_ms(GUI_PERIOD_MS);
@@ -542,14 +992,22 @@ static void gui_entry(void *arg)
 
 void app_gui_init(void)
 {
+    s_gui = GUI_ST_NORMAL;
+    s_menu = 0U;
+    s_sub = 0U;
+    s_idle_ms = 0U;
     s_disp_phase = 0U;
     s_disp_ms = 0U;
-    s_menu_idx = 0U;
-    s_test = 0U;
+    s_max_disp = false;
     s_test_ms = 0U;
-    s_long_done = 0U;
+    s_mute = false;
+    s_alarm_prev = false;
     s_fan_req = false;
     s_fan_cycle_ms = 0U;
+    s_min_ms = 0U;
+    s_record_ms = 0U;
+    s_save_ms = 0U;
+    s_dirty = false;
 
     (void)ros_task_create(&s_task, "gui", 4U, gui_entry, NULL,
                           s_stack, sizeof(s_stack));
