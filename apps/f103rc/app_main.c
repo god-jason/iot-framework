@@ -122,7 +122,8 @@ void app_main(void *arg)
     (void)libc_mem_init(s_mem_pool, sizeof(s_mem_pool));
 
     app_uart_init();                    /* UART1 115200 / UART2 115200 */
-    app_device_buzzer_init();           /* PC7 蜂鸣器 */
+    app_uart_rs485_test_init();         /* USART3 RS485 回环（DE=PB2） */
+    app_device_io_test_init();          /* 继电器 + PA15 输入 */
 
     banner_print();
     version_print();
@@ -133,8 +134,10 @@ void app_main(void *arg)
         puts("app: config init failed");
     }
 
-    /* Modbus RTU 从站（按配置打开串口）+ 协议注册 */
-    app_modbus_init();
+    /* Modbus RTU 从站（按配置打开串口）+ 协议注册
+     * 测试期暂停：Modbus 默认口就是 USART3，会和上面的 RS485 回环测试抢同一个串口。
+     * 测试完成后恢复这行即可。 */
+    /* app_modbus_init(); */
     (void)modbus_protocol_register();
 
     /* 采集网关：加载配置并创建采集任务 */

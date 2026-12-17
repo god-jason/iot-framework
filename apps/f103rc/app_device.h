@@ -4,15 +4,15 @@
 /*
  * app_device.h - STM32F103CBT6 应用级设备初始化
  *
- * 板载 LED、PC7 蜂鸣器、PWM/风扇/步进注册与心跳任务。
+ * 板载 LED、继电器/输入测试、PWM/风扇/步进注册与心跳任务。
  */
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* PC7 蜂鸣器：初始化为静音，并启动"响 1s / 停 10s"循环任务 */
-void app_device_buzzer_init(void);
+/* 继电器（PC7/PC6/PB15/PB14/PB13）依次开关 + PA15 输入电平打印 */
+void app_device_io_test_init(void);
 
 /* 初始化 LED，注册 gpio 命令与风扇/步进，并创建 1Hz 心跳任务 */
 void app_device_init(void);

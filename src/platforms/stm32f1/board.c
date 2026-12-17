@@ -38,6 +38,10 @@ uint32_t SystemCoreClock = 72000000U;
 #define BOARD_FLASH_ACR_PRFTBE    (1UL << 4)
 #define BOARD_FLASH_ACR_LATENCY_2 0x00000002UL
 
+#define BOARD_RCC_APB2ENR_AFIOEN        (1UL << 0)
+#define BOARD_AFIO_MAPR_SWJ_CFG_MASK    (7UL << 24)
+#define BOARD_AFIO_MAPR_SWJ_JTAGDISABLE (2UL << 24)
+
 static void clock_init(void)
 {
     /* 复位后 RCC->CFGR 默认为 0（HSI、无分频），直接置所需位即可 */
@@ -91,4 +95,10 @@ uint32_t hal_tick_get(void)
 void board_init(void)
 {
     /* 时钟与 1ms SysTick 已由启动汇编调用的 SystemInit() 完成，无需额外初始化 */
+
+    /* PA15/PB3/PB4 复位后是 JTAG 引脚（JTDI/JTDO/NJTRST）。
+     * 本板把 PA15 当普通输入用：关闭 JTAG、保留 SWD 调试（SWJ_CFG = 010）。 */
+    RCC->APB2ENR |= BOARD_RCC_APB2ENR_AFIOEN;
+    AFIO->MAPR = (AFIO->MAPR & ~BOARD_AFIO_MAPR_SWJ_CFG_MASK) |
+                 BOARD_AFIO_MAPR_SWJ_JTAGDISABLE;
 }

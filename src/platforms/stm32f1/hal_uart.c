@@ -6,7 +6,7 @@
  *
  *   引脚（默认复用，未做重映射）：
  *     USART1 PA9/PA10   USART2 PA2/PA3    USART3 PB10/PB11
- *     UART4  PA0/PA1    UART5  PC12/PD2
+ *     UART4  PC10/PC11  UART5  PC12/PD2
  *
  * 接收使用中断 + 每路独立环形缓冲；阻塞发送、阻塞/非阻塞接收。
  * 帧格式支持 8/9 位数据、奇偶校验、1/2 停止位；硬件流控与 DMA 未实现。
@@ -48,6 +48,7 @@
 #define STM32_USART_SR_NE      (1UL << 2)
 #define STM32_USART_SR_ORE     (1UL << 3)
 #define STM32_USART_SR_RXNE    (1UL << 5)
+#define STM32_USART_SR_TC      (1UL << 6)
 #define STM32_USART_SR_TXE     (1UL << 7)
 
 #define STM32_USART_CR1_RE     (1UL << 2)
@@ -232,7 +233,7 @@ static uint32_t stm32_uart_brr(uint32_t pclk, uint32_t baud, bool over8)
 /* 按实例配置 TX/RX 引脚为复用推挽 + 上拉输入（默认未重映射）。
  * 前提：对应 GPIO 端口时钟在此一并使能。
  * 引脚：USART1 PA9/PA10、USART2 PA2/PA3、USART3 PB10/PB11、
- * UART4 PA0/PA1、UART5 PC12/PD2；接收脚置上拉以抑制悬空噪声。 */
+ * UART4 PC10/PC11、UART5 PC12/PD2；接收脚置上拉以抑制悬空噪声。 */
 static void stm32_uart_pins_init(USART_TypeDef *u)
 {
     if (u == USART1) {
@@ -262,11 +263,12 @@ static void stm32_uart_pins_init(USART_TypeDef *u)
 #endif
 #if STM32_UART_HAS_UART45
     else if (u == UART4) {
-        RCC->APB2ENR |= (1UL << 2);         /* GPIOA */
-        /* PA0 AF 推挽 50MHz，PA1 上拉输入（与 TIM2_CH1/CH2 冲突） */
-        GPIOA->CRL = (GPIOA->CRL & ~(0xFFUL << 0)) | (0x0BUL << 0) |
-                     (0x08UL << 4);
-        GPIOA->ODR |= (1UL << 1);
+        RCC->APB2ENR |= (1UL << 4);         /* GPIOC */
+        /* F103 大容量：PC10 AF 推挽 50MHz，PC11 上拉输入
+         * （PA0/PA1 是 F2/F4 的映射，F1 上不可用，会占用风扇 PWM/DE 脚） */
+        GPIOC->CRH = (GPIOC->CRH & ~(0xFFUL << 8)) | (0x0BUL << 8) |
+                     (0x08UL << 12);
+        GPIOC->ODR |= (1UL << 11);
     }
 #endif
 #if STM32_UART_HAS_UART45
@@ -306,6 +308,22 @@ static void stm32_uart_clock_enable(USART_TypeDef *u)
         RCC->APB1ENR |= (1UL << 20);
     }
 #endif
+}
+
+/* RS485 方向脚：tx=true 切到发送电平，false 切回接收电平（未启用时无动作） */
+static void stm32_uart_de_level(hal_uart_t *handle, bool tx)
+{
+    hal_gpio_level_e level;
+
+    if (handle->config.de_enabled == false) {
+        return;
+    }
+    if (handle->config.de_active_high != 0U) {
+        level = tx ? HAL_GPIO_HIGH : HAL_GPIO_LOW;
+    } else {
+        level = tx ? HAL_GPIO_LOW : HAL_GPIO_HIGH;
+    }
+    (void)hal_gpio_write(handle->config.de_pin, level);
 }
 
 /* 初始化一路 UART：按 id 解析实例，配置时钟/引脚/帧格式/波特率。
@@ -397,6 +415,22 @@ int hal_uart_init(hal_uart_t *handle, const hal_uart_config_t *config)
     NVIC_SetPriority(stm32_uart_irqn(u), 6U);
     NVIC_EnableIRQ(stm32_uart_irqn(u));
 
+    /* RS485 方向脚：初始为接收电平，避免上电就驱动总线 */
+    if (config->de_enabled) {
+        hal_gpio_config_t gpio;
+
+        gpio.mode = HAL_GPIO_MODE_OUTPUT;
+        gpio.output = HAL_GPIO_OUTPUT_PP;
+        gpio.pull = HAL_GPIO_NOPULL;
+        gpio.speed = HAL_GPIO_SPEED_HIGH;
+        gpio.alternate = 0U;
+        gpio.initial_level = (config->de_active_high != 0U) ? HAL_GPIO_LOW
+                                                            : HAL_GPIO_HIGH;
+        if (hal_gpio_init(config->de_pin, &gpio) != HAL_OK) {
+            return HAL_INVALID_PARAM;
+        }
+    }
+
     handle->config = *config;
     handle->base.state = HAL_STATE_READY;
     handle->base.error = HAL_OK;
@@ -472,24 +506,29 @@ int hal_uart_transmit(hal_uart_t *handle, const uint8_t *data,
 
     u = (USART_TypeDef *)handle->base.instance;
     handle->base.state = HAL_STATE_BUSY_TX;
+    stm32_uart_de_level(handle, true);          /* RS485：切到发送 */
     for (i = 0U; i < length; i++) {
         if (stm32_uart_wait_txe(u, timeout) != HAL_OK) {
+            stm32_uart_de_level(handle, false);
             handle->base.state = HAL_STATE_ERROR;
             return HAL_TIMEOUT;
         }
         u->DR = data[i];
     }
-    /* 等待最后一个字节移出，保证返回后发送完成（有界等待防死锁） */
+    /* 等 TC（最后一个字节完整移出）而不是 TXE（DR 空）：
+     * RS485 在返回后立即切回接收，等 TXE 会把最后一位截断。 */
     {
         uint32_t spin = 2000000U;
 
-        while ((u->SR & STM32_USART_SR_TXE) == 0U) {
+        while ((u->SR & STM32_USART_SR_TC) == 0U) {
             if (--spin == 0U) {
+                stm32_uart_de_level(handle, false);
                 handle->base.state = HAL_STATE_ERROR;
                 return HAL_TIMEOUT;
             }
         }
     }
+    stm32_uart_de_level(handle, false);         /* RS485：切回接收 */
     handle->base.state = HAL_STATE_READY;
     handle->base.error = HAL_OK;
     return HAL_OK;

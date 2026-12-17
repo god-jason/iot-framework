@@ -65,6 +65,15 @@ typedef struct {
     hal_uart_mode_e mode;          /* 收发方向 */
 
     bool oversampling;              /* true = 8 倍过采样，false = 16 倍 */
+
+    /*
+     * RS485 方向控制（可选）。de_enabled = true 时：
+     * 发送前把 de_pin 置为发送电平，阻塞发送完成（TC）后置回接收电平；
+     * 接收期间保持接收电平。IT/DMA 发送需要平台在完成中断里复位方向脚。
+     */
+    bool de_enabled;                /* 是否启用 RS485 方向控制 */
+    uint16_t de_pin;                /* 方向脚，HAL_PIN(port, pin) 编码 */
+    uint8_t de_active_high;         /* 1 = 高电平发送，0 = 低电平发送 */
 } hal_uart_config_t;
 
 /* UART 事件类型，用于回调上报 */

@@ -8,8 +8,8 @@
 #include "app_device.h"
 
 #include "board.h"
-#include "buzzer.h"
 #include "ros.h"
+#include "log.h"
 #include "fan.h"
 #include "stepper.h"
 
@@ -67,12 +67,6 @@ static void app_fan_init(void)
 /* 步进电机：STEP=PA4，DIR=PA5 */
 #define STEPPER_STEP_PIN   HAL_PIN(0, 4)    /* PA4: STEP 脉冲 */
 #define STEPPER_DIR_PIN    HAL_PIN(0, 5)    /* PA5: DIR 方向 */
-
-/* PC7：蜂鸣器（低电平鸣叫） */
-#define APP_BUZZER_PIN          HAL_PIN(2, 7)
-#define APP_BUZZER_ACTIVE       0U          /* 0 = 低电平鸣叫 */
-#define APP_BUZZER_ON_MS        1000U       /* 鸣叫时长 */
-#define APP_BUZZER_OFF_MS       10000U      /* 停止时长 */
 
 static stepper_t s_stepper;
 
@@ -174,36 +168,111 @@ static void blink_entry(void *arg)
 }
 
 /* ==========================================================================
- * 蜂鸣器（PC7）：开机后"响 1s / 停 10s"循环
+ * 继电器测试（PC7 / PC6 / PB15 / PB14 / PB13）：依次吸合 → 断开
  * ========================================================================== */
 
-/* 蜂鸣器任务要打日志（LOG_INFO → printf → stream_vprintf），
- * 不能沿用 256B 的心跳栈，否则会越界踩坏相邻的 UART 句柄。 */
-#define APP_BUZZER_STACK_SIZE   512U
+#define APP_RELAY_COUNT        5U
+#define APP_RELAY_ON_MS        1000U    /* 单个继电器吸合时长 */
+#define APP_RELAY_GAP_MS       500U     /* 相邻继电器之间的间隔 */
+#define APP_IO_TEST_STACK_SIZE 512U     /* 任务内要打日志（printf），栈不能太小 */
 
-static buzzer_t   s_buzzer;
-static ros_task_t s_buzzer_task;
-static uint8_t    s_buzzer_stack[APP_BUZZER_STACK_SIZE];
+/* 继电器模块的有效电平：常见模块为低有效，按实物改成 HAL_GPIO_LOW */
+#define APP_RELAY_ON_LEVEL     HAL_GPIO_HIGH
+#define APP_RELAY_OFF_LEVEL    HAL_GPIO_LOW
 
-static void buzzer_entry(void *arg)
+static const uint16_t s_relay_pins[APP_RELAY_COUNT] = {
+    HAL_PIN(2, 7),      /* PC7  */
+    HAL_PIN(2, 6),      /* PC6  */
+    HAL_PIN(1, 15),     /* PB15 */
+    HAL_PIN(1, 14),     /* PB14 */
+    HAL_PIN(1, 13),     /* PB13 */
+};
+
+static const char *const s_relay_names[APP_RELAY_COUNT] = {
+    "PC7", "PC6", "PB15", "PB14", "PB13"
+};
+
+static ros_task_t s_relay_task;
+static uint8_t    s_relay_stack[APP_IO_TEST_STACK_SIZE];
+
+static void relay_entry(void *arg)
 {
+    uint32_t i;
+
     (void)arg;
 
     for (;;) {
-        (void)buzzer_start(&s_buzzer);
-        ros_sleep_ms(APP_BUZZER_ON_MS);
-        (void)buzzer_stop(&s_buzzer);
-        ros_sleep_ms(APP_BUZZER_OFF_MS);
+        for (i = 0; i < APP_RELAY_COUNT; i++) {
+            LOG_INFO("relay", "%s ON", s_relay_names[i]);
+            (void)hal_gpio_write(s_relay_pins[i], APP_RELAY_ON_LEVEL);
+            ros_sleep_ms(APP_RELAY_ON_MS);
+            (void)hal_gpio_write(s_relay_pins[i], APP_RELAY_OFF_LEVEL);
+            LOG_INFO("relay", "%s OFF", s_relay_names[i]);
+            ros_sleep_ms(APP_RELAY_GAP_MS);
+        }
     }
 }
 
-void app_device_buzzer_init(void)
+/* ==========================================================================
+ * 输入检测（PA15）：上拉输入，电平变化时打印日志
+ * ========================================================================== */
+
+#define APP_INPUT_PIN          HAL_PIN(0, 15)   /* PA15（需关闭 JTAG，见 board_init） */
+#define APP_INPUT_POLL_MS      100U
+
+static ros_task_t s_input_task;
+static uint8_t    s_input_stack[APP_IO_TEST_STACK_SIZE];
+
+static void input_entry(void *arg)
 {
-    if (buzzer_init(&s_buzzer, APP_BUZZER_PIN, APP_BUZZER_ACTIVE) != 0) {
-        return;                                 /* 引脚不可用：保持静音 */
+    hal_gpio_level_e level = HAL_GPIO_LOW;
+    hal_gpio_level_e last  = HAL_GPIO_LOW;
+    uint8_t first = 1U;
+
+    (void)arg;
+
+    for (;;) {
+        if (hal_gpio_read(APP_INPUT_PIN, &level) == HAL_OK) {
+            if (first != 0U || level != last) {
+                LOG_INFO("input", "PA15=%u", (unsigned)(level == HAL_GPIO_HIGH));
+                last = level;
+                first = 0U;
+            }
+        }
+        ros_sleep_ms(APP_INPUT_POLL_MS);
     }
-    (void)ros_task_create(&s_buzzer_task, "buzzer", 2U, buzzer_entry, NULL,
-                          s_buzzer_stack, sizeof(s_buzzer_stack));
+}
+
+void app_device_io_test_init(void)
+{
+    hal_gpio_config_t cfg;
+    uint32_t i;
+
+    /* 继电器：推挽输出，初始全部断开 */
+    cfg.mode = HAL_GPIO_MODE_OUTPUT;
+    cfg.output = HAL_GPIO_OUTPUT_PP;
+    cfg.pull = HAL_GPIO_NOPULL;
+    cfg.speed = HAL_GPIO_SPEED_LOW;
+    cfg.alternate = 0U;
+    cfg.initial_level = APP_RELAY_OFF_LEVEL;
+    for (i = 0; i < APP_RELAY_COUNT; i++) {
+        if (hal_gpio_init(s_relay_pins[i], &cfg) != HAL_OK) {
+            LOG_WARN("relay", "%s init failed", s_relay_names[i]);
+        }
+    }
+
+    /* PA15：上拉输入 */
+    cfg.mode = HAL_GPIO_MODE_INPUT;
+    cfg.pull = HAL_GPIO_PULLUP;
+    cfg.initial_level = HAL_GPIO_HIGH;
+    if (hal_gpio_init(APP_INPUT_PIN, &cfg) != HAL_OK) {
+        LOG_WARN("input", "PA15 init failed");
+    }
+
+    (void)ros_task_create(&s_relay_task, "relay", 2U, relay_entry, NULL,
+                          s_relay_stack, sizeof(s_relay_stack));
+    (void)ros_task_create(&s_input_task, "input", 3U, input_entry, NULL,
+                          s_input_stack, sizeof(s_input_stack));
 }
 
 void app_device_init(void)
