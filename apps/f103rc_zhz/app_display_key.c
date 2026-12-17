@@ -134,41 +134,6 @@ static void dk_entry(void *arg)
     }
 }
 
-/* 开机显示自检：全亮 1s，然后逐个字节点亮（日志同步打印位置号），
- * 用于核对显存地址与面板物理位/数码管的对应关系。 */
-#define DK_SELFTEST_ON      1
-#define DK_SELFTEST_STEP_MS 800U
-
-static void dk_selftest(void)
-{
-#if DK_SELFTEST_ON
-    uint8_t pos;
-
-    memset(s_ram, 0xFF, sizeof(s_ram));
-    (void)tm1668_show(&s_dev);
-    LOG_INFO("disp", "selftest all-on");
-    ros_sleep_ms(1000U);
-
-    for (pos = 0U; pos < TM1668_RAM_SIZE; pos++) {
-        memset(s_ram, 0x00, sizeof(s_ram));
-        s_ram[pos] = 0xFFU;
-        (void)tm1668_show(&s_dev);
-        LOG_INFO("disp", "selftest pos=%u", (unsigned)pos);
-        ros_sleep_ms(DK_SELFTEST_STEP_MS);
-    }
-
-    /* 全字节点亮：14 个显存字节全部 0xFF，面板上存在的段都应亮起 */
-    memset(s_ram, 0xFF, sizeof(s_ram));
-    (void)tm1668_show(&s_dev);
-    LOG_INFO("disp", "selftest all-digits");
-    ros_sleep_ms(2000U);
-
-    memset(s_ram, 0x00, sizeof(s_ram));
-    (void)tm1668_show(&s_dev);
-    LOG_INFO("disp", "selftest done");
-#endif
-}
-
 void app_display_key_init(void)
 {
     tm1668_config_t cfg;
@@ -186,8 +151,7 @@ void app_display_key_init(void)
     }
 
     (void)ros_mutex_init(&s_bus_lock);
-    dk_selftest();
-    /* 自检结束时显存已清空，这里让影子缓冲失效以强制首次刷新 */
+    /* 影子缓冲初始化为无效值，让 GUI 首次刷新一定会写屏 */
     memset(s_shadow, 0xFF, sizeof(s_shadow));
 
     (void)ros_task_create(&s_task, "key", 3U, dk_entry, NULL,
