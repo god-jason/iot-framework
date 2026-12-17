@@ -122,9 +122,24 @@ void app_main(void *arg)
     (void)libc_mem_init(s_mem_pool, sizeof(s_mem_pool));
 
     app_uart_init();                    /* UART1 115200 / UART2 115200 */
+    LOG_INFO("app", "uart init done");
     app_uart_rs485_test_init();         /* USART3 RS485 回环（DE=PB2） */
+    LOG_INFO("app", "rs485 test init done");
     app_device_io_test_init();          /* 继电器 + PA15 输入 */
-    app_device_ntc_test_init();         /* 四路 NTC 测温（PA4..PA7） */
+    LOG_INFO("app", "io test init done");
+    /* NTC 测温测试暂时关闭：恢复时取消下面两行注释即可 */
+    /* app_device_ntc_test_init(); */
+    /* LOG_INFO("app", "ntc test init done"); */
+    app_device_display_key_test_init(); /* TM1668 屏与按键（PB5/6/7） */
+    LOG_INFO("app", "disp test init done");
+
+    /* 探针：确认 hal_delay_us（DWT µs 计时）在 F1 上是否能正常返回 */
+    LOG_INFO("app", "probe t1=%u t2=%u tick=%u",
+             (unsigned)ros_port_trace_time_us(), (unsigned)ros_port_trace_time_us(),
+             (unsigned)ros_tick_get());
+    LOG_INFO("app", "hal_delay_us probe begin");
+    hal_delay_us(10U);
+    LOG_INFO("app", "hal_delay_us probe end");
 
     banner_print();
     version_print();
@@ -141,10 +156,13 @@ void app_main(void *arg)
     /* app_modbus_init(); */
     (void)modbus_protocol_register();
 
-    /* 采集网关：加载配置并创建采集任务 */
-    if (gateway_start() != GATEWAY_OK) {
+    /* 采集网关：加载配置并创建采集任务
+     * 测试期暂停：网关会按 KV 里的链路配置重新打开串口，
+     * 若链路占用 uart 0（USART1 控制台）会把它关掉，控制台日志随之消失。
+     * 测试完成后恢复这段即可。 */
+    /* if (gateway_start() != GATEWAY_OK) {
         printf("gateway: start failed\n");
-    }
+    } */
 
     /* 终端：UART1（app_uart_console）包装成 stream，由主循环 tick 驱动 */
     if (uart_stream_attach(&s_term_stream, app_uart_console(), 3000U) != 0 ||

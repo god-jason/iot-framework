@@ -79,14 +79,38 @@ int hal_get_info(hal_mcu_info_t *info)
 }
 
 /*
- * 微秒延时：基于 DWT 周期计数器换算的 ros_port_trace_time_us()。
- * F1 无 Cube HAL，stm32_os.c 不参与编译，需在此提供该 HAL 原语。
+ * 微秒延时：直接以 DWT 周期计数器计时，首次调用时使能 CYCCNT。
+ * 不能依赖 ros_port_trace_time_us()：F1 侧若链接到毫秒精度的弱实现，
+ * 差值恒为 1000 的整数倍，`(diff < us)` 永远成立会死循环。
+ * 另加空转上限兜底：万一 CYCCNT 不计数也不会把调用者永久卡住。
  */
 void hal_delay_us(uint32_t us)
 {
-    uint32_t start = ros_port_trace_time_us();
+    uint32_t cycles;
+    uint32_t start;
+    uint32_t spin;
 
-    while ((ros_port_trace_time_us() - start) < us) {
+    if (us == 0U) {
+        return;
+    }
+
+    if ((DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) == 0U) {
+        CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+        DWT->CYCCNT = 0U;
+        DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    }
+
+    cycles = us * (SystemCoreClock / 1000000U);
+    if (cycles == 0U) {
+        cycles = us;
+    }
+
+    start = DWT->CYCCNT;
+    /* 每次循环约 5 周期，cycles*8 次已远超所需时间，仅用于兜底 */
+    for (spin = cycles * 8U; spin != 0U; spin--) {
+        if ((uint32_t)(DWT->CYCCNT - start) >= cycles) {
+            return;
+        }
     }
 }
 

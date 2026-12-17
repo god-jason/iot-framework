@@ -15,8 +15,11 @@
 #include "hal_adc.h"
 #include "hal_gpio.h"
 #include "hal_pwm.h"
+#include "tm1668.h"
 
 #include "stm32f10x.h"
+
+#include <string.h>
 
 /* ==========================================================================
  * 风扇 / 步进
@@ -330,15 +333,16 @@ static void ntc_entry(void *arg)
 
             if (t == INT32_MIN) {
                 off += snprintf(buf + off, sizeof(buf) - (size_t)off,
-                                "%s=OPEN ", s_ntc_name[i]);
+                                "%s=OPEN(%u) ", s_ntc_name[i], (unsigned)raw[i]);
             } else if (t == INT32_MAX) {
                 off += snprintf(buf + off, sizeof(buf) - (size_t)off,
-                                "%s=SHORT ", s_ntc_name[i]);
+                                "%s=SHORT(%u) ", s_ntc_name[i], (unsigned)raw[i]);
             } else {
                 uint32_t frac = (uint32_t)((t < 0) ? -t : t) % 10U;
 
                 off += snprintf(buf + off, sizeof(buf) - (size_t)off,
-                                "%s=%d.%uC ", s_ntc_name[i], (int)(t / 10), frac);
+                                "%s=%d.%uC(%u) ", s_ntc_name[i], (int)(t / 10), frac,
+                                (unsigned)raw[i]);
             }
         }
         LOG_INFO("ntc", "%s", buf);
@@ -377,6 +381,146 @@ void app_device_ntc_test_init(void)
 
     (void)ros_task_create(&s_ntc_task, "ntc", 3U, ntc_entry, NULL,
                           s_ntc_stack, sizeof(s_ntc_stack));
+}
+
+/* ==========================================================================
+ * TM1668 数码管 + 按键板测试（三线：CS/CLK/DAT = PB5/PB6/PB7）
+ *
+ * 总线时序与显存读写都在 src/drivers/tm1668 里，这里只做显示与按键的
+ * 应用级验证：上电全亮自检 → 计数显示/逐位扫描交替 → 按键原始码打印。
+ * ========================================================================== */
+
+#define TM1668_CS_PIN           HAL_PIN(1, 5)   /* PB5：片选（STB） */
+#define TM1668_CLK_PIN          HAL_PIN(1, 6)   /* PB6：时钟 */
+#define TM1668_DAT_PIN          HAL_PIN(1, 7)   /* PB7：数据（双向） */
+#define TM1668_PULSE_WIDTH      2U              /* 显示脉宽 2 = 4/16 */
+
+#define TM1668_TICK_MS          20U             /* 轮询周期（兼顾按键去抖） */
+#define TM1668_KEY_DEBOUNCE     2U              /* 连续相同次数 = 稳定 */
+#define TM1668_SCAN_STEP_MS     250U            /* 扫描模式换位间隔 */
+#define TM1668_MODE_MS          4000U           /* 计数/扫描模式轮换周期 */
+#define TM1668_STACK_SIZE       1024U
+
+/* 七段码（同 lhz-stm8：bit0=a … bit6=g，bit1=小数点） */
+static const uint8_t s_tm1668_digit[10] = {
+    0xF9U, 0x21U, 0xF4U, 0x75U, 0x2DU,
+    0x5DU, 0xDDU, 0x31U, 0xFDU, 0x7DU,
+};
+
+static uint8_t        s_tm1668_ram[TM1668_RAM_SIZE];
+static tm1668_handle_t s_tm1668;
+static ros_task_t     s_tm1668_task;
+static uint8_t        s_tm1668_stack[TM1668_STACK_SIZE];
+
+/* 计数显示：个/十/百/千 依次放在第 2/3/4/5 组（同 lhz-stm8 的位置编排） */
+static void tm1668_draw_count(uint32_t value)
+{
+    memset(s_tm1668_ram, 0, sizeof(s_tm1668_ram));
+    s_tm1668_ram[4]  = s_tm1668_digit[value % 10U];
+    value /= 10U;
+    s_tm1668_ram[6]  = s_tm1668_digit[value % 10U];
+    value /= 10U;
+    s_tm1668_ram[8]  = s_tm1668_digit[value % 10U];
+    value /= 10U;
+    s_tm1668_ram[10] = s_tm1668_digit[value % 10U];
+    (void)tm1668_show(&s_tm1668);
+}
+
+/* 扫描显示：只点亮指定字节的“8”，用于确认物理位与显存地址的对应关系 */
+static void tm1668_draw_scan(uint32_t pos)
+{
+    memset(s_tm1668_ram, 0, sizeof(s_tm1668_ram));
+    if (pos < TM1668_RAM_SIZE) {
+        s_tm1668_ram[pos] = s_tm1668_digit[8];
+    }
+    (void)tm1668_show(&s_tm1668);
+}
+
+static void tm1668_entry(void *arg)
+{
+    uint8_t  keys[TM1668_KEY_BYTES]          = { 0U };
+    uint8_t  keys_stable[TM1668_KEY_BYTES]   = { 0U };
+    uint8_t  keys_reported[TM1668_KEY_BYTES] = { 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU };
+    uint8_t  same = 0U;
+    uint8_t  scan_mode = 0U;
+    uint32_t value = 0U;
+    uint32_t scan_pos = 0U;
+    uint32_t ms = 0U;
+    uint32_t last_show = 0U;
+    uint32_t last_scan = 0U;
+
+    (void)arg;
+
+    /* 上电自检：全亮 1s → 全灭，确认总线与整屏可控 */
+    memset(s_tm1668_ram, 0xFF, sizeof(s_tm1668_ram));
+    (void)tm1668_show(&s_tm1668);
+    ros_sleep_ms(1000U);
+    memset(s_tm1668_ram, 0x00, sizeof(s_tm1668_ram));
+    (void)tm1668_show(&s_tm1668);
+    ros_sleep_ms(300U);
+
+    for (;;) {
+        (void)tm1668_read_keys(&s_tm1668, keys, sizeof(keys));
+
+        /* 连续两次读数一致才认作稳定，避免总线噪声误报 */
+        if (memcmp(keys, keys_stable, sizeof(keys)) == 0) {
+            if (same < 10U) {
+                same++;
+            }
+        } else {
+            memcpy(keys_stable, keys, sizeof(keys));
+            same = 0U;
+        }
+        if (same >= TM1668_KEY_DEBOUNCE &&
+            memcmp(keys_stable, keys_reported, sizeof(keys)) != 0) {
+            memcpy(keys_reported, keys_stable, sizeof(keys));
+            LOG_INFO("key", "raw=%02X %02X %02X %02X %02X",
+                     keys_stable[0], keys_stable[1], keys_stable[2],
+                     keys_stable[3], keys_stable[4]);
+        }
+
+        if (scan_mode == 0U) {
+            if ((ms - last_show) >= 1000U) {
+                last_show = ms;
+                value++;
+                tm1668_draw_count(value);
+            }
+        } else if ((ms - last_scan) >= TM1668_SCAN_STEP_MS) {
+            last_scan = ms;
+            tm1668_draw_scan(scan_pos);
+            scan_pos = (scan_pos + 1U) % TM1668_RAM_SIZE;
+        }
+
+        if (ms >= TM1668_MODE_MS) {
+            ms = 0U;
+            last_show = 0U;
+            last_scan = 0U;
+            scan_mode = (uint8_t)!scan_mode;
+            LOG_INFO("disp", "%s", (scan_mode != 0U) ? "scan mode" : "count mode");
+        }
+
+        ros_sleep_ms(TM1668_TICK_MS);
+        ms += TM1668_TICK_MS;
+    }
+}
+
+void app_device_display_key_test_init(void)
+{
+    tm1668_config_t cfg;
+
+    cfg.cs = TM1668_CS_PIN;
+    cfg.clk = TM1668_CLK_PIN;
+    cfg.dat = TM1668_DAT_PIN;
+    cfg.ram = s_tm1668_ram;
+    cfg.ram_len = sizeof(s_tm1668_ram);
+    cfg.pulse_width = TM1668_PULSE_WIDTH;
+
+    if (tm1668_init(&s_tm1668, &cfg) != HAL_OK) {
+        LOG_WARN("disp", "tm1668 init failed");
+        return;
+    }
+    (void)ros_task_create(&s_tm1668_task, "tm1668", 3U, tm1668_entry, NULL,
+                          s_tm1668_stack, sizeof(s_tm1668_stack));
 }
 
 void app_device_init(void)
