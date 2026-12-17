@@ -34,7 +34,9 @@ const uint8_t app_seg_digits[10] = {
 };
 
 static uint8_t        s_ram[TM1668_RAM_SIZE];
+static uint8_t        s_shadow[TM1668_RAM_SIZE];   /* 已刷到屏上的内容 */
 static tm1668_handle_t s_dev;
+static ros_mutex_t    s_bus_lock;                  /* 显示刷新与读键共用一条总线 */
 static ros_task_t     s_task;
 static uint8_t        s_stack[DK_STACK_SIZE];
 
@@ -74,7 +76,9 @@ static void dk_entry(void *arg)
     (void)arg;
 
     for (;;) {
+        (void)ros_mutex_lock(&s_bus_lock, ROS_TIMEOUT_FOREVER);
         (void)tm1668_read_keys(&s_dev, keys, sizeof(keys));
+        (void)ros_mutex_unlock(&s_bus_lock);
 
         if (memcmp(keys, last, sizeof(keys)) == 0) {
             if (same < 10U) {
@@ -181,7 +185,10 @@ void app_display_key_init(void)
         return;
     }
 
+    (void)ros_mutex_init(&s_bus_lock);
     dk_selftest();
+    /* 自检结束时显存已清空，这里让影子缓冲失效以强制首次刷新 */
+    memset(s_shadow, 0xFF, sizeof(s_shadow));
 
     (void)ros_task_create(&s_task, "key", 3U, dk_entry, NULL,
                           s_stack, sizeof(s_stack));
@@ -202,7 +209,13 @@ void app_display_key_put(uint8_t pos, uint8_t seg)
 
 void app_display_key_flush(void)
 {
-    (void)tm1668_show(&s_dev);
+    /* 内容没变就不重复写显存：TM1668 自带扫描显示，重写只会增加总线冲突 */
+    (void)ros_mutex_lock(&s_bus_lock, ROS_TIMEOUT_FOREVER);
+    if (memcmp(s_ram, s_shadow, sizeof(s_ram)) != 0) {
+        (void)tm1668_show(&s_dev);
+        memcpy(s_shadow, s_ram, sizeof(s_ram));
+    }
+    (void)ros_mutex_unlock(&s_bus_lock);
 }
 
 app_key_e app_display_key_get(void)
