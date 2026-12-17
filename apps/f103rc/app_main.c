@@ -124,6 +124,7 @@ void app_main(void *arg)
     app_uart_init();                    /* UART1 115200 / UART2 115200 */
     app_uart_rs485_test_init();         /* USART3 RS485 回环（DE=PB2） */
     app_device_io_test_init();          /* 继电器 + PA15 输入 */
+    app_device_ntc_test_init();         /* 四路 NTC 测温（PA4..PA7） */
 
     banner_print();
     version_print();

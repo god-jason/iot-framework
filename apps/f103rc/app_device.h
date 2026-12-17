@@ -14,6 +14,9 @@ extern "C" {
 /* 继电器（PC7/PC6/PB15/PB14/PB13）依次开关 + PA15 输入电平打印 */
 void app_device_io_test_init(void);
 
+/* 四路 NTC 3950 100K 测温（PA4/PA5/PA6/PA7），每秒打印一次温度 */
+void app_device_ntc_test_init(void);
+
 /* 初始化 LED，注册 gpio 命令与风扇/步进，并创建 1Hz 心跳任务 */
 void app_device_init(void);
 

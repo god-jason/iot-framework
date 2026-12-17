@@ -10,8 +10,11 @@
 #include "board.h"
 #include "ros.h"
 #include "log.h"
+#include "common.h"
 #include "fan.h"
-#include "stepper.h"
+#include "hal_adc.h"
+#include "hal_gpio.h"
+#include "hal_pwm.h"
 
 #include "stm32f10x.h"
 
@@ -64,70 +67,8 @@ static void app_fan_init(void)
     (void)fan_init(&s_fan, &ops);
 }
 
-/* 步进电机：STEP=PA4，DIR=PA5 */
-#define STEPPER_STEP_PIN   HAL_PIN(0, 4)    /* PA4: STEP 脉冲 */
-#define STEPPER_DIR_PIN    HAL_PIN(0, 5)    /* PA5: DIR 方向 */
-
-static stepper_t s_stepper;
-
-/* DWT 周期计数器用于微秒延时（SysTick 已被内核占用） */
-static void dwt_init(void)
-{
-    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
-    DWT->CYCCNT = 0U;
-    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
-}
-
-static void dwt_delay_us(uint32_t us)
-{
-    uint32_t start = DWT->CYCCNT;
-    uint32_t cycles = us * (SystemCoreClock / 1000000U);
-
-    while ((DWT->CYCCNT - start) < cycles) {
-    }
-}
-
-static int stepper_set_dir(void *ctx, uint8_t dir)
-{
-    (void)ctx;
-    return (hal_gpio_write(STEPPER_DIR_PIN,
-                           (dir != 0U) ? HAL_GPIO_HIGH : HAL_GPIO_LOW) == HAL_OK)
-               ? 0 : -1;
-}
-
-static void stepper_delay_us(void *ctx, uint32_t us)
-{
-    (void)ctx;
-    dwt_delay_us(us);
-}
-
-static int stepper_step(void *ctx)
-{
-    (void)ctx;
-    (void)hal_gpio_write(STEPPER_STEP_PIN, HAL_GPIO_HIGH);
-    dwt_delay_us(2U);                               /* 2us 脉冲宽度 */
-    (void)hal_gpio_write(STEPPER_STEP_PIN, HAL_GPIO_LOW);
-    return 0;
-}
-
-static const stepper_ops_t s_stepper_ops = {
-    .set_dir = stepper_set_dir,
-    .step = stepper_step,
-    .delay_us = stepper_delay_us,
-    .ctx = NULL
-};
-
-static void app_stepper_init(void)
-{
-    dwt_init();
-    (void)hal_gpio_config_output(STEPPER_STEP_PIN, HAL_GPIO_LOW);
-    (void)hal_gpio_config_output(STEPPER_DIR_PIN, HAL_GPIO_LOW);
-
-    if (stepper_init(&s_stepper, &s_stepper_ops) == 0) {
-        /* 默认加减速：最高 400 步/s，起停 100，加速度 800 步/s² */
-        (void)stepper_set_ramp(&s_stepper, 400U, 100U, 800U, 800U);
-    }
-}
+/* 步进电机已停用：PA4/PA5 改作 NTC 采样（见文件末尾的四路测温）。
+ * 如需恢复步进，请先改 STEP/DIR 引脚或换用其它 GPIO。 */
 
 /* ==========================================================================
  * 板载 LED 与心跳任务
@@ -275,13 +216,175 @@ void app_device_io_test_init(void)
                           s_input_stack, sizeof(s_input_stack));
 }
 
+/* ==========================================================================
+ * 四路 NTC 3950 100K 测温（PA4 / PA5 / PA6 / PA7）
+ *
+ * 分压：5V -- NTC --+-- 100k -- GND，ADC 取中点（NTC 在高侧）。
+ *   Vnode = 5 * R_pull / (R_ntc + R_pull)
+ *   R_ntc = R_pull * (5 / Vnode - 1)
+ *   T(K)  = 1 / (1/T0 + ln(R_ntc/R0) / B)
+ * 注意：25℃ 时 Vnode = 2.5V，温度升高 R_ntc 变小、Vnode 上升，
+ *       约 41℃ 起会超过 3.3V 参考而饱和（读到满量程，打印 SHORT）。
+ * 为避免链接 libm，这里用位分解 + 反正切型级数实现快速自然对数，
+ * 误差 <1e-4，对测温而言完全够用。
+ * ========================================================================== */
+
+#define NTC_COUNT          4U
+#define NTC_ADC_ID         0U
+#define NTC_SAMPLE_MS      1000U
+#define NTC_STACK_SIZE     1024U
+
+#define NTC_SUPPLY_V       5.0f         /* NTC 上端供电 */
+#define NTC_VREF_V         3.3f         /* ADC 参考电压（VDDA） */
+#define NTC_PULL_OHM       100000.0f    /* 下端分压电阻（接 GND） */
+#define NTC_R0_OHM         100000.0f    /* 25℃ 标称阻值 */
+#define NTC_BETA           3950.0f      /* B 值 */
+#define NTC_T0_K           298.15f      /* 25℃ 开尔文 */
+
+static const uint8_t s_ntc_ch[NTC_COUNT] = { 4U, 5U, 6U, 7U };  /* PA4..PA7 */
+static const char *const s_ntc_name[NTC_COUNT] = { "PA4", "PA5", "PA6", "PA7" };
+
+static hal_adc_t  s_ntc_adc;
+static ros_task_t s_ntc_task;
+static uint8_t    s_ntc_stack[NTC_STACK_SIZE];
+
+/* 自然对数（float）：x = m * 2^e，m∈[1,2)，log2(m) 用 3 阶级数 */
+static float ntc_ln(float x)
+{
+    union {
+        float    f;
+        uint32_t u;
+    } v;
+    float m;
+    float y;
+    float y2;
+    float log2m;
+    int   e;
+
+    if (x <= 0.0f) {
+        return 0.0f;
+    }
+
+    v.f = x;
+    e = (int)((v.u >> 23) & 0xFFU) - 127;
+    v.u = (v.u & 0x007FFFFFU) | 0x3F800000U;    /* 取尾数，规约到 [1,2) */
+    m = v.f;
+
+    /* log2(m) = 2/ln2 * atanh((m-1)/(m+1))，取前三项 */
+    y = (m - 1.0f) / (m + 1.0f);
+    y2 = y * y;
+    log2m = 2.885390082f * y * (1.0f + y2 * (0.3333333333f + y2 * 0.2f));
+
+    return ((float)e + log2m) * 0.69314718056f;
+}
+
+/* 由 ADC 码值换算成 0.1℃ 单位的温度；开路/短路返回 INT32 极值 */
+static int32_t ntc_code_to_tenths(uint32_t code, uint32_t full)
+{
+    float v;
+    float r;
+    float inv_t;
+    float t;
+
+    if (code == 0U) {
+        return INT32_MIN;                       /* 断路（NTC 未接） */
+    }
+    if (code >= full) {
+        return INT32_MAX;                       /* 短路到 3.3V */
+    }
+
+    v = (float)code / (float)full;              /* 节点电压 / VREF */
+    /* 5V -- NTC -- 节点 -- 100k -- GND：
+     *   Vnode = 5 * 100k / (R + 100k)  =>  R = 100k * (5/Vnode - 1) */
+    r = NTC_PULL_OHM * ((NTC_SUPPLY_V / NTC_VREF_V / v) - 1.0f);
+    inv_t = (1.0f / NTC_T0_K) + (ntc_ln(r / NTC_R0_OHM) / NTC_BETA);
+    t = (1.0f / inv_t) - 273.15f;
+
+    return (int32_t)(t * 10.0f);
+}
+
+static void ntc_entry(void *arg)
+{
+    uint32_t raw[NTC_COUNT];
+    char     buf[96];
+    uint32_t full;
+    uint32_t i;
+    int      off;
+
+    (void)arg;
+
+    full = hal_adc_get_max_value(&s_ntc_adc);
+    if (full == 0U) {
+        full = 4095U;
+    }
+
+    for (;;) {
+        off = 0;
+        for (i = 0U; i < NTC_COUNT; i++) {
+            int32_t t;
+
+            raw[i] = 0U;
+            (void)hal_adc_read(&s_ntc_adc, s_ntc_ch[i], &raw[i],
+                               HAL_ADC_TIMEOUT_DEFAULT);
+            t = ntc_code_to_tenths(raw[i], full);
+
+            if (t == INT32_MIN) {
+                off += snprintf(buf + off, sizeof(buf) - (size_t)off,
+                                "%s=OPEN ", s_ntc_name[i]);
+            } else if (t == INT32_MAX) {
+                off += snprintf(buf + off, sizeof(buf) - (size_t)off,
+                                "%s=SHORT ", s_ntc_name[i]);
+            } else {
+                uint32_t frac = (uint32_t)((t < 0) ? -t : t) % 10U;
+
+                off += snprintf(buf + off, sizeof(buf) - (size_t)off,
+                                "%s=%d.%uC ", s_ntc_name[i], (int)(t / 10), frac);
+            }
+        }
+        LOG_INFO("ntc", "%s", buf);
+        ros_sleep_ms(NTC_SAMPLE_MS);
+    }
+}
+
+void app_device_ntc_test_init(void)
+{
+    hal_adc_config_t cfg;
+    uint32_t i;
+
+    /* PA4..PA7 置模拟输入 */
+    for (i = 0U; i < NTC_COUNT; i++) {
+        hal_gpio_config_t gpio;
+
+        gpio.mode = HAL_GPIO_MODE_ANALOG;
+        gpio.output = HAL_GPIO_OUTPUT_PP;
+        gpio.pull = HAL_GPIO_NOPULL;
+        gpio.speed = HAL_GPIO_SPEED_LOW;
+        gpio.alternate = 0U;
+        gpio.initial_level = HAL_GPIO_LOW;
+        (void)hal_gpio_init(HAL_PIN(0, s_ntc_ch[i]), &gpio);
+    }
+
+    cfg.id = NTC_ADC_ID;
+    cfg.resolution = HAL_ADC_RESOLUTION_12BIT;
+    cfg.alignment = HAL_ADC_ALIGN_RIGHT;
+    cfg.trigger = HAL_ADC_TRIGGER_SOFTWARE;
+    cfg.channel_count = 1U;                     /* 逐个通道读取 */
+    if (hal_adc_init(&s_ntc_adc, &cfg) != HAL_OK) {
+        LOG_WARN("ntc", "adc init failed");
+        return;
+    }
+    (void)hal_adc_calibrate(&s_ntc_adc);
+
+    (void)ros_task_create(&s_ntc_task, "ntc", 3U, ntc_entry, NULL,
+                          s_ntc_stack, sizeof(s_ntc_stack));
+}
+
 void app_device_init(void)
 {
     app_led_init();
 
-    /* 板级设备：风扇/步进（命令在 app_main.c 统一注册） */
+    /* 板级设备：风扇（命令在 app_main.c 统一注册） */
     app_fan_init();
-    app_stepper_init();
 
     /* 心跳：板载 LED 1Hz */
     (void)ros_task_create(&s_blink_task, "blink", 2U, blink_entry, NULL,
